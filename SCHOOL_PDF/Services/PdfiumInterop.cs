@@ -152,6 +152,71 @@ internal static class PdfiumInterop
         }
     }
 
+    // ────── 新建文档 / 图片页（打开 Word 另存的 .docx 时先把页面图拼成临时 PDF）──────
+
+    [DllImport("pdfium.dll", EntryPoint = "FPDF_CreateNewDocument", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr FPDF_CreateNewDocumentRaw();
+
+    [DllImport("pdfium.dll", EntryPoint = "FPDFPage_New", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr FPDFPage_NewRaw(IntPtr document, int pageIndex, double width, double height);
+
+    internal static IntPtr CreateNewDocument()
+    {
+        lock (PdfiumLock)
+            return FPDF_CreateNewDocumentRaw();
+    }
+
+    /// <summary>在新建文档里插入一页图片（BGRA 像素铺满整页，pageW/pageH 为 PDF 点尺寸）。</summary>
+    internal static bool AddImagePage(IntPtr document, int pageIndex, int width, int height,
+        double pageW, double pageH, byte[] pixels)
+    {
+        lock (PdfiumLock)
+        {
+            if (document == IntPtr.Zero || width <= 0 || height <= 0 || pixels.Length < checked(width * height * 4))
+                return false;
+            IntPtr page = FPDFPage_NewRaw(document, pageIndex, pageW, pageH);
+            if (page == IntPtr.Zero)
+                return false;
+            IntPtr imageObject = IntPtr.Zero;
+            IntPtr bitmap = IntPtr.Zero;
+            IntPtr pageArray = IntPtr.Zero;
+            var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+            bool inserted = false;
+            try
+            {
+                bitmap = FPDFBitmap_CreateExRaw(width, height, FPDFBitmapBgra,
+                    pinned.AddrOfPinnedObject(), checked(width * 4));
+                if (bitmap == IntPtr.Zero)
+                    return false;
+                imageObject = FPDFPageObj_NewImageObjRaw(document);
+                if (imageObject == IntPtr.Zero)
+                    return false;
+                pageArray = Marshal.AllocHGlobal(IntPtr.Size);
+                Marshal.WriteIntPtr(pageArray, page);
+                if (FPDFImageObj_SetBitmapRaw(pageArray, 1, imageObject, bitmap) == 0)
+                    return false;
+                if (FPDFImageObj_SetMatrixRaw(imageObject, pageW, 0, 0, pageH, 0, 0) == 0)
+                    return false;
+                FPDFPage_InsertObjectRaw(page, imageObject);
+                inserted = true;
+                if (FPDFPage_GenerateContentRaw(page) == 0)
+                    return false;
+                return true;
+            }
+            finally
+            {
+                if (!inserted && imageObject != IntPtr.Zero)
+                    FPDFPageObj_DestroyRaw(imageObject);
+                if (pageArray != IntPtr.Zero)
+                    Marshal.FreeHGlobal(pageArray);
+                if (bitmap != IntPtr.Zero)
+                    FPDFBitmap_DestroyRaw(bitmap);
+                pinned.Free();
+                FPDF_ClosePageRaw(page);
+            }
+        }
+    }
+
     /// <summary>预乘 alpha（Pbgra32）→ 直通 alpha（BGRA）：c = c*255/a，a=0 时三通道归零。</summary>
     private static byte[] Unpremultiply(byte[] pixels)
     {

@@ -163,6 +163,11 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
                 ApplyThemeToPalette();   // 色块 + 当前色勾标一并恢复
                 UpdatePenPreview();
                 InitLaserHost();   // 激光层状态 + 窗口级取点（只挂一次）
+                FloatingBarHandle.LostMouseCapture += (_, _) =>
+                {
+                    _barDragging = false;
+                    AnimatePress(false);
+                };
                 UpdateBoardToolState("mouse");   // 首次加载高亮"鼠标"（默认即浏览模式，ICA 未做但需要）
             };
     }
@@ -405,6 +410,18 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
     private double _barDragBottom0;
     private DispatcherTimer? _snapTimer;
 
+    /// <summary>按压效果：按住拖动块时，栏与拖动块一起缩到 0.96（演示稿 held 状态），松手弹回。</summary>
+    private void AnimatePress(bool pressed)
+    {
+        double target = pressed ? 0.96 : 1.0;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var duration = TimeSpan.FromMilliseconds(pressed ? 80 : 140);
+        HandlePressScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(target, duration) { EasingFunction = ease });
+        HandlePressScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(target, duration) { EasingFunction = ease });
+    }
+
     private void FloatingBarHandle_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is not IInputElement grip || ActualWidth < 1)
@@ -417,6 +434,7 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         _snapTimer?.Stop();
         _snapTimer = null;
         grip.CaptureMouse();
+        AnimatePress(true);
         e.Handled = true;
     }
 
@@ -446,6 +464,7 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
             return;
         _barDragging = false;
         (sender as IInputElement)?.ReleaseMouseCapture();
+        AnimatePress(false);
         FloatingBarSnapHint.Visibility = Visibility.Collapsed;
 
         // 没移动 = 单击：收起 / 展开
