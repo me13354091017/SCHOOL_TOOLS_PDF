@@ -226,6 +226,26 @@
                                     <ic:FluentIcon Icon="Save" IconVariant="Regular" FontSize="24"/>
                                 </MenuItem.Icon>
                             </MenuItem>
+                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 PDF（含批注）" Click="SaveAsPdf_Click">
+                                <MenuItem.Icon>
+                                    <ic:FluentIcon Icon="Save" IconVariant="Regular" FontSize="24"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 Word" Click="SaveAsWord_Click">
+                                <MenuItem.Icon>
+                                    <ic:FluentIcon Icon="Document" IconVariant="Regular" FontSize="24"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 UInk 墨迹" Click="SaveAsUInk_Click">
+                                <MenuItem.Icon>
+                                    <ic:FluentIcon Icon="DocumentAdd" IconVariant="Regular" FontSize="24"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="打开 UInk（白板）" Click="OpenUInk_Click">
+                                <MenuItem.Icon>
+                                    <ic:FluentIcon Icon="Document" IconVariant="Regular" FontSize="24"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
                             <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="回到主页" Command="{Binding GoHomeCommand}">
                                 <MenuItem.Icon>
                                     <ic:FluentIcon Icon="Home" IconVariant="Regular" FontSize="24"/>
