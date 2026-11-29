@@ -535,6 +535,7 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         if (_barCollapsed)
         {
             _barCollapsed = false;
+            ReapplyPlacement();   // 先按当前窗口重摆，避免窗口尺寸变了以后栏滑到屏幕外
             ApplyCollapsedVisual(animate: true);
         }
     }
