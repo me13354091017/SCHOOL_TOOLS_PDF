@@ -1,4 +1,5 @@
 name: Build and Release
+# trigger marker: 0.1.34
 
 # 只在 workflow 自身变更时触发（日常提交不打包）；也支持在 Actions 页面手动 Run workflow。
 on:
