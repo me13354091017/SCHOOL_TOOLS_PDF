@@ -236,7 +236,12 @@
                                     <ic:FluentIcon Icon="Document" IconVariant="Regular" FontSize="24"/>
                                 </MenuItem.Icon>
                             </MenuItem>
-                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 UInk 墨迹" Click="SaveAsUInk_Click">
+                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 UInk 墨迹（1.0 / 1.1）" Click="SaveAsUInk_Click">
+                                <MenuItem.Icon>
+                                    <ic:FluentIcon Icon="DocumentAdd" IconVariant="Regular" FontSize="24"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 UInk 1.1（新标准）" Click="SaveAsUInk11_Click">
                                 <MenuItem.Icon>
                                     <ic:FluentIcon Icon="DocumentAdd" IconVariant="Regular" FontSize="24"/>
                                 </MenuItem.Icon>
