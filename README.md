@@ -2,7 +2,7 @@
 
 面向课堂讲授与教学资料批注的 Windows PDF 应用——阅读、手写、标注在同一套工作流里完成，讲解时的圈画、公式推演与图形示意不必再切换到另一款白板工具。
 
-当前版本 **v0.1.31（文件菜单直达另存为 + 收起展开加固）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
+当前版本 **v0.1.32（UInk 图标 + 文件关联）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
 
 ## 功能
 
@@ -41,6 +41,7 @@
 
 | 版本 | 内容 |
 | --- | --- |
+| **v0.1.32** | 新绘 .uink 专用图标（深蓝底 + 白色 U 形笔迹 + 青色墨迹），安装包把 .uink 默认关联到本程序并注册专用图标；打开无效 UInk 时提示统一为「无效文件」 |
 | **v0.1.31** | 顶部「文件」菜单直接列出另存为 PDF / Word / UInk 和打开 UInk，另存成功后提示完整保存路径，不用再去浮动栏「更多」里翻；收起后展开、贴边自动展开都会先按当前窗口重摆，避免栏滑到屏幕外；打开 UInk 的文件关联继续保留 |
 | **v0.1.30** | 撤销「打开 Word」；新增「打开 UInk」：按 .uink 里的画布尺寸生成空白 PDF 并灌入墨迹，当白板继续写；浮动栏改为按拖动块在屏幕左/右半边自动决定展开方向，贴到屏幕边缘放不下就翻向另一侧；修复收起后再展开栏消失、贴边自动展开被单击收回去；文件菜单补上弹出目标定位和高度滚动，另存为 PDF / Word / UInk 不再被顶出屏幕 |
 | **v0.1.29** | 按住拖动块时整块缩到 0.96 并回弹（演示稿 held 手感）；浮动栏与弹出面板去掉 2px 黑描边，统一 18px 柔和阴影；打开对话框支持本程序另存的 .docx（页面图重建临时 PDF，按文件指纹缓存），另存为 PDF 的文件同样可直接打开 |
@@ -63,8 +64,7 @@
 
 ## 下载
 
-- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.31/SCHOOL_TOOLS_PDF_x64_setup.exe)
-- 免安装压缩包：[GitHub Release v0.1.27](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/tag/v0.1.31)
+- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.32/SCHOOL_TOOLS_PDF_x64_setup.exe)
 
 ## 仓库结构
 
