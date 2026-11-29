@@ -63,4 +63,4 @@ jobs:
           git push origin :refs/tags/v0.1.34 2>$null
           gh release create v0.1.34 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
             --title "v0.1.34 修复 ICC-CE 打开 .uink 提示无效文件" `
-            --notes "这版只修一个卡脖子的问题：用 ICC-CE 打开 .uink 提示“无效文件”。根因不在文件关联，而在版本号——ICC-CE 的读取器硬性要求 Header.version = 10，本程序之前一直写 11，所以它第一关就把文件判成非 UInk。现在统一按 UInk 1.0（version 10）写出，ICC-CE 可直接打开；顺带修正打开 .uink 时把 Header[6] 时间戳当成页数的 bug（应为 Header[5] pageNum）。另外保存成功的提示会标明“UInk v10，ICC-CE 可直接打开”。"
+            --notes "这版只修一个卡脖子的问题：用 ICC-CE 打开 .uink 提示「无效文件」。根因不在文件关联，而在版本号——ICC-CE 的读取器硬性要求 Header.version = 10，本程序之前一直写 11，所以它第一关就把文件判成非 UInk。现在统一按 UInk 1.0（version 10）写出，ICC-CE 可直接打开；顺带修正打开 .uink 时把 Header[6] 时间戳当成页数的 bug（应为 Header[5] pageNum）。另外保存成功的提示会标明「UInk v10，ICC-CE 可直接打开」。"
