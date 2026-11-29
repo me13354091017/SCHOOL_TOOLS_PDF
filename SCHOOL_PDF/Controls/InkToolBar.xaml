@@ -67,7 +67,6 @@
                     Margin="2,0,0,0"
                     Padding="1"
                     Background="{DynamicResource FloatBarBackground}"
-                    BorderBrush="{DynamicResource FloatBarBorderBrush}"
                     BorderThickness="0"
                     CornerRadius="5"
                     MouseLeftButtonDown="BorderFloatingBarMainControls_MouseLeftButtonDown"
@@ -197,8 +196,11 @@
                                 <Border x:Name="PenPaletteRoot"
                                     Background="{DynamicResource FloatBarBackgroundWithoutOpacity}"
                                     BorderBrush="{DynamicResource FloatBarBorderBrush}"
-                                    BorderThickness="2"
+                                    BorderThickness="0"
                                     CornerRadius="14">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="18" Opacity="0.25" ShadowDepth="6" Direction="270" />
+                                    </Border.Effect>
                                     <Border.Resources>
                                         <!--  紧凑 Pivot：复用 IUWM 的字号资源键与 TabItemPivot 样式基类（须先于 TabControl 声明，StaticResource 不支持前向引用）  -->
                                         <sys:Double x:Key="PivotHeaderItemFontSize">18</sys:Double>
@@ -706,9 +708,11 @@
                                 <Border x:Name="EraserPaletteRoot"
                                     MinWidth="250"
                                     Background="{DynamicResource FloatBarBackgroundWithoutOpacity}"
-                                    BorderBrush="{DynamicResource FloatBarBorderBrush}"
-                                    BorderThickness="2"
+                                    BorderThickness="0"
                                     CornerRadius="14">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="18" Opacity="0.25" ShadowDepth="6" Direction="270" />
+                                    </Border.Effect>
                                     <Border.Resources>
                                         <!--  紧凑 Pivot：与 PenPalette 同款字号资源键 + TabItemPivot 样式基类（须先于 TabControl 声明）  -->
                                         <sys:Double x:Key="PivotHeaderItemFontSize">18</sys:Double>
@@ -969,8 +973,11 @@
                                 <Border x:Name="BorderDrawShape"
                                     Background="{DynamicResource FloatBarBackgroundWithoutOpacity}"
                                     BorderBrush="{DynamicResource FloatBarBorderBrush}"
-                                    BorderThickness="2"
+                                    BorderThickness="0"
                                     CornerRadius="14">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="18" Opacity="0.25" ShadowDepth="6" Direction="270" />
+                                    </Border.Effect>
                                     <ikw:SimpleStackPanel Orientation="Vertical">
                                         <Grid Margin="14,8,10,2">
                                             <TextBlock x:Name="ShapeHintTextBlock"
@@ -1119,13 +1126,25 @@
                                 <Border x:Name="MorePaletteRoot"
                                     MinWidth="208"
                                     Background="{DynamicResource FloatBarBackgroundWithoutOpacity}"
-                                    BorderBrush="{DynamicResource FloatBarBorderBrush}"
-                                    BorderThickness="2"
+                                    BorderThickness="0"
                                     CornerRadius="14">
                                     <Border.Effect>
                                         <DropShadowEffect BlurRadius="22" Opacity="0.22" ShadowDepth="7" Direction="270" />
                                     </Border.Effect>
                                     <ikw:SimpleStackPanel Margin="6" Spacing="2">
+                                        <Border x:Name="MoreRowOpenWord"
+                                            Padding="10,9"
+                                            Background="Transparent"
+                                            CornerRadius="8"
+                                            Cursor="Hand"
+                                            MouseLeftButtonUp="MoreRowOpenWord_MouseLeftButtonUp"
+                                            MouseEnter="MoreRow_MouseEnter"
+                                            MouseLeave="MoreRow_MouseLeave">
+                                            <ikw:SimpleStackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Width="16" FontSize="14" VerticalAlignment="Center" Text="W" Foreground="{DynamicResource FloatBarForeground}" />
+                                                <TextBlock FontSize="14" VerticalAlignment="Center" Text="打开 Word（本程序另存）" Foreground="{DynamicResource FloatBarForeground}" />
+                                            </ikw:SimpleStackPanel>
+                                        </Border>
                                         <Border x:Name="MoreRowSavePdf"
                                             Padding="10,9"
                                             Background="Transparent"
@@ -1304,8 +1323,7 @@
             HorizontalAlignment="Left"
             VerticalAlignment="Top"
             Background="{DynamicResource FloatBarBackground}"
-            BorderBrush="{DynamicResource FloatBarBorderBrush}"
-            BorderThickness="1"
+            BorderThickness="0"
             CornerRadius="5"
             Cursor="SizeAll"
             ToolTip="拖动移动 · 单击收起 / 展开"
@@ -1317,6 +1335,12 @@
             <Border.Effect>
                 <DropShadowEffect BlurRadius="8" Opacity="0.30" ShadowDepth="3" Direction="270" />
             </Border.Effect>
+            <Border.RenderTransformOrigin>
+                <Point X="0.5" Y="0.5" />
+            </Border.RenderTransformOrigin>
+            <Border.RenderTransform>
+                <ScaleTransform x:Name="HandlePressScale" ScaleX="1" ScaleY="1" />
+            </Border.RenderTransform>
             <Grid>
                 <UniformGrid x:Name="HandleGripDots" Rows="3" Columns="3" Width="18" Height="18"
                              HorizontalAlignment="Center" VerticalAlignment="Center">

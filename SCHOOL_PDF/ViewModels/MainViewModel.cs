@@ -506,17 +506,50 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "PDF 文件 (*.pdf)|*.pdf",
-            Title = "打开 PDF"
+            Filter = "支持的文档 (*.pdf;*.docx)|*.pdf;*.docx|PDF 文件 (*.pdf)|*.pdf|Word 文件 (*.docx)|*.docx",
+            Title = "打开文档"
         };
 
         if (dialog.ShowDialog() != true) return;
 
-        await OpenPdfFile(dialog.FileName);
+        if (IsDocxPath(dialog.FileName))
+            await OpenWordFile(dialog.FileName);
+        else
+            await OpenPdfFile(dialog.FileName);
+    }
+
+    private static bool IsDocxPath(string path)
+        => string.Equals(Path.GetExtension(path), ".docx", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>打开本程序另存的 .docx：重建临时 PDF 后走正常打开链路（标题仍显示 Word 原名）。</summary>
+    internal async Task OpenWordFile(string path)
+    {
+        IsOpeningPdf = true;
+        try
+        {
+            var (pdf, reason) = await Task.Run(() =>
+            {
+                var built = WordDocumentLoader.TryBuildPdf(path, out var why);
+                return (built, why);
+            });
+            if (pdf is null)
+            {
+                IsOpeningPdf = false;
+                await ShowOpenFailedDialog(path, reason ?? "无法打开这个 Word 文件。");
+                return;
+            }
+            await OpenPdfFile(pdf, null, Path.GetFileNameWithoutExtension(path) + "（Word）");
+        }
+        catch (Exception ex)
+        {
+            IsOpeningPdf = false;
+            App.Log("OpenWordFile", ex);
+            await ShowOpenFailedDialog(path, ex.Message);
+        }
     }
 
     /// <summary>打开指定路径的 PDF（对话框选择与启动参数带入共用）。</summary>
-    internal async Task OpenPdfFile(string path, string? password = null)
+    internal async Task OpenPdfFile(string path, string? password = null, string? displayName = null)
     {
         IsOpeningPdf = true;   // 先显示加载页（不透明全屏，同时天然阻断再次点击）
         try
@@ -572,7 +605,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // 回 UI 线程：建集合 + 后续懒加载（InkStore 只在 UI 线程赋值/读取）
             InkStore = sizes.store;
             ApplyDocumentMenuState(sizes.viewState);   // 菜单记忆回读（先复位代码默认，再按键覆盖）
-            PdfName = Path.GetFileNameWithoutExtension(path);
+            PdfName = displayName ?? Path.GetFileNameWithoutExtension(path);
             HasPdf = true;
             _pageRotations.Clear();   // 旋转态必须先于 ReloadPages 生效（槽位尺寸按各页旋转角交换）
             foreach (var (index, rotation) in sizes.pageRotations)

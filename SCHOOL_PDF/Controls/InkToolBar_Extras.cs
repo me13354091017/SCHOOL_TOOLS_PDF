@@ -341,6 +341,22 @@ public partial class InkToolBar
         }
     }
 
+    /// <summary>打开 Word：只支持本程序「另存为 Word」导出的 .docx（页面图重建临时 PDF）。</summary>
+    private async void MoreRowOpenWord_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        CloseMorePalette();
+        if (Vm is not { } vm)
+            return;
+        var dialog = new OpenFileDialog
+        {
+            Filter = "Word 文件 (*.docx)|*.docx",
+            Title = "打开 Word"
+        };
+        if (dialog.ShowDialog() != true)
+            return;
+        await vm.OpenWordFile(dialog.FileName);
+    }
+
     /// <summary>导入 UInk：按页号把墨迹写回本文档（同页原有墨迹被替换）。</summary>
     private void MoreRowImport_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
