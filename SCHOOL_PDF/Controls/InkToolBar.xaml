@@ -1230,7 +1230,7 @@
                                         </Border>
                                         <Border Padding="10,6,10,8">
                                             <TextBlock FontSize="11" TextWrapping="Wrap" MaxWidth="190" Foreground="{DynamicResource FloatBarForeground}" Opacity="0.62"
-                                                Text="UInk 是开放的墨迹文件规范（.uink，MessagePack 对象流，Inkeys 与 ICC-CE 通用），换软件搬批注用它。误迹查杀只删极小孤立墨点。" />
+                                                Text="UInk 是开放墨迹规范（.uink，Inkeys / ICC-CE 通用）。保存时可选 1.0（兼容 ICC-CE）或 1.1（新标准，ICC-CE 会拒绝）。" />
                                         </Border>
                                     </ikw:SimpleStackPanel>
                                     </ScrollViewer>

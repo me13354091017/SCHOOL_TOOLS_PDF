@@ -326,7 +326,8 @@ public partial class InkToolBar
             strokeCount += page.Strokes.Count;
         var dialog = new SaveFileDialog
         {
-            Filter = "UInk 墨迹 (*.uink)|*.uink|JSON 文件 (*.json)|*.json",
+            Filter = UInkSerializer.SaveFilter,
+            FilterIndex = 1,
             Title = "导出 UInk 墨迹",
             DefaultExt = UInkSerializer.FileExtension,
             FileName = UInkSerializer.SuggestFileName(vm.PdfName)
@@ -335,9 +336,10 @@ public partial class InkToolBar
         {
             try
             {
-                byte[] package = await vm.BuildUInkPackageAsync();
+                int formatVersion = UInkSerializer.VersionFromFilterIndex(dialog.FilterIndex);
+                byte[] package = await vm.BuildUInkPackageAsync(formatVersion);
                 await File.WriteAllBytesAsync(dialog.FileName, package);
-                ShowHint($"已导出整个 PDF + {strokeCount} 笔墨迹（单文件 UInk，ICC-CE 可打开墨迹）。", "导出 UInk");
+                ShowHint($"已导出整个 PDF + {strokeCount} 笔墨迹（{UInkSerializer.VersionLabel(formatVersion)}）。", "导出 UInk");
             }
             catch (Exception ex)
             {
@@ -495,7 +497,8 @@ public partial class InkToolBar
             strokeCount += page.Strokes.Count;
         var dialog = new SaveFileDialog
         {
-            Filter = "UInk 墨迹 (*.uink)|*.uink",
+            Filter = UInkSerializer.SaveFilter,
+            FilterIndex = 1,
             Title = "另存为 UInk 墨迹",
             DefaultExt = UInkSerializer.FileExtension,
             FileName = UInkSerializer.SuggestFileName(vm.PdfName)
@@ -504,9 +507,10 @@ public partial class InkToolBar
             return;
         try
         {
-            byte[] package = await vm.BuildUInkPackageAsync();
+            int formatVersion = UInkSerializer.VersionFromFilterIndex(dialog.FilterIndex);
+            byte[] package = await vm.BuildUInkPackageAsync(formatVersion);
             await File.WriteAllBytesAsync(dialog.FileName, package);
-            ShowHint($"已另存整个 PDF + {strokeCount} 笔墨迹（单文件 UInk）。", "另存为 UInk");
+            ShowHint($"已另存整个 PDF + {strokeCount} 笔墨迹（{UInkSerializer.VersionLabel(formatVersion)}）。", "另存为 UInk");
         }
         catch (Exception ex)
         {

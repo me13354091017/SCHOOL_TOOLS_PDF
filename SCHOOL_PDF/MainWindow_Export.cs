@@ -72,17 +72,25 @@ public partial class MainWindow
         }
     }
 
-    private async void SaveAsUInk_Click(object sender, RoutedEventArgs e)
+    private void SaveAsUInk_Click(object sender, RoutedEventArgs e) => SaveAsUInkFlow(null);
+
+    private void SaveAsUInk11_Click(object sender, RoutedEventArgs e) => SaveAsUInkFlow(UInkSerializer.Version11);
+
+    private async void SaveAsUInkFlow(int? forcedVersion)
     {
         if (!HasOpenDocument("另存 UInk"))
             return;
         int strokeCount = 0;
         foreach (var page in _viewModel.Pages)
             strokeCount += page.Strokes.Count;
+        bool only11 = forcedVersion == UInkSerializer.Version11;
         var dialog = new SaveFileDialog
         {
-            Filter = "UInk 墨迹 (*.uink)|*.uink",
-            Title = "另存为 UInk 墨迹",
+            Filter = only11
+                ? "UInk 1.1（新标准） (*.uink)|*.uink"
+                : UInkSerializer.SaveFilter,
+            FilterIndex = 1,
+            Title = only11 ? "另存为 UInk 1.1" : "另存为 UInk 墨迹",
             DefaultExt = UInkSerializer.FileExtension,
             FileName = UInkSerializer.SuggestFileName(_viewModel.PdfName)
         };
@@ -90,10 +98,11 @@ public partial class MainWindow
             return;
         try
         {
-            byte[] package = await _viewModel.BuildUInkPackageAsync();
+            int formatVersion = forcedVersion ?? UInkSerializer.VersionFromFilterIndex(dialog.FilterIndex);
+            byte[] package = await _viewModel.BuildUInkPackageAsync(formatVersion);
             await File.WriteAllBytesAsync(dialog.FileName, package);
             string inkPart = strokeCount == 0 ? "整个 PDF（暂无墨迹）" : $"整个 PDF + {strokeCount} 笔墨迹";
-            ShowFloatingTip($"已另存 {inkPart}（单文件 UInk v10，ICC-CE 可打开墨迹）：{dialog.FileName}",
+            ShowFloatingTip($"已另存 {inkPart}（{UInkSerializer.VersionLabel(formatVersion)}）：{dialog.FileName}",
                 iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Success);
         }
         catch (Exception ex)

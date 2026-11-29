@@ -10,7 +10,7 @@ using SchoolPdf.Services.UInk;
 
 namespace SchoolPdf.Services;
 
-/// <summary>UInk 1.0/1.1（Header.version = 10）读写实现，按 https://www.inkeys.top/standard/ 的公开规范：
+/// <summary>UInk 1.0/1.1（Header.version = 10/11）读写实现，按 https://www.inkeys.top/standard/ 的公开规范：
 /// 主文件是一串连续 MessagePack 对象——Header(Array 7) → Header Extension(Map) → 每页 Canvas(Map) + 若干 Ink(Map)。
 ///
 /// 能力声明（规范允许读取与写入分别声明等级）：
@@ -20,10 +20,24 @@ namespace SchoolPdf.Services;
 public static class UInkSerializer
 {
     public const string FileExtension = ".uink";
-    private const int FormatVersion = 10;   // ICC-CE 只接受 10；Inkeys 规范允许 10–19
+    /// <summary>UInk 1.0：ICC-CE 读取器硬性要求 Header.version = 10。</summary>
+    public const int VersionIccCe = 10;
+    /// <summary>UInk 1.1：规范要求 Header.version = 11；ICC-CE 会拒绝，Inkeys 可读。</summary>
+    public const int Version11 = 11;
 
     public const string WriteLevelText = "UInk 1.0 基础级（兼容 ICC-CE）";
+    public const string WriteLevelText11 = "UInk 1.1 基础级（新标准）";
     public const string ReadLevelText = "UInk 1.0/1.1 核心级";
+
+    /// <summary>另存为对话框的版本选项：第一项默认 1.0，第二项写 1.1。</summary>
+    public const string SaveFilter =
+        "UInk 1.0（兼容 ICC-CE） (*.uink)|*.uink|UInk 1.1（新标准） (*.uink)|*.uink";
+
+    public static int VersionFromFilterIndex(int filterIndex) =>
+        filterIndex == 2 ? Version11 : VersionIccCe;
+
+    public static string VersionLabel(int formatVersion) =>
+        formatVersion == Version11 ? "UInk 1.1" : "UInk 1.0（ICC-CE 可打开墨迹）";
 
     /// <summary>私有扩展：把原始 PDF 一起塞进 Header Extension 的 extra 里。
     /// 键名和结构只由本程序识别；ICC-CE 读到 extra 会跳过非字符串值，不会因此判无效。</summary>
@@ -112,20 +126,25 @@ public static class UInkSerializer
 
     /// <summary>连同原始 PDF 一起写成单文件 .uink：PDF 放在 Header Extension.extra.schoolPdf，
     /// 本程序打开时还原原 PDF + 墨迹；其他 UInk 软件会跳过私有 extra，只显示墨迹。</summary>
-    public static byte[] Build(IEnumerable<PageModel> pages, string documentName, byte[]? pdfBytes, string? pdfFileName, string? pdfPassword = null)
+    public static byte[] Build(IEnumerable<PageModel> pages, string documentName, byte[]? pdfBytes,
+        string? pdfFileName, string? pdfPassword = null, int formatVersion = VersionIccCe,
+        double coordinateScale = 1.0)
     {
+        // 1.0 用平台无关逻辑像素；1.1 用设备像素，按当前 DPI 把 DIP 坐标换算成物理像素。
+        double coord = formatVersion >= Version11 && coordinateScale > 0 ? coordinateScale : 1.0;
         var list = new List<PageModel>();
         int maxWidth = 1, maxHeight = 1;
         int pageNum = 0;
         var pageSizes = new List<(int W, int H)>();
         foreach (var page in pages)
         {
-            if (page.ContentWidth > maxWidth)
-                maxWidth = page.ContentWidth;
-            if (page.ContentHeight > maxHeight)
-                maxHeight = page.ContentHeight;
-            pageSizes.Add(((int)Math.Max(1, Math.Round((double)page.ContentWidth)),
-                           (int)Math.Max(1, Math.Round((double)page.ContentHeight))));
+            int pageW = (int)Math.Max(1, Math.Round(page.ContentWidth * coord));
+            int pageH = (int)Math.Max(1, Math.Round(page.ContentHeight * coord));
+            if (pageW > maxWidth)
+                maxWidth = pageW;
+            if (pageH > maxHeight)
+                maxHeight = pageH;
+            pageSizes.Add((pageW, pageH));
             list.Add(page);
             pageNum++;   // 空白页也计入：每页都会写出一个 Canvas（FILE-5）
         }
@@ -137,7 +156,7 @@ public static class UInkSerializer
         // ── Header：固定 array(7)，字段位宽不可变（HDR-1）──
         writer.WriteArray(7);
         writer.WriteUInt16(0);                          // type
-        writer.WriteUInt16((ushort)FormatVersion);      // version = 10（ICC-CE 只认 10）
+        writer.WriteUInt16((ushort)formatVersion);      // 10 = ICC-CE 兼容；11 = UInk 1.1
         writer.WriteString(Guid.NewGuid().ToString());  // guid（str8，36 字符）
         writer.WriteUInt32(1);                          // deviceNum
         writer.WriteUInt32(1);                          // workspaceNum
@@ -293,11 +312,11 @@ public static class UInkSerializer
                 double prevX = 0, prevY = 0;
                 for (int i = 0; i < points.Count; i++)
                 {
-                    double x = points[i].X;
-                    double y = points[i].Y;
+                    double x = points[i].X * coord;
+                    double y = points[i].Y * coord;
                     // 压感直接烘焙进逐点 width（INK-8：UInk 不注册压感通道，笔锋只能体现在 width）
                     float pressure = points[i].PressureFactor;
-                    float width = (float)(baseHeight * (0.5 + Math.Clamp(pressure, 0f, 1f)));
+                    float width = (float)(baseHeight * coord * (0.5 + Math.Clamp(pressure, 0f, 1f)));
                     if (width <= 0.05f)
                         width = 0.05f;
 
@@ -545,4 +564,3 @@ public static class UInkSerializer
         return name + FileExtension;
     }
 }
-

@@ -461,7 +461,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>生成单文件 .uink：整份 PDF 的原始字节 + 全部页面墨迹一起打包。
     /// PDF 放进 Header Extension.extra，打开时优先还原原 PDF；旧版 .uink 仍按空白画布打开。</summary>
-    internal async Task<byte[]> BuildUInkPackageAsync()
+    internal async Task<byte[]> BuildUInkPackageAsync(int formatVersion = UInkSerializer.VersionIccCe)
     {
         if (!HasPdf || Pages.Count == 0)
             throw new InvalidOperationException("还没有打开 PDF。");
@@ -481,7 +481,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
         if (!looksPdf)
             throw new InvalidOperationException("当前 PDF 数据不是有效的 PDF 文件，已取消保存。");
-        return UInkSerializer.Build(Pages, PdfName, pdfBytes, pdfFileName, _pdf.DocumentPassword);
+        return UInkSerializer.Build(Pages, PdfName, pdfBytes, pdfFileName, _pdf.DocumentPassword, formatVersion,
+            formatVersion >= UInkSerializer.Version11 ? Math.Max(1.0, DpiScale) : 1.0);
     }
 
     /// <summary>另存为 Word（每页含批注的图片写进 .docx）。返回导出页数。</summary>
