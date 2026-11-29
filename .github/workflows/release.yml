@@ -17,17 +17,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Apply 0.1.31 patch
+      - name: Apply 0.1.32 patch
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          curl.exe -fsSL -o patch031.patch "https://aka.doubaocdn.com/s/Nraa32hr6k"
-          $h = (Get-FileHash patch031.patch -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne "57ea50b7d61f920a37a2ea54ecb87d131d19d63e65932d014877c095322271bb") { throw "patch hash mismatch: $h" }
-          git apply --ignore-whitespace --whitespace=nowarn patch031.patch
+          curl.exe -fsSL -o patch032.patch "https://aka.doubaocdn.com/s/9nbHxXjUAC"
+          $h = (Get-FileHash patch032.patch -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne "a8598ab34465ebb5a7b5cff66f194a61bae36f3ae4149cb2003f13ee0ad1da31") { throw "patch hash mismatch: $h" }
+          git apply --ignore-whitespace --whitespace=nowarn patch032.patch
           if ($LASTEXITCODE -ne 0) { throw "git apply failed: $LASTEXITCODE" }
-          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.31"' -Quiet)) { throw "installer.iss 未升到 0.1.31，补丁没生效" }
-          Remove-Item patch031.patch -Force
+          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.32"' -Quiet)) { throw "installer.iss 未升到 0.1.32，补丁没生效" }
+          Remove-Item patch032.patch -Force
           git status --short
 
       - uses: actions/setup-dotnet@v4
@@ -49,7 +49,7 @@ jobs:
           git config user.name "school-tools-bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A
-          git commit -m "feat: 0.1.31 文件菜单直达另存为 + 收起展开加固"
+          git commit -m "feat: 0.1.32 UInk 新图标 + 文件默认关联"
           if ($LASTEXITCODE -eq 0) { git push }
 
       - name: Replace GitHub Release
@@ -57,8 +57,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v0.1.31 --yes --cleanup-tag 2>$null
-          git push origin :refs/tags/v0.1.31 2>$null
-          gh release create v0.1.31 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
-            --title "v0.1.31 文件菜单直达另存为 + 收起展开加固" `
-            --notes "这版把「另存为」搬到明面上，并加固浮动栏的收起/展开。一、顶部「文件」菜单现在直接列出：另存为 PDF（含批注）、另存为 Word、另存为 UInk 墨迹、打开 UInk（白板），不用再去浮动栏最右边「更多」里翻；另存成功会提示完整保存路径，找不到文件时照着路径去找。二、浮动栏收起后再展开、鼠标移到贴边隐藏的拖动块自动展开，都会先按当前窗口尺寸重摆位置，避免栏被摆到屏幕外；拖到屏幕左右边缘放不下时，自动翻到另一侧展开。三、0.1.30 的改动保留：删除打开 Word、新增打开 .uink（按画布尺寸建空白 PDF 灌墨迹）、拖动块在左半边栏向右展开、右半边栏向左展开。四、安装包继续注册 .pdf 与 .uink 文件关联，双击 .uink 直接进白板。"
+          gh release delete v0.1.32 --yes --cleanup-tag 2>$null
+          git push origin :refs/tags/v0.1.32 2>$null
+          gh release create v0.1.32 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
+            --title "v0.1.32 UInk 新图标 + 文件默认关联" `
+            --notes "这版专门修 .uink 的门面。一、新绘 .uink 专用图标：深蓝渐变底、白色 U 形笔迹、青色墨迹收尾，含 256/128/64/48/32/24/16 全尺寸，文件列表、开始菜单和「打开方式」里都显示这个图标。二、安装包把 .uink 默认关联到本程序（注册表 .uink 默认值指向 SCHOOL_TOOLS_PDF.UINK）并注册 ProgID 图标，双击 .uink 直接进白板，不再落到记事本或图片查看器里显示「无效文件」。三、打开损坏或不是 UInk 的文件时，错误提示统一写明「无效文件：不是 UInk 墨迹 / 缺少画布尺寸 / 文件头无法解码」。四、UInk 仍是开放的 1.1 格式，格式本身没动；用记事本硬开二进制只会看到乱码，这是正常现象。"
