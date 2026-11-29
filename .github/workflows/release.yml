@@ -17,17 +17,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Apply 0.1.32 patch
+      - name: Apply 0.1.33 patch
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          curl.exe -fsSL -o patch032.patch "https://aka.doubaocdn.com/s/9nbHxXjUAC"
-          $h = (Get-FileHash patch032.patch -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne "a8598ab34465ebb5a7b5cff66f194a61bae36f3ae4149cb2003f13ee0ad1da31") { throw "patch hash mismatch: $h" }
-          git apply --ignore-whitespace --whitespace=nowarn patch032.patch
+          curl.exe -fsSL -o patch033.patch "https://aka.doubaocdn.com/s/TVBYBzEBGF"
+          $h = (Get-FileHash patch033.patch -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne "9345feac89b40137e78d2cd448cf4ea890e9423da99c61a862b5a96bdf751636") { throw "patch hash mismatch: $h" }
+          git apply --ignore-whitespace --whitespace=nowarn patch033.patch
           if ($LASTEXITCODE -ne 0) { throw "git apply failed: $LASTEXITCODE" }
-          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.32"' -Quiet)) { throw "installer.iss 未升到 0.1.32，补丁没生效" }
-          Remove-Item patch032.patch -Force
+          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.33"' -Quiet)) { throw "installer.iss 未升到 0.1.33，补丁没生效" }
+          Remove-Item patch033.patch -Force
           git status --short
 
       - uses: actions/setup-dotnet@v4
@@ -49,7 +49,7 @@ jobs:
           git config user.name "school-tools-bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A
-          git commit -m "feat: 0.1.32 UInk 新图标 + 文件默认关联"
+          git commit -m "feat: 0.1.33 修复 Word 导出 + .uink 图标简化"
           if ($LASTEXITCODE -eq 0) { git push }
 
       - name: Replace GitHub Release
@@ -57,8 +57,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v0.1.32 --yes --cleanup-tag 2>$null
-          git push origin :refs/tags/v0.1.32 2>$null
-          gh release create v0.1.32 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
-            --title "v0.1.32 UInk 新图标 + 文件默认关联" `
-            --notes "这版专门修 .uink 的门面。一、新绘 .uink 专用图标：深蓝渐变底、白色 U 形笔迹、青色墨迹收尾，含 256/128/64/48/32/24/16 全尺寸，文件列表、开始菜单和「打开方式」里都显示这个图标。二、安装包把 .uink 默认关联到本程序（注册表 .uink 默认值指向 SCHOOL_TOOLS_PDF.UINK）并注册 ProgID 图标，双击 .uink 直接进白板，不再落到记事本或图片查看器里显示「无效文件」。三、打开损坏或不是 UInk 的文件时，错误提示统一写明「无效文件：不是 UInk 墨迹 / 缺少画布尺寸 / 文件头无法解码」。四、UInk 仍是开放的 1.1 格式，格式本身没动；用记事本硬开二进制只会看到乱码，这是正常现象。"
+          gh release delete v0.1.33 --yes --cleanup-tag 2>$null
+          git push origin :refs/tags/v0.1.33 2>$null
+          gh release create v0.1.33 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
+            --title "v0.1.33 修复 Word 导出 + .uink 图标简化" `
+            --notes "这版主要干两件事：修 Word 导出、把 .uink 图标改成 PDF 同款。一、「另存为 Word」失败的根因是墨迹在后台线程被直接绘制——WPF 的 Stroke 属于 UI 线程，跨线程会抛异常；现在整页墨迹先在 UI 线程渲染成位图，再交给后台合成、编码，Word 导出恢复正常。二、.uink 图标不再单独设计，直接沿用 PDF 文件图标，只把中间的「PDF」换成「.uink」，一眼就知道是同一家的文件。三、安装包继续把 .uink 默认关联到本程序，双击进白板。四、另存 Word 失败时会带上具体原因，方便定位。"
