@@ -72,19 +72,13 @@ public partial class MainWindow
         }
     }
 
-    private void SaveAsUInk_Click(object sender, RoutedEventArgs e)
+    private async void SaveAsUInk_Click(object sender, RoutedEventArgs e)
     {
         if (!HasOpenDocument("另存 UInk"))
             return;
         int strokeCount = 0;
         foreach (var page in _viewModel.Pages)
             strokeCount += page.Strokes.Count;
-        if (strokeCount == 0)
-        {
-            ShowFloatingTip("这份文档还没有批注，先写两笔再另存。",
-                iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Warning);
-            return;
-        }
         var dialog = new SaveFileDialog
         {
             Filter = "UInk 墨迹 (*.uink)|*.uink",
@@ -96,8 +90,10 @@ public partial class MainWindow
             return;
         try
         {
-            File.WriteAllBytes(dialog.FileName, UInkSerializer.Build(_viewModel.Pages, _viewModel.PdfName));
-            ShowFloatingTip($"已另存 {strokeCount} 笔墨迹（UInk v10，ICC-CE 可直接打开）：{dialog.FileName}",
+            byte[] package = await _viewModel.BuildUInkPackageAsync();
+            await File.WriteAllBytesAsync(dialog.FileName, package);
+            string inkPart = strokeCount == 0 ? "整个 PDF（暂无墨迹）" : $"整个 PDF + {strokeCount} 笔墨迹";
+            ShowFloatingTip($"已另存 {inkPart}（单文件 UInk v10，ICC-CE 可打开墨迹）：{dialog.FileName}",
                 iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Success);
         }
         catch (Exception ex)

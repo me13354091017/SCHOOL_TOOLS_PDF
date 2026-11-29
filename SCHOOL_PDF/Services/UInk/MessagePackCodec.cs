@@ -71,6 +71,14 @@ internal sealed class MpWriter
 
     public void WriteBool(bool value) => _stream.WriteByte(value ? (byte)0xC3 : (byte)0xC2);
 
+    /// <summary>二进制：统一 bin32（PDF 附件通常远大于 64KB；bin32 可覆盖到 4GB）。</summary>
+    public void WriteBinary(byte[] value)
+    {
+        _stream.WriteByte(0xC6);
+        WriteUInt32Raw((uint)value.Length);
+        _stream.Write(value, 0, value.Length);
+    }
+
     /// <summary>字符串：≤15 字符用 fixstr；≤255 用 str8（Header.guid 36 字符正好走 str8）。</summary>
     public void WriteString(string? value)
     {
@@ -112,7 +120,7 @@ internal sealed class MpWriter
 /// 解码失败抛出 IOException —— 调用方按 UInk 崩溃恢复规则（FILE-16/17）保留之前的完整对象。</summary>
 internal static class MpReader
 {
-    public static object? Read(byte[] data, ref int pos)
+    public static object? Read(byte[] data, ref int pos, bool materializeBinary = true)
     {
         if (pos >= data.Length)
             throw new IOException("对象流已到末尾");
@@ -122,9 +130,9 @@ internal static class MpReader
         if (marker >= 0xE0)                        // negative fixint
             return (long)(int)marker;
         if (marker >= 0x80 && marker <= 0x8F)      // fixmap
-            return ReadMap(data, ref pos, marker & 0x0F);
+            return ReadMap(data, ref pos, marker & 0x0F, materializeBinary);
         if (marker >= 0x90 && marker <= 0x9F)      // fixarray
-            return ReadArray(data, ref pos, marker & 0x0F);
+            return ReadArray(data, ref pos, marker & 0x0F, materializeBinary);
         if (marker >= 0xA0 && marker <= 0xBF)      // fixstr
             return ReadString(data, ref pos, marker & 0x1F);
 
@@ -133,9 +141,9 @@ internal static class MpReader
             case 0xC0: return null;
             case 0xC2: return false;
             case 0xC3: return true;
-            case 0xC4: { int n = ReadU8(data, ref pos); Skip(data, ref pos, n); return null; }   // bin8
-            case 0xC5: { int n = ReadU16(data, ref pos); Skip(data, ref pos, n); return null; }  // bin16
-            case 0xC6: { int n = (int)ReadU32(data, ref pos); Skip(data, ref pos, n); return null; }
+            case 0xC4: { int n = ReadU8(data, ref pos); return materializeBinary ? ReadBytes(data, ref pos, n) : SkipBinary(data, ref pos, n); }   // bin8
+            case 0xC5: { int n = ReadU16(data, ref pos); return materializeBinary ? ReadBytes(data, ref pos, n) : SkipBinary(data, ref pos, n); }  // bin16
+            case 0xC6: { int n = (int)ReadU32(data, ref pos); return materializeBinary ? ReadBytes(data, ref pos, n) : SkipBinary(data, ref pos, n); }
             case 0xCA: return (double)BitConverter.Int32BitsToSingle((int)ReadU32(data, ref pos)); // float32
             case 0xCB: return BitConverter.Int64BitsToDouble((long)ReadU64(data, ref pos));        // float64
             case 0xCC: return (long)ReadU8(data, ref pos);                                      // uint8
@@ -149,10 +157,10 @@ internal static class MpReader
             case 0xD9: return ReadString(data, ref pos, ReadU8(data, ref pos));                  // str8
             case 0xDA: return ReadString(data, ref pos, ReadU16(data, ref pos));                // str16
             case 0xDB: return ReadString(data, ref pos, (int)ReadU32(data, ref pos));           // str32
-            case 0xDC: return ReadArray(data, ref pos, ReadU16(data, ref pos));                 // array16
-            case 0xDD: return ReadArray(data, ref pos, (int)ReadU32(data, ref pos));            // array32
-            case 0xDE: return ReadMap(data, ref pos, ReadU16(data, ref pos));                   // map16
-            case 0xDF: return ReadMap(data, ref pos, (int)ReadU32(data, ref pos));              // map32
+            case 0xDC: return ReadArray(data, ref pos, ReadU16(data, ref pos), materializeBinary);                 // array16
+            case 0xDD: return ReadArray(data, ref pos, (int)ReadU32(data, ref pos), materializeBinary);            // array32
+            case 0xDE: return ReadMap(data, ref pos, ReadU16(data, ref pos), materializeBinary);                   // map16
+            case 0xDF: return ReadMap(data, ref pos, (int)ReadU32(data, ref pos), materializeBinary);              // map32
             case 0xD4: Skip(data, ref pos, 1 + 1); return null;                                 // fixext1
             case 0xD5: Skip(data, ref pos, 1 + 2); return null;                                 // fixext2
             case 0xD6: Skip(data, ref pos, 1 + 4); return null;                                 // fixext4
@@ -166,21 +174,21 @@ internal static class MpReader
         }
     }
 
-    private static List<object?> ReadArray(byte[] data, ref int pos, int count)
+    private static List<object?> ReadArray(byte[] data, ref int pos, int count, bool materializeBinary)
     {
         var list = new List<object?>(count);
         for (int i = 0; i < count; i++)
-            list.Add(Read(data, ref pos));
+            list.Add(Read(data, ref pos, materializeBinary));
         return list;
     }
 
-    private static Dictionary<string, object?> ReadMap(byte[] data, ref int pos, int count)
+    private static Dictionary<string, object?> ReadMap(byte[] data, ref int pos, int count, bool materializeBinary)
     {
         var map = new Dictionary<string, object?>(count, StringComparer.Ordinal);
         for (int i = 0; i < count; i++)
         {
-            object? key = Read(data, ref pos);
-            object? value = Read(data, ref pos);
+            object? key = Read(data, ref pos, materializeBinary);
+            object? value = Read(data, ref pos, materializeBinary);
             if (key is string text)
                 map[text] = value;
         }
@@ -205,6 +213,12 @@ internal static class MpReader
         if (length < 0 || pos + length > data.Length)
             throw new IOException("对象流越界");
         pos += length;
+    }
+
+    private static object? SkipBinary(byte[] data, ref int pos, int length)
+    {
+        Skip(data, ref pos, length);
+        return null;
     }
 
     private static int ReadU8(byte[] data, ref int pos)
@@ -290,6 +304,8 @@ internal static class MpValues
     }
 
     public static string? AsString(object? value) => value as string;
+
+    public static byte[]? AsBinary(object? value) => value as byte[];
 
     public static bool? AsBool(object? value) => value as bool?;
 

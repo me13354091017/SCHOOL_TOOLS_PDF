@@ -2,7 +2,7 @@
 
 面向课堂讲授与教学资料批注的 Windows PDF 应用——阅读、手写、标注在同一套工作流里完成，讲解时的圈画、公式推演与图形示意不必再切换到另一款白板工具。
 
-当前版本 **v0.1.34（UInk v10 兼容 ICC-CE）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
+当前版本 **v0.1.35（.uink 内嵌整份 PDF）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
 
 ## 功能
 
@@ -41,6 +41,7 @@
 
 | 版本 | 内容 |
 | --- | --- |
+| **v0.1.35** | 保存 .uink 时把整份原始 PDF 一起装进同一个文件：打开后直接还原原 PDF 与批注，不再按画布尺寸新建空白页；带密码的 PDF 会把密码一并记在私有扩展里，ICC-CE 等软件仍只读墨迹、自动跳过内嵌 PDF；保存提示改为「整个 PDF + N 笔墨迹」 |
 | **v0.1.34** | 修复 ICC-CE 打开 .uink 提示“无效文件”：ICC-CE 读取器只接受 Header.version=10，本程序之前写的是 11；现在统一按 v10 写出，同时修正打开 .uink 时页数取错 Header 字段（[5] pageNum，不是 [6] 时间戳）的问题 |
 | **v0.1.33** | 修复「另存为 Word」失败：墨迹改在 UI 线程渲染后再合成，后台线程不再直接碰 Stroke；.uink 图标改成和 PDF 图标同款，只把「PDF」字样换成「.uink」；另存 Word 失败时会带上具体页号和原因 |
 | **v0.1.32** | 新绘 .uink 专用图标（深蓝底 + 白色 U 形笔迹 + 青色墨迹），安装包把 .uink 默认关联到本程序并注册专用图标；打开无效 UInk 时提示统一为「无效文件」 |
@@ -66,7 +67,7 @@
 
 ## 下载
 
-- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.34/SCHOOL_TOOLS_PDF_x64_setup.exe)
+- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.35/SCHOOL_TOOLS_PDF_x64_setup.exe)
 
 ## 仓库结构
 

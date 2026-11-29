@@ -459,6 +459,31 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         return overlays.Count;
     }
 
+    /// <summary>生成单文件 .uink：整份 PDF 的原始字节 + 全部页面墨迹一起打包。
+    /// PDF 放进 Header Extension.extra，打开时优先还原原 PDF；旧版 .uink 仍按空白画布打开。</summary>
+    internal async Task<byte[]> BuildUInkPackageAsync()
+    {
+        if (!HasPdf || Pages.Count == 0)
+            throw new InvalidOperationException("还没有打开 PDF。");
+        string pdfFileName = (string.IsNullOrWhiteSpace(PdfName) ? "document" : PdfName) + ".pdf";
+        byte[] pdfBytes = await Task.Run(() => _pdf.ExtractDocumentBytes());
+        bool looksPdf = false;
+        int scan = Math.Min(1024, pdfBytes.Length - 5);
+        for (int i = 0; i <= scan; i++)
+        {
+            if (pdfBytes[i] == (byte)'%' && pdfBytes[i + 1] == (byte)'P'
+                && pdfBytes[i + 2] == (byte)'D' && pdfBytes[i + 3] == (byte)'F'
+                && pdfBytes[i + 4] == (byte)'-')
+            {
+                looksPdf = true;
+                break;
+            }
+        }
+        if (!looksPdf)
+            throw new InvalidOperationException("当前 PDF 数据不是有效的 PDF 文件，已取消保存。");
+        return UInkSerializer.Build(Pages, PdfName, pdfBytes, pdfFileName, _pdf.DocumentPassword);
+    }
+
     /// <summary>另存为 Word（每页含批注的图片写进 .docx）。返回导出页数。</summary>
     internal async Task<int> ExportWordAsync(string targetPath)
     {
@@ -534,8 +559,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
             var (pdf, reason) = await Task.Run(() =>
             {
-                var built = UInkDocumentLoader.BuildBlankPdf(path, info, out var why);
-                return (built, why);
+                if (info.PdfBytes is { Length: > 0 })
+                {
+                    var embedded = UInkDocumentLoader.MaterializeEmbeddedPdf(path, info, out var embeddedWhy);
+                    return (embedded, embeddedWhy);
+                }
+                var blank = UInkDocumentLoader.BuildBlankPdf(path, info, out var blankWhy);
+                return (blank, blankWhy);
             });
             if (pdf is null)
             {
@@ -544,7 +574,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 return;
             }
 
-            await OpenPdfFile(pdf, null, Path.GetFileNameWithoutExtension(path) + "（UInk）");
+            await OpenPdfFile(pdf, string.IsNullOrEmpty(info.PdfPassword) ? null : info.PdfPassword,
+                Path.GetFileNameWithoutExtension(path) + "（UInk）", inkStorePath: path);
 
             // 之前在这份 UInk 白板上写过（墨迹库有恢复）就继续上次的，不再用文件里的旧墨迹覆盖
             bool hasRestoredInk = Pages.Any(page => page.Strokes.Count > 0);
@@ -557,19 +588,23 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     return;
                 }
 
-                // UInk 的坐标是导出文档当时的页面像素，换成本文档的渲染宽度要按比例缩放
+                // UInk 的坐标是导出文档当时的页面像素，换成本文档的渲染宽度要按比例缩放。
+                // 内嵌 PDF 的页面尺寸可能各不相同，优先用每页保存时记录的宽高。
                 for (int i = 0; i < Pages.Count; i++)
                 {
                     var page = Pages[i];
                     if (page.ContentWidth <= 0 || page.ContentHeight <= 0)
                         continue;
-                    double sx = info.Width > 0 ? page.ContentWidth / (double)info.Width : 1;
-                    double sy = info.Height > 0 ? page.ContentHeight / (double)info.Height : 1;
+                    int sourceW = info.PageWidths.Count > i ? info.PageWidths[i] : info.Width;
+                    int sourceH = info.PageHeights.Count > i ? info.PageHeights[i] : info.Height;
+                    double sx = sourceW > 0 ? page.ContentWidth / (double)sourceW : 1;
+                    double sy = sourceH > 0 ? page.ContentHeight / (double)sourceH : 1;
                     if (Math.Abs(sx - 1) < 0.001 && Math.Abs(sy - 1) < 0.001)
                         continue;
                     ScalePageStrokes(page, sx, sy);
                 }
-                ConsoleLog.Write("UInk打开", $"已载入 {result.PageCount} 页、{result.StrokeCount} 笔墨迹：{path}");
+                ConsoleLog.Write("UInk打开",
+                    $"已载入 {result.PageCount} 页、{result.StrokeCount} 笔墨迹{(info.PdfBytes is { Length: > 0 } ? "（含内嵌 PDF）" : "（空白画布）")}：{path}");
             }
         }
         catch (Exception ex)
@@ -602,7 +637,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>打开指定路径的 PDF（对话框选择与启动参数带入共用）。</summary>
-    internal async Task OpenPdfFile(string path, string? password = null, string? displayName = null)
+    internal async Task OpenPdfFile(string path, string? password = null, string? displayName = null,
+        string? inkStorePath = null)
     {
         IsOpeningPdf = true;   // 先显示加载页（不透明全屏，同时天然阻断再次点击）
         try
@@ -626,7 +662,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 _pdf.OpenDocument(path, password);
                 // 墨迹库是磁盘 + SQLite 的活，与 PDFium 取尺寸互不相干：先甩出去并行跑，
                 // 几百页文档 + 大墨迹库时这一截能省掉上百毫秒（原实现是串着等）。
-                var storeTask = Task.Run(() => autoSave ? InkStoreService.TryOpen(path) : null);
+                var storeTask = Task.Run(() => autoSave ? InkStoreService.TryOpen(inkStorePath ?? path) : null);
 
                 // 一次持锁走完所有页：原实现每页各拿一次 PdfiumLock、且分两圈算两种宽度，
                 // 几百页的课件光锁开销就上千次。现在锁内一次循环同时算页面与缩略图槽位。

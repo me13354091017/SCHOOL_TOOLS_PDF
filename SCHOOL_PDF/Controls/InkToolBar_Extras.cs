@@ -312,8 +312,8 @@ public partial class InkToolBar
             row.Background = Brushes.Transparent;
     }
 
-    /// <summary>导出 UInk：整份文档的墨迹写成一个 .uink（JSON）。</summary>
-    private void MoreRowExport_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    /// <summary>导出 UInk：整份 PDF + 墨迹写成一个 .uink。</summary>
+    private async void MoreRowExport_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         CloseMorePalette();
         if (Vm is not { } vm || vm.Pages.Count == 0)
@@ -324,11 +324,6 @@ public partial class InkToolBar
         int strokeCount = 0;
         foreach (var page in vm.Pages)
             strokeCount += page.Strokes.Count;
-        if (strokeCount == 0)
-        {
-            ShowHint("这份文档还没有批注。", "导出 UInk");
-            return;
-        }
         var dialog = new SaveFileDialog
         {
             Filter = "UInk 墨迹 (*.uink)|*.uink|JSON 文件 (*.json)|*.json",
@@ -340,8 +335,9 @@ public partial class InkToolBar
         {
             try
             {
-                File.WriteAllBytes(dialog.FileName, UInkSerializer.Build(vm.Pages, vm.PdfName));
-                ShowHint($"已导出 {strokeCount} 笔墨迹（{UInkSerializer.WriteLevelText}，Inkeys / ICC-CE 可直接打开）。", "导出 UInk");
+                byte[] package = await vm.BuildUInkPackageAsync();
+                await File.WriteAllBytesAsync(dialog.FileName, package);
+                ShowHint($"已导出整个 PDF + {strokeCount} 笔墨迹（单文件 UInk，ICC-CE 可打开墨迹）。", "导出 UInk");
             }
             catch (Exception ex)
             {
@@ -486,7 +482,7 @@ public partial class InkToolBar
         }
     }
 
-    private void MoreRowSaveUink_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    private async void MoreRowSaveUink_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         CloseMorePalette();
         if (Vm is not { } vm || vm.Pages.Count == 0)
@@ -497,11 +493,6 @@ public partial class InkToolBar
         int strokeCount = 0;
         foreach (var page in vm.Pages)
             strokeCount += page.Strokes.Count;
-        if (strokeCount == 0)
-        {
-            ShowHint("这份文档还没有批注。", "另存为 UInk");
-            return;
-        }
         var dialog = new SaveFileDialog
         {
             Filter = "UInk 墨迹 (*.uink)|*.uink",
@@ -513,8 +504,9 @@ public partial class InkToolBar
             return;
         try
         {
-            File.WriteAllBytes(dialog.FileName, UInkSerializer.Build(vm.Pages, vm.PdfName));
-            ShowHint($"已另存 {strokeCount} 笔墨迹（{UInkSerializer.WriteLevelText}）。", "另存为 UInk");
+            byte[] package = await vm.BuildUInkPackageAsync();
+            await File.WriteAllBytesAsync(dialog.FileName, package);
+            ShowHint($"已另存整个 PDF + {strokeCount} 笔墨迹（单文件 UInk）。", "另存为 UInk");
         }
         catch (Exception ex)
         {
