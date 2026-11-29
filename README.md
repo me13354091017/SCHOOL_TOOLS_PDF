@@ -2,7 +2,7 @@
 
 面向课堂讲授与教学资料批注的 Windows PDF 应用——阅读、手写、标注在同一套工作流里完成，讲解时的圈画、公式推演与图形示意不必再切换到另一款白板工具。
 
-当前版本 **v0.1.29（浮动栏按压手感 + 打开 Word + 面板去黑边）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
+当前版本 **v0.1.30（打开 UInk 白板 + 浮动栏左右自适应）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
 
 ## 功能
 
@@ -41,6 +41,7 @@
 
 | 版本 | 内容 |
 | --- | --- |
+| **v0.1.30** | 撤销「打开 Word」；新增「打开 UInk」：按 .uink 里的画布尺寸生成空白 PDF 并灌入墨迹，当白板继续写；浮动栏改为按拖动块在屏幕左/右半边自动决定展开方向，贴到屏幕边缘放不下就翻向另一侧；修复收起后再展开栏消失、贴边自动展开被单击收回去；文件菜单补上弹出目标定位和高度滚动，另存为 PDF / Word / UInk 不再被顶出屏幕 |
 | **v0.1.29** | 按住拖动块时整块缩到 0.96 并回弹（演示稿 held 手感）；浮动栏与弹出面板去掉 2px 黑描边，统一 18px 柔和阴影；打开对话框支持本程序另存的 .docx（页面图重建临时 PDF，按文件指纹缓存），另存为 PDF 的文件同样可直接打开 |
 | **v0.1.28** | 浮动栏严格按演示稿还原：栏高 36、圆角 5、`#F5F5F7` 不透明底，按钮 30×32、图标 17，选中为 `#D8DCE2` 底 + 底部 13×3 强调条（去掉文字标签与分隔线）；激光笔并入笔组并只在激光模式挂窗口事件；新增「另存为」PDF（含批注）/ Word（每页图片）/ UInk；打开 PDF 走文件指纹缓存，跳过整文件重新哈希 |
 | **v0.1.27** | 浮动栏外观重做（借鉴希沃白板与 ICCCE）：栏体加高到 40、圆角 12，按钮统一 34×34 并改成「图标 + 文字 + 整格强调色」的选中样式，工具按 鼠标笔橡皮选择 / 形状激光更多 / 撤销闪抽 三组加细分隔线；拖动块与栏等高 46；新增贴边自动隐藏（拖到左右边缘 12 像素内松手即收起，鼠标移到拖动块自动展开、移开 700 毫秒再收起）与双击栏体空白处收起 |
@@ -61,8 +62,8 @@
 
 ## 下载
 
-- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.29/SCHOOL_TOOLS_PDF_x64_setup.exe)
-- 免安装压缩包：[GitHub Release v0.1.27](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/tag/v0.1.29)
+- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.30/SCHOOL_TOOLS_PDF_x64_setup.exe)
+- 免安装压缩包：[GitHub Release v0.1.27](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/tag/v0.1.30)
 
 ## 仓库结构
 

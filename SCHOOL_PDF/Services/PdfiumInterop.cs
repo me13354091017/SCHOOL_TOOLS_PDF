@@ -152,7 +152,7 @@ internal static class PdfiumInterop
         }
     }
 
-    // ────── 新建文档 / 图片页（打开 Word 另存的 .docx 时先把页面图拼成临时 PDF）──────
+    // ────── 新建文档 / 空白页 / 图片页（UInk 白板与图片页临时 PDF 共用）──────
 
     [DllImport("pdfium.dll", EntryPoint = "FPDF_CreateNewDocument", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr FPDF_CreateNewDocumentRaw();
@@ -164,6 +164,28 @@ internal static class PdfiumInterop
     {
         lock (PdfiumLock)
             return FPDF_CreateNewDocumentRaw();
+    }
+
+    /// <summary>在新建文档里插入一张空白页（UInk 白板打开时用）。</summary>
+    internal static bool AddBlankPage(IntPtr document, int pageIndex, double pageW, double pageH)
+    {
+        lock (PdfiumLock)
+        {
+            if (document == IntPtr.Zero || pageW <= 0 || pageH <= 0)
+                return false;
+            IntPtr page = FPDFPage_NewRaw(document, pageIndex, pageW, pageH);
+            if (page == IntPtr.Zero)
+                return false;
+            try
+            {
+                FPDFPage_GenerateContentRaw(page);   // 空白页没有内容，返回 0 也算成功
+                return true;
+            }
+            finally
+            {
+                FPDF_ClosePageRaw(page);
+            }
+        }
     }
 
     /// <summary>在新建文档里插入一页图片（BGRA 像素铺满整页，pageW/pageH 为 PDF 点尺寸）。</summary>

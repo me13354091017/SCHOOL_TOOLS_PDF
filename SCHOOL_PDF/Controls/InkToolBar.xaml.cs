@@ -267,11 +267,13 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
     private const int SlideMs = 220;           // 收起/展开的滑动时长
 
     private bool _barCollapsed;                // 栏已收起（只剩拖动块）
-    private bool _barOnRight;                  // 拖动块在右（栏向左展开）
+    private bool _barOnRight;                  // 栏在拖动块右侧（拖动块在左半边）
     private double _barW = 1;                  // 栏视觉宽（含缩放设置）
     private double _barH = 36;                 // 栏视觉高
     private double _barKx = 1;                 // 栏视觉右缘相对 Margin.Left 的偏移
     private double _barKy = 36;                // 栏视觉底缘相对 Margin.Top 的偏移
+    private double _barLeft;                   // 当前栏左缘（贴边判定用）
+    private double _handleLeft;                // 当前拖动块左缘
 
     /// <summary>重算拖动块与栏的位置（宿主/栏尺寸、缩放设置、边距变化时调用）。</summary>
     private void ReapplyPlacement()
@@ -283,28 +285,37 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         double targetRight = ActualWidth - _placementRightMargin;
         double targetBottom = ActualHeight - _placementBottomMargin;
 
-        // 拖动块默认在左、向右展开；右侧放不下就翻到右边、栏向左展开（撞墙换向）
-        _barOnRight = targetRight - (HandleSize + HandleGap + _barW) < EdgeMargin;
-        double barLeft, handleLeft;
-        if (!_barOnRight)
-        {
-            barLeft = targetRight - _barW;
-            handleLeft = barLeft - HandleGap - HandleSize;
-        }
+        // 拖动块在哪半边决定栏往哪边展开：左半边 → 栏在拖动块右侧；右半边 → 栏在左侧。
+        // 首选方向放不下（贴到屏幕边缘）就翻到另一侧；两侧都放不下时按拖动块离哪边更近来选。
+        double handleLeft = targetRight - HandleSize;
+        bool fitsRight = handleLeft + HandleSize + HandleGap + _barW <= ActualWidth - EdgeMargin;
+        bool fitsLeft = handleLeft - HandleGap - _barW >= EdgeMargin;
+        bool preferRight = handleLeft + HandleSize / 2 < ActualWidth / 2;
+        bool barOnRightSide;
+        if (fitsRight && fitsLeft)
+            barOnRightSide = preferRight;
+        else if (fitsRight)
+            barOnRightSide = true;
+        else if (fitsLeft)
+            barOnRightSide = false;
         else
-        {
-            handleLeft = targetRight - HandleSize;
-            barLeft = handleLeft - HandleGap - _barW;
-        }
+            barOnRightSide = preferRight;
+        _barOnRight = barOnRightSide;
+
+        double barLeft = barOnRightSide
+            ? handleLeft + HandleSize + HandleGap
+            : handleLeft - HandleGap - _barW;
 
         double barTop = targetBottom - _barH;
         double handleTop = barTop + (_barH - HandleSize) / 2;
 
+        handleLeft = Math.Clamp(handleLeft, EdgeMargin, Math.Max(EdgeMargin, ActualWidth - HandleSize - EdgeMargin));
         barLeft = Math.Clamp(barLeft, EdgeMargin, Math.Max(EdgeMargin, ActualWidth - _barW - EdgeMargin));
         barTop = Math.Clamp(barTop, EdgeMargin, Math.Max(EdgeMargin, ActualHeight - _barH - EdgeMargin));
-        handleLeft = Math.Clamp(handleLeft, EdgeMargin, Math.Max(EdgeMargin, ActualWidth - HandleSize - EdgeMargin));
         handleTop = Math.Clamp(handleTop, EdgeMargin, Math.Max(EdgeMargin, ActualHeight - HandleSize - EdgeMargin));
 
+        _barLeft = barLeft;
+        _handleLeft = handleLeft;
         ViewboxFloatingBar.Margin = new Thickness(barLeft + _barW - _barKx, barTop + _barH - _barKy, -2000, -200);
         FloatingBarHandle.Margin = new Thickness(handleLeft, handleTop, -2000, -200);
 
@@ -354,7 +365,7 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
     /// <summary>套用收起/展开的视觉：栏朝拖动块一侧滑入并淡出，拖动块上的图标在九点与工具字之间切换。</summary>
     private void ApplyCollapsedVisual(bool animate)
     {
-        double slide = _barCollapsed ? (_barOnRight ? _barW + HandleGap : -(_barW + HandleGap)) : 0;
+        double slide = _barCollapsed ? (_barOnRight ? -(_barW + HandleGap) : (_barW + HandleGap)) : 0;
         double opacity = _barCollapsed ? 0 : 1;
         ViewboxFloatingBar.IsHitTestVisible = !_barCollapsed;
         HandleGripDots.Visibility = _barCollapsed ? Visibility.Collapsed : Visibility.Visible;
@@ -371,10 +382,20 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         }
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        FloatingBarSlideTransform.BeginAnimation(TranslateTransform.XProperty,
-            new DoubleAnimation(slide, TimeSpan.FromMilliseconds(SlideMs)) { EasingFunction = ease });
-        ViewboxFloatingBar.BeginAnimation(OpacityProperty,
-            new DoubleAnimation(opacity, TimeSpan.FromMilliseconds(SlideMs)) { EasingFunction = ease });
+        var slideAnim = new DoubleAnimation(slide, TimeSpan.FromMilliseconds(SlideMs)) { EasingFunction = ease };
+        slideAnim.Completed += (_, _) =>
+        {
+            FloatingBarSlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            FloatingBarSlideTransform.X = slide;
+        };
+        FloatingBarSlideTransform.BeginAnimation(TranslateTransform.XProperty, slideAnim);
+        var opacityAnim = new DoubleAnimation(opacity, TimeSpan.FromMilliseconds(SlideMs)) { EasingFunction = ease };
+        opacityAnim.Completed += (_, _) =>
+        {
+            ViewboxFloatingBar.BeginAnimation(OpacityProperty, null);
+            ViewboxFloatingBar.Opacity = opacity;
+        };
+        ViewboxFloatingBar.BeginAnimation(OpacityProperty, opacityAnim);
     }
 
     /// <summary>收起状态下拖动块上显示当前工具的字（笔 / 擦 / 选 / 激）。</summary>
@@ -467,10 +488,23 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         AnimatePress(false);
         FloatingBarSnapHint.Visibility = Visibility.Collapsed;
 
-        // 没移动 = 单击：收起 / 展开
+        // 没移动 = 单击：收起 / 展开。贴边自动隐藏刚展开时，这一下只解除自动隐藏，不再立刻收起
         if (!_barMoved)
         {
-            ToggleBarCollapsed();
+            if (_edgeAutoHidden)
+            {
+                _edgeAutoHidden = false;
+                if (_barCollapsed)
+                {
+                    _barCollapsed = false;
+                    ReapplyPlacement();
+                    ApplyCollapsedVisual(animate: true);
+                }
+            }
+            else
+            {
+                ToggleBarCollapsed();
+            }
             e.Handled = true;
             return;
         }
@@ -487,8 +521,9 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
     /// 鼠标移到拖动块上自动展开，移开 700 毫秒再收起。</summary>
     private void MaybeEdgeAutoHide()
     {
-        double leftGap = ActualWidth - _placementRightMargin - (HandleSize + HandleGap + _barW);
-        bool nearEdge = _placementRightMargin <= 12 || leftGap <= 12;
+        double leftGap = Math.Min(_barLeft, _handleLeft);
+        double rightGap = ActualWidth - Math.Max(_barLeft + _barW, _handleLeft + HandleSize);
+        bool nearEdge = leftGap <= 12 || rightGap <= 12;
         _edgeAutoHidden = nearEdge;
         if (!nearEdge)
             return;

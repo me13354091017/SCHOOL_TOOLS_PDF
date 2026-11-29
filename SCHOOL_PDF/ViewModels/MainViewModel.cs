@@ -506,46 +506,99 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "支持的文档 (*.pdf;*.docx)|*.pdf;*.docx|PDF 文件 (*.pdf)|*.pdf|Word 文件 (*.docx)|*.docx",
+            Filter = "支持的文档 (*.pdf;*.uink)|*.pdf;*.uink|PDF 文件 (*.pdf)|*.pdf|UInk 墨迹 (*.uink)|*.uink",
             Title = "打开文档"
         };
 
         if (dialog.ShowDialog() != true) return;
 
-        if (IsDocxPath(dialog.FileName))
-            await OpenWordFile(dialog.FileName);
+        if (string.Equals(Path.GetExtension(dialog.FileName), ".uink", StringComparison.OrdinalIgnoreCase))
+            await OpenUInkFile(dialog.FileName);
         else
             await OpenPdfFile(dialog.FileName);
     }
 
-    private static bool IsDocxPath(string path)
-        => string.Equals(Path.GetExtension(path), ".docx", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>打开本程序另存的 .docx：重建临时 PDF 后走正常打开链路（标题仍显示 Word 原名）。</summary>
-    internal async Task OpenWordFile(string path)
+    /// <summary>打开 .uink：按 Header 里的页数与画布尺寸建空白 PDF，再把墨迹按页面比例灌进去。</summary>
+    internal async Task OpenUInkFile(string path)
     {
         IsOpeningPdf = true;
         try
         {
+            byte[] data = await Task.Run(() => File.ReadAllBytes(path));
+            if (!UInkSerializer.TryInspect(data, out var info, out var inspectError))
+            {
+                IsOpeningPdf = false;
+                await ShowOpenFailedDialog(path, inspectError);
+                return;
+            }
+
             var (pdf, reason) = await Task.Run(() =>
             {
-                var built = WordDocumentLoader.TryBuildPdf(path, out var why);
+                var built = UInkDocumentLoader.BuildBlankPdf(path, info, out var why);
                 return (built, why);
             });
             if (pdf is null)
             {
                 IsOpeningPdf = false;
-                await ShowOpenFailedDialog(path, reason ?? "无法打开这个 Word 文件。");
+                await ShowOpenFailedDialog(path, reason ?? "无法为 UInk 建立画布。");
                 return;
             }
-            await OpenPdfFile(pdf, null, Path.GetFileNameWithoutExtension(path) + "（Word）");
+
+            await OpenPdfFile(pdf, null, Path.GetFileNameWithoutExtension(path) + "（UInk）");
+
+            // 之前在这份 UInk 白板上写过（墨迹库有恢复）就继续上次的，不再用文件里的旧墨迹覆盖
+            bool hasRestoredInk = Pages.Any(page => page.Strokes.Count > 0);
+            if (!hasRestoredInk)
+            {
+                var result = UInkSerializer.Apply(data, Pages);
+                if (!result.Ok)
+                {
+                    await ShowOpenFailedDialog(path, result.Error);
+                    return;
+                }
+
+                // UInk 的坐标是导出文档当时的页面像素，换成本文档的渲染宽度要按比例缩放
+                for (int i = 0; i < Pages.Count; i++)
+                {
+                    var page = Pages[i];
+                    if (page.ContentWidth <= 0 || page.ContentHeight <= 0)
+                        continue;
+                    double sx = info.Width > 0 ? page.ContentWidth / (double)info.Width : 1;
+                    double sy = info.Height > 0 ? page.ContentHeight / (double)info.Height : 1;
+                    if (Math.Abs(sx - 1) < 0.001 && Math.Abs(sy - 1) < 0.001)
+                        continue;
+                    ScalePageStrokes(page, sx, sy);
+                }
+                ConsoleLog.Write("UInk打开", $"已载入 {result.PageCount} 页、{result.StrokeCount} 笔墨迹：{path}");
+            }
         }
         catch (Exception ex)
         {
             IsOpeningPdf = false;
-            App.Log("OpenWordFile", ex);
+            App.Log("OpenUInkFile", ex);
             await ShowOpenFailedDialog(path, ex.Message);
         }
+    }
+
+    /// <summary>把一页墨迹按 sx/sy 等比缩放（UInk 跨文档导入时统一坐标）。</summary>
+    private static void ScalePageStrokes(Models.PageModel page, double sx, double sy)
+    {
+        if (page.Strokes.Count == 0)
+            return;
+        var scaled = new StrokeCollection();
+        foreach (var stroke in page.Strokes)
+        {
+            var da = stroke.DrawingAttributes.Clone();
+            da.Width = Math.Max(0.4, da.Width * (sx + sy) / 2);
+            da.Height = Math.Max(0.4, da.Height * (sx + sy) / 2);
+            var points = new StylusPointCollection(stroke.StylusPoints.Count);
+            foreach (var point in stroke.StylusPoints)
+                points.Add(new StylusPoint(point.X * sx, point.Y * sy, point.PressureFactor));
+            scaled.Add(new Stroke(points, da));
+        }
+        page.Strokes.Clear();
+        foreach (var stroke in scaled)
+            page.Strokes.Add(stroke);
     }
 
     /// <summary>打开指定路径的 PDF（对话框选择与启动参数带入共用）。</summary>
