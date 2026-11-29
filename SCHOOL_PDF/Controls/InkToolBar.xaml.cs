@@ -328,14 +328,13 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
     {
         if (BorderFloatingBarMainControls.Parent is null)
             return;
-        double sx = FloatingBarSlideTransform.X;
-        double op = ViewboxFloatingBar.Opacity;
-        bool restore = Math.Abs(sx) > 0.01 || op < 0.999;
-        if (restore)
-        {
-            FloatingBarSlideTransform.X = 0;
-            ViewboxFloatingBar.Opacity = 1;
-        }
+        // 关键：必须先停掉收起动画。动画 HoldEnd 时直接改 X/Opacity 的基础值没用，
+        // TransformToVisual 仍按动画值（栏已滑出屏幕）来量，量出的 _barKx 会多一个栏宽，
+        // 展开时按这个偏移摆位就把栏甩到屏幕外——这就是「收起后再展开，栏消失」的根因。
+        FloatingBarSlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
+        ViewboxFloatingBar.BeginAnimation(OpacityProperty, null);
+        FloatingBarSlideTransform.X = 0;
+        ViewboxFloatingBar.Opacity = 1;
         try
         {
             var toSelf = BorderFloatingBarMainControls.TransformToVisual(this);
@@ -352,14 +351,7 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
             }
         }
         catch { /* 变换不可用：沿用上次测量值 */ }
-        finally
-        {
-            if (restore)
-            {
-                FloatingBarSlideTransform.X = sx;
-                ViewboxFloatingBar.Opacity = op;
-            }
-        }
+        // 测量完不清场：ReapplyPlacement 末尾的 ApplyCollapsedVisual(false) 会按当前收起态重设 X/Opacity。
     }
 
     /// <summary>套用收起/展开的视觉：栏朝拖动块一侧滑入并淡出，拖动块上的图标在九点与工具字之间切换。</summary>
