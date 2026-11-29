@@ -1,5 +1,5 @@
 name: Build and Release
-# trigger marker: 0.1.35b
+# trigger marker: 0.1.35b2
 
 # 只在 workflow 自身变更时触发（日常提交不打包）；也支持在 Actions 页面手动 Run workflow。
 on:
@@ -18,26 +18,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Apply 0.1.35 patch
+      - name: Ensure 0.1.35 source
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $hasIss = Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.35"' -Quiet
           $hasPdf = Select-String -Path SCHOOL_PDF/Services/UInkSerializer.cs -Pattern 'schoolPdf' -Quiet
-          $hasEmptyFix = Select-String -Path SCHOOL_PDF/Services/UInkSerializer.cs -Pattern '文件里没有墨迹，已按原 PDF 打开' -Quiet
-          if ($hasIss -and $hasPdf -and $hasEmptyFix) {
-            Write-Host '0.1.35 已在 main 中，跳过补丁'
-            exit 0
+          if (-not ($hasIss -and $hasPdf)) { throw 'main 不是 0.1.35 源码，拒绝打包' }
+          $file = 'SCHOOL_PDF/Services/UInkSerializer.cs'
+          $old = 'result.Error = "文件里没有可落到本文档任何页的笔迹。";'
+          $new = 'result.Note = "文件里没有墨迹，已按原 PDF 打开。";'
+          $hasEmptyFix = Select-String -Path $file -Pattern '文件里没有墨迹，已按原 PDF 打开' -Quiet
+          if (-not $hasEmptyFix) {
+            $text = Get-Content -Path $file -Raw -Encoding utf8
+            if (-not $text.Contains($old)) { throw '找不到无墨迹分支原文' }
+            $text = $text.Replace($old, $new)
+            Set-Content -Path $file -Value $text -Encoding utf8NoBOM
           }
-          curl.exe -fsSL -o patch035b.patch "https://aka.doubaocdn.com/s/zIUpmLBCrp"
-          $h = (Get-FileHash patch035b.patch -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne "c8604fefff8bc7c674f054a93f7181ac9fb9957a285d25ef99e83bc50fedb11b") { throw "patch hash mismatch: $h" }
-          git apply --ignore-whitespace --whitespace=nowarn patch035b.patch
-          if ($LASTEXITCODE -ne 0) { throw "git apply failed: $LASTEXITCODE" }
-          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.35"' -Quiet)) { throw "installer.iss 未升到 0.1.35，补丁没生效" }
-          if (-not (Select-String -Path SCHOOL_PDF/Services/UInkSerializer.cs -Pattern 'schoolPdf' -Quiet)) { throw "UInk 内嵌 PDF 代码没进补丁" }
-          if (-not $hasEmptyFix -and -not (Select-String -Path SCHOOL_PDF/Services/UInkSerializer.cs -Pattern '文件里没有墨迹，已按原 PDF 打开' -Quiet)) { throw "无墨迹打开修复没进补丁" }
-          Remove-Item patch035b.patch -Force
+          if (-not (Select-String -Path $file -Pattern '文件里没有墨迹，已按原 PDF 打开' -Quiet)) { throw '无墨迹打开修复没生效' }
           git status --short
 
       - uses: actions/setup-dotnet@v4
