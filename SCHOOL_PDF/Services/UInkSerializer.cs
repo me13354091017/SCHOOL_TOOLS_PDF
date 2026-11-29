@@ -44,7 +44,7 @@ public static class UInkSerializer
             var header = MpValues.AsList(MpReader.Read(data, ref pos));
             if (header is null || header.Count < 7 || MpValues.AsInt(header[0]) != 0)
             {
-                error = "不是 UInk 文件（首块不是 Header）。";
+                error = "无效文件：不是 UInk 墨迹（首块不是 Header）。";
                 return false;
             }
             info.PageCount = Math.Max(1, MpValues.AsInt(header[6]) ?? 1);
@@ -54,13 +54,13 @@ public static class UInkSerializer
                 ? MpValues.AsList(d) : null;
             if (devices is null || devices.Count == 0)
             {
-                error = "UInk 文件缺少画布尺寸（Header Extension.devices）。";
+                error = "无效文件：缺少画布尺寸（Header Extension.devices）。";
                 return false;
             }
             var device = MpValues.AsMap(devices[0]);
             if (device is null)
             {
-                error = "UInk 画布尺寸无法解析。";
+                error = "无效文件：画布尺寸无法解析。";
                 return false;
             }
             info.Width = Math.Max(1, MpValues.AsInt(device.TryGetValue("width", out var w) ? w : null) ?? 1);
@@ -69,7 +69,7 @@ public static class UInkSerializer
         }
         catch (Exception ex)
         {
-            error = "UInk 文件头无法解码：" + ex.Message;
+            error = "无效文件：文件头无法解码：" + ex.Message;
             return false;
         }
     }
@@ -283,7 +283,7 @@ public static class UInkSerializer
         var header = MpValues.AsList(headerObject);
         if (header is null || header.Count < 7 || MpValues.AsInt(header[0]) != 0)
         {
-            result.Error = "不是 UInk 文件（首块不是 Header）。";
+            result.Error = "无效文件：不是 UInk 墨迹（首块不是 Header）。";
             return result;
         }
         int version = MpValues.AsInt(header[1]) ?? -1;

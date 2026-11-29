@@ -4,7 +4,7 @@
 #endif
 
 #define MyAppName "SCHOOL_TOOLS_PDF"
-#define MyAppVersion "0.1.31"
+#define MyAppVersion "0.1.32"
 #define MyAppPublisher "SCHOOL Tools"
 #define MyAppURL "https://github.com/me13354091017/SCHOOL_TOOLS_PDF"
 #define MyAppExeName "SCHOOL_TOOLS_PDF.exe"
@@ -69,6 +69,7 @@ Source: "bin\Release\net10.0-windows10.0.19041.0\win-{#Arch}\publish\{#MyAppExeN
 Source: "bin\Release\net10.0-windows10.0.19041.0\win-{#Arch}\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "Resources\app.ico"; DestDir: "{app}\Resources"; Flags: ignoreversion
 Source: "Resources\pdf.ico"; DestDir: "{app}\Resources"; Flags: ignoreversion
+Source: "Resources\uink.ico"; DestDir: "{app}\Resources"; Flags: ignoreversion
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 ; 覆盖安装保留 Data：本节不登记 Data，安装期也无任何删除逻辑，同 AppId 升级只覆盖已登记文件
 
@@ -78,8 +79,9 @@ Root: HKA; Subkey: "Software\Classes\{#MyAppAssocKey}"; ValueType: string; Value
 Root: HKA; Subkey: "Software\Classes\{#MyAppAssocKey}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Resources\pdf.ico,0"
 Root: HKA; Subkey: "Software\Classes\{#MyAppAssocKey}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocExt}\OpenWithProgids"; ValueType: string; ValueName: "{#MyAppUInkAssocKey}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocExt}"; ValueType: string; ValueName: ""; ValueData: "{#MyAppUInkAssocKey}"; Flags: uninsclearvalue
 Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocKey}"; ValueType: string; ValueName: ""; ValueData: "{#MyAppUInkAssocName}"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocKey}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Resources\pdf.ico,0"
+Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocKey}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Resources\uink.ico,0"
 Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocKey}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 
 [Icons]
