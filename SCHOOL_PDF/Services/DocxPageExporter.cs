@@ -5,8 +5,10 @@ using System.IO.Compression;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using SchoolPdf.Models;
 using SchoolPdf.Services;
 
@@ -28,13 +30,15 @@ public static class DocxPageExporter
     /// <summary>导出整份文档。返回页数；失败抛异常由调用方提示。</summary>
     public static Task<int> ExportAsync(IReadOnlyList<PageModel> pages, PdfRenderService pdf, string path)
     {
+        // 快照在调用线程（UI）上做：后台线程不再碰 ObservableCollection。
+        var snapshot = new List<PageModel>(pages);
         return Task.Run(() =>
         {
             int result = 0;
             Exception? error = null;
             var thread = new Thread(() =>
             {
-                try { result = ExportCore(pages, pdf, path); }
+                try { result = ExportCore(snapshot, pdf, path); }
                 catch (Exception ex) { error = ex; }
             });
             thread.SetApartmentState(ApartmentState.STA);
@@ -71,9 +75,10 @@ public static class DocxPageExporter
             if (pagePixels.Length < stride * height)
                 continue;
 
-            // 叠墨迹：Pbgra32 预乘叠加（dst = src + dst × (1-α)）
-            var ink = PdfRenderService.RenderInkOverlayAt(page, width, height);
-            if (page.Strokes.Count > 0 && ink.Pixels.Length >= stride * height)
+            // 叠墨迹：WPF 的 Stroke 属于 UI 线程，必须在 UI 线程上画成位图；
+            // 后台线程直接调 RenderInkOverlayAt 会抛「调用线程无法访问此对象」——这正是 Word 导出失败的根因。
+            var ink = RenderInkOnUi(page, width, height);
+            if (ink is not null && ink.Pixels.Length >= stride * height)
             {
                 var src = ink.Pixels;
                 for (int y = 0; y < height; y++)
@@ -119,6 +124,22 @@ public static class DocxPageExporter
         for (int i = 0; i < images.Count; i++)
             WriteBytes(zip, $"word/media/page{i + 1}.png", images[i].Png);
         return images.Count;
+    }
+
+    /// <summary>在 UI 线程渲染整页墨迹；没有笔迹返回 null。后台线程通过 Dispatcher 同步调用。</summary>
+    private static PdfInkOverlay? RenderInkOnUi(PageModel page, int width, int height)
+    {
+        PdfInkOverlay? Render()
+        {
+            if (page.Strokes.Count == 0)
+                return null;
+            return PdfRenderService.RenderInkOverlayAt(page, width, height);
+        }
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            return Render();
+        return dispatcher.Invoke(Render);
     }
 
     private static string BuildDocument(List<(byte[] Png, int Width, int Height)> images)

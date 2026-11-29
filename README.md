@@ -2,7 +2,7 @@
 
 面向课堂讲授与教学资料批注的 Windows PDF 应用——阅读、手写、标注在同一套工作流里完成，讲解时的圈画、公式推演与图形示意不必再切换到另一款白板工具。
 
-当前版本 **v0.1.32（UInk 图标 + 文件关联）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
+当前版本 **v0.1.33（Word 导出修复 + .uink 图标简化）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
 
 ## 功能
 
@@ -41,6 +41,7 @@
 
 | 版本 | 内容 |
 | --- | --- |
+| **v0.1.33** | 修复「另存为 Word」失败：墨迹改在 UI 线程渲染后再合成，后台线程不再直接碰 Stroke；.uink 图标改成和 PDF 图标同款，只把「PDF」字样换成「.uink」；另存 Word 失败时会带上具体页号和原因 |
 | **v0.1.32** | 新绘 .uink 专用图标（深蓝底 + 白色 U 形笔迹 + 青色墨迹），安装包把 .uink 默认关联到本程序并注册专用图标；打开无效 UInk 时提示统一为「无效文件」 |
 | **v0.1.31** | 顶部「文件」菜单直接列出另存为 PDF / Word / UInk 和打开 UInk，另存成功后提示完整保存路径，不用再去浮动栏「更多」里翻；收起后展开、贴边自动展开都会先按当前窗口重摆，避免栏滑到屏幕外；打开 UInk 的文件关联继续保留 |
 | **v0.1.30** | 撤销「打开 Word」；新增「打开 UInk」：按 .uink 里的画布尺寸生成空白 PDF 并灌入墨迹，当白板继续写；浮动栏改为按拖动块在屏幕左/右半边自动决定展开方向，贴到屏幕边缘放不下就翻向另一侧；修复收起后再展开栏消失、贴边自动展开被单击收回去；文件菜单补上弹出目标定位和高度滚动，另存为 PDF / Word / UInk 不再被顶出屏幕 |
@@ -64,7 +65,7 @@
 
 ## 下载
 
-- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.32/SCHOOL_TOOLS_PDF_x64_setup.exe)
+- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.33/SCHOOL_TOOLS_PDF_x64_setup.exe)
 
 ## 仓库结构
 
