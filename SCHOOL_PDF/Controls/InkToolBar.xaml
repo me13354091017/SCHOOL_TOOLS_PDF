@@ -1131,20 +1131,12 @@
                                     <Border.Effect>
                                         <DropShadowEffect BlurRadius="22" Opacity="0.22" ShadowDepth="7" Direction="270" />
                                     </Border.Effect>
+                                    <ScrollViewer x:Name="MorePaletteScroll"
+                                        Background="Transparent"
+                                        MaxHeight="430"
+                                        VerticalScrollBarVisibility="Hidden"
+                                        HorizontalScrollBarVisibility="Disabled">
                                     <ikw:SimpleStackPanel Margin="6" Spacing="2">
-                                        <Border x:Name="MoreRowOpenWord"
-                                            Padding="10,9"
-                                            Background="Transparent"
-                                            CornerRadius="8"
-                                            Cursor="Hand"
-                                            MouseLeftButtonUp="MoreRowOpenWord_MouseLeftButtonUp"
-                                            MouseEnter="MoreRow_MouseEnter"
-                                            MouseLeave="MoreRow_MouseLeave">
-                                            <ikw:SimpleStackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock Width="16" FontSize="14" VerticalAlignment="Center" Text="W" Foreground="{DynamicResource FloatBarForeground}" />
-                                                <TextBlock FontSize="14" VerticalAlignment="Center" Text="打开 Word（本程序另存）" Foreground="{DynamicResource FloatBarForeground}" />
-                                            </ikw:SimpleStackPanel>
-                                        </Border>
                                         <Border x:Name="MoreRowSavePdf"
                                             Padding="10,9"
                                             Background="Transparent"
@@ -1182,6 +1174,19 @@
                                             <ikw:SimpleStackPanel Orientation="Horizontal" Spacing="8">
                                                 <TextBlock Width="16" FontSize="14" VerticalAlignment="Center" Text="U" Foreground="{DynamicResource FloatBarForeground}" />
                                                 <TextBlock FontSize="14" VerticalAlignment="Center" Text="另存为 UInk 墨迹" Foreground="{DynamicResource FloatBarForeground}" />
+                                            </ikw:SimpleStackPanel>
+                                        </Border>
+                                        <Border x:Name="MoreRowOpenUInk"
+                                            Padding="10,9"
+                                            Background="Transparent"
+                                            CornerRadius="8"
+                                            Cursor="Hand"
+                                            MouseLeftButtonUp="MoreRowOpenUInk_MouseLeftButtonUp"
+                                            MouseEnter="MoreRow_MouseEnter"
+                                            MouseLeave="MoreRow_MouseLeave">
+                                            <ikw:SimpleStackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Width="16" FontSize="14" VerticalAlignment="Center" Text="▣" Foreground="{DynamicResource FloatBarForeground}" />
+                                                <TextBlock FontSize="14" VerticalAlignment="Center" Text="打开 UInk（白板）" Foreground="{DynamicResource FloatBarForeground}" />
                                             </ikw:SimpleStackPanel>
                                         </Border>
                                         <Border x:Name="MoreRowExport"
@@ -1228,6 +1233,7 @@
                                                 Text="UInk 是开放的墨迹文件规范（.uink，MessagePack 对象流，Inkeys 与 ICC-CE 通用），换软件搬批注用它。误迹查杀只删极小孤立墨点。" />
                                         </Border>
                                     </ikw:SimpleStackPanel>
+                                    </ScrollViewer>
                                 </Border>
                             </Popup>
                             <Button x:Name="BtnMore"

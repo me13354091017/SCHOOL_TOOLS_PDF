@@ -30,6 +30,7 @@ public partial class InkToolBar
             return;
         _extrasInited = true;
 
+        MorePalette.PlacementTarget = BtnMore;   // 之前没设，Custom 放置会落到整个控件原点，菜单被顶飞
         MorePalette.CustomPopupPlacementCallback =
             (popupSize, targetSize, offset) => new[]
             {
@@ -220,6 +221,14 @@ public partial class InkToolBar
             CloseMorePalette();
             return;
         }
+        try   // 菜单行数变多后固定 430 在小屏会被裁；按按钮到屏幕上/下的距离临时给个上限
+        {
+            var screenPoint = BtnMore.PointToScreen(new Point(0, 0));
+            double above = screenPoint.Y - 24;
+            double below = SystemParameters.VirtualScreenHeight - screenPoint.Y - 56;
+            MorePaletteScroll.MaxHeight = Math.Clamp(Math.Max(above, below) - 16, 200, 460);
+        }
+        catch { MorePaletteScroll.MaxHeight = 430; }
         PopupFlyAnimator.EnsureMeasured(MorePaletteRoot);
         MorePaletteRoot.RenderTransform = new TranslateTransform(0, MorePaletteRoot.ActualHeight);
         MorePaletteRoot.RenderTransformOrigin = new Point(0.5, 1);
@@ -341,20 +350,20 @@ public partial class InkToolBar
         }
     }
 
-    /// <summary>打开 Word：只支持本程序「另存为 Word」导出的 .docx（页面图重建临时 PDF）。</summary>
-    private async void MoreRowOpenWord_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    /// <summary>打开 UInk：按文件里的画布尺寸建一份空白 PDF，再把墨迹灌进去，当作白板继续写。</summary>
+    private async void MoreRowOpenUInk_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         CloseMorePalette();
         if (Vm is not { } vm)
             return;
         var dialog = new OpenFileDialog
         {
-            Filter = "Word 文件 (*.docx)|*.docx",
-            Title = "打开 Word"
+            Filter = "UInk 墨迹 (*.uink)|*.uink|所有文件 (*.*)|*.*",
+            Title = "打开 UInk"
         };
         if (dialog.ShowDialog() != true)
             return;
-        await vm.OpenWordFile(dialog.FileName);
+        await vm.OpenUInkFile(dialog.FileName);
     }
 
     /// <summary>导入 UInk：按页号把墨迹写回本文档（同页原有墨迹被替换）。</summary>

@@ -477,8 +477,8 @@ public partial class MainWindow : Window
             App.StartupFilePath = null;
             if (path != null)
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded,
-                    new Action(() => _ = string.Equals(System.IO.Path.GetExtension(path), ".docx", StringComparison.OrdinalIgnoreCase)
-                        ? _viewModel.OpenWordFile(path)
+                    new Action(() => _ = string.Equals(System.IO.Path.GetExtension(path), ".uink", StringComparison.OrdinalIgnoreCase)
+                        ? _viewModel.OpenUInkFile(path)
                         : _viewModel.OpenPdfFile(path)));
         };
         // 应用更新启动流程（仅一次）：标记自清理 → 状态初始化 → 自动检查并下载 → 更新后首启弹更新日志

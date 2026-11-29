@@ -25,6 +25,55 @@ public static class UInkSerializer
     public const string WriteLevelText = "UInk 1.1 基础级";
     public const string ReadLevelText = "UInk 1.1 核心级";
 
+    public sealed class FileInfo
+    {
+        public int PageCount;
+        public int Width;
+        public int Height;
+    }
+
+    /// <summary>只读文件头：页数 + 画布尺寸（Header Extension 里 Device 的 width/height）。
+    /// 用于把 .uink 单独打开成空白 PDF，不解析任何笔迹。</summary>
+    public static bool TryInspect(byte[] data, out FileInfo info, out string error)
+    {
+        info = new FileInfo();
+        error = "";
+        int pos = 0;
+        try
+        {
+            var header = MpValues.AsList(MpReader.Read(data, ref pos));
+            if (header is null || header.Count < 7 || MpValues.AsInt(header[0]) != 0)
+            {
+                error = "不是 UInk 文件（首块不是 Header）。";
+                return false;
+            }
+            info.PageCount = Math.Max(1, MpValues.AsInt(header[6]) ?? 1);
+
+            var extension = MpValues.AsMap(MpReader.Read(data, ref pos));
+            var devices = extension is not null && extension.TryGetValue("devices", out var d)
+                ? MpValues.AsList(d) : null;
+            if (devices is null || devices.Count == 0)
+            {
+                error = "UInk 文件缺少画布尺寸（Header Extension.devices）。";
+                return false;
+            }
+            var device = MpValues.AsMap(devices[0]);
+            if (device is null)
+            {
+                error = "UInk 画布尺寸无法解析。";
+                return false;
+            }
+            info.Width = Math.Max(1, MpValues.AsInt(device.TryGetValue("width", out var w) ? w : null) ?? 1);
+            info.Height = Math.Max(1, MpValues.AsInt(device.TryGetValue("height", out var h) ? h : null) ?? 1);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = "UInk 文件头无法解码：" + ex.Message;
+            return false;
+        }
+    }
+
     /// <summary>把整份文档的墨迹写成 UInk 主文件字节（.uink）。空页不写，页序由 Canvas 的 pageIndex 决定。</summary>
     public static byte[] Build(IEnumerable<PageModel> pages, string documentName)
     {
