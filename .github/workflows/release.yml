@@ -17,17 +17,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Apply 0.1.29 patch
+      - name: Apply 0.1.30 patch
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          curl.exe -fsSL -o patch029.patch "https://aka.doubaocdn.com/s/eU9smYUCwK"
-          $h = (Get-FileHash patch029.patch -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne "c0ed4f445a7225640ec284e26dfd8f9cec75f54cabbe49eafa0a496b27764042") { throw "patch hash mismatch: $h" }
-          git apply --ignore-whitespace --whitespace=nowarn patch029.patch
+          curl.exe -fsSL -o patch030.patch "https://aka.doubaocdn.com/s/7HwaE2Jm3r"
+          $h = (Get-FileHash patch030.patch -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne "4a114104f135811dec724dd639220107286e79a145d053120fa084f4d590a9ac") { throw "patch hash mismatch: $h" }
+          git apply --ignore-whitespace --whitespace=nowarn patch030.patch
           if ($LASTEXITCODE -ne 0) { throw "git apply failed: $LASTEXITCODE" }
-          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.29"' -Quiet)) { throw "installer.iss 未升到 0.1.29，补丁没生效" }
-          Remove-Item patch029.patch -Force
+          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.30"' -Quiet)) { throw "installer.iss 未升到 0.1.30，补丁没生效" }
+          Remove-Item patch030.patch -Force
           git status --short
 
       - uses: actions/setup-dotnet@v4
@@ -49,7 +49,7 @@ jobs:
           git config user.name "school-tools-bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A
-          git commit -m "feat: 0.1.29 浮动栏按压手感 + 去黑描边 + 打开 Word"
+          git commit -m "feat: 0.1.30 打开 UInk 白板 + 浮动栏左右自适应"
           if ($LASTEXITCODE -eq 0) { git push }
 
       - name: Replace GitHub Release
@@ -57,8 +57,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v0.1.29 --yes --cleanup-tag 2>$null
-          git push origin :refs/tags/v0.1.29 2>$null
-          gh release create v0.1.29 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
-            --title "v0.1.29 浮动栏按压手感 + 去黑描边 + 打开 Word" `
-            --notes "这版重做浮动栏手感，并让另存的 Word 能重新打开。一、按压效果：按住拖动块时拖动块缩到 0.96，松手弹回，拖动、单击收起/展开都保留。二、去黑描边：浮动栏、拖动块和笔/橡皮/图形/文件菜单四个弹出面板全部去掉 2px 黑边，改成 18px 柔和投影。三、拖动整栏、单击收起展开、靠近右下预设位置吸附、贴右撞边自动向左展开都保留并复测。四、打开 Word：打开对话框现在能选 .docx（本程序另存的），页面图会重建成临时 PDF 继续批注，按文件指纹缓存，第二次打开直接复用；另存为 PDF 的文件也在同一个对话框里直接打开。"
+          gh release delete v0.1.30 --yes --cleanup-tag 2>$null
+          git push origin :refs/tags/v0.1.30 2>$null
+          gh release create v0.1.30 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
+            --title "v0.1.30 打开 UInk 白板 + 浮动栏左右自适应" `
+            --notes "这版把 0.1.29 加错的「打开 Word」拆了，换成打开 UInk 白板。一、删除打开 Word：只支持自家另存的限制太别扭，先下掉；二、文件菜单新增「打开 UInk」：按 .uink 里的画布尺寸建空白 PDF，把墨迹灌进去当白板继续写，之前在这块白板上写过的优先恢复墨迹库；安装包也登记了 .uink 的「打开方式」；三、浮动栏方向重做：按拖动块在屏幕左/右半边自动决定展开方向——左半边向右展开、右半边向左展开，拖到贴边放不下就自动翻向另一侧；四、修复收起后再展开栏消失、贴边自动展开又被单击收回去；五、文件菜单补上弹出目标定位与高度滚动，另存为 PDF / Word / UInk 不会再被顶出屏幕。"
