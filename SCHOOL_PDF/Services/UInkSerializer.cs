@@ -436,7 +436,7 @@ public static class UInkSerializer
         }
 
         if (result.PageCount == 0)
-            result.Error = "文件里没有可落到本文档任何页的笔迹。";
+            result.Note = "文件里没有墨迹，已按原 PDF 打开。";
         else if (result.ShapeCount > 0 || result.MediaCount > 0)
             result.Note = $"（另有 {result.ShapeCount} 个图形、{result.MediaCount} 个媒体已跳过：本应用按核心级读取）";
         return result;
@@ -545,3 +545,4 @@ public static class UInkSerializer
         return name + FileExtension;
     }
 }
+
