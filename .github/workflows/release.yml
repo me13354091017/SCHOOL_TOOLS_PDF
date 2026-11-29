@@ -1,7 +1,6 @@
 name: Build and Release
 
 # 只在 workflow 自身变更时触发（日常提交不打包）；也支持在 Actions 页面手动 Run workflow。
-# trigger marker: 0.1.33
 on:
   push:
     branches: [main]
@@ -18,17 +17,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Apply 0.1.33 patch
+      - name: Apply 0.1.34 patch
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          curl.exe -fsSL -o patch033.patch "https://aka.doubaocdn.com/s/TVBYBzEBGF"
-          $h = (Get-FileHash patch033.patch -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne "9345feac89b40137e78d2cd448cf4ea890e9423da99c61a862b5a96bdf751636") { throw "patch hash mismatch: $h" }
-          git apply --ignore-whitespace --whitespace=nowarn patch033.patch
+          curl.exe -fsSL -o patch034.patch "https://aka.doubaocdn.com/s/c9NsTymVBe"
+          $h = (Get-FileHash patch034.patch -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne "15adccb253b24dc32a0ade65d9e76f92c7b0070c3114859ae6d596f3dcdf4341") { throw "patch hash mismatch: $h" }
+          git apply --ignore-whitespace --whitespace=nowarn patch034.patch
           if ($LASTEXITCODE -ne 0) { throw "git apply failed: $LASTEXITCODE" }
-          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.33"' -Quiet)) { throw "installer.iss 未升到 0.1.33，补丁没生效" }
-          Remove-Item patch033.patch -Force
+          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.34"' -Quiet)) { throw "installer.iss 未升到 0.1.34，补丁没生效" }
+          if (-not (Select-String -Path SCHOOL_PDF/Services/UInkSerializer.cs -Pattern 'FormatVersion = 10' -Quiet)) { throw "UInk 版本号没改到 10" }
+          Remove-Item patch034.patch -Force
           git status --short
 
       - uses: actions/setup-dotnet@v4
@@ -50,7 +50,7 @@ jobs:
           git config user.name "school-tools-bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A
-          git commit -m "feat: 0.1.33 修复 Word 导出 + .uink 图标简化"
+          git commit -m "feat: 0.1.34 修复 ICC-CE 打开 .uink 提示无效文件"
           if ($LASTEXITCODE -eq 0) { git push }
 
       - name: Replace GitHub Release
@@ -58,8 +58,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v0.1.33 --yes --cleanup-tag 2>$null
-          git push origin :refs/tags/v0.1.33 2>$null
-          gh release create v0.1.33 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
-            --title "v0.1.33 修复 Word 导出 + .uink 图标简化" `
-            --notes "这版主要干两件事：修 Word 导出、把 .uink 图标改成 PDF 同款。一、「另存为 Word」失败的根因是墨迹在后台线程被直接绘制——WPF 的 Stroke 属于 UI 线程，跨线程会抛异常；现在整页墨迹先在 UI 线程渲染成位图，再交给后台合成、编码，Word 导出恢复正常。二、.uink 图标不再单独设计，直接沿用 PDF 文件图标，只把中间的「PDF」换成「.uink」，一眼就知道是同一家的文件。三、安装包继续把 .uink 默认关联到本程序，双击进白板。四、另存 Word 失败时会带上具体原因，方便定位。"
+          gh release delete v0.1.34 --yes --cleanup-tag 2>$null
+          git push origin :refs/tags/v0.1.34 2>$null
+          gh release create v0.1.34 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
+            --title "v0.1.34 修复 ICC-CE 打开 .uink 提示无效文件" `
+            --notes "这版只修一个卡脖子的问题：用 ICC-CE 打开 .uink 提示“无效文件”。根因不在文件关联，而在版本号——ICC-CE 的读取器硬性要求 Header.version = 10，本程序之前一直写 11，所以它第一关就把文件判成非 UInk。现在统一按 UInk 1.0（version 10）写出，ICC-CE 可直接打开；顺带修正打开 .uink 时把 Header[6] 时间戳当成页数的 bug（应为 Header[5] pageNum）。另外保存成功的提示会标明“UInk v10，ICC-CE 可直接打开”。"
