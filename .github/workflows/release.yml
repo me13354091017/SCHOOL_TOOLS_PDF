@@ -22,6 +22,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $hasIss = Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.34"' -Quiet
+          $hasVer = Select-String -Path SCHOOL_PDF/Services/UInkSerializer.cs -Pattern 'FormatVersion = 10' -Quiet
+          if ($hasIss -and $hasVer) {
+            Write-Host '0.1.34 已在 main 中，跳过补丁'
+            exit 0
+          }
           curl.exe -fsSL -o patch034.patch "https://aka.doubaocdn.com/s/c9NsTymVBe"
           $h = (Get-FileHash patch034.patch -Algorithm SHA256).Hash.ToLower()
           if ($h -ne "15adccb253b24dc32a0ade65d9e76f92c7b0070c3114859ae6d596f3dcdf4341") { throw "patch hash mismatch: $h" }
