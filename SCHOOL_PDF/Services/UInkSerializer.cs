@@ -10,7 +10,7 @@ using SchoolPdf.Services.UInk;
 
 namespace SchoolPdf.Services;
 
-/// <summary>UInk 1.1（Header.version = 11）读写实现，按 https://www.inkeys.top/standard/ 的公开规范：
+/// <summary>UInk 1.0/1.1（Header.version = 10）读写实现，按 https://www.inkeys.top/standard/ 的公开规范：
 /// 主文件是一串连续 MessagePack 对象——Header(Array 7) → Header Extension(Map) → 每页 Canvas(Map) + 若干 Ink(Map)。
 ///
 /// 能力声明（规范允许读取与写入分别声明等级）：
@@ -20,10 +20,10 @@ namespace SchoolPdf.Services;
 public static class UInkSerializer
 {
     public const string FileExtension = ".uink";
-    private const int FormatVersion = 11;
+    private const int FormatVersion = 10;   // ICC-CE 只接受 10；Inkeys 规范允许 10–19
 
-    public const string WriteLevelText = "UInk 1.1 基础级";
-    public const string ReadLevelText = "UInk 1.1 核心级";
+    public const string WriteLevelText = "UInk 1.0 基础级（兼容 ICC-CE）";
+    public const string ReadLevelText = "UInk 1.0/1.1 核心级";
 
     public sealed class FileInfo
     {
@@ -47,7 +47,7 @@ public static class UInkSerializer
                 error = "无效文件：不是 UInk 墨迹（首块不是 Header）。";
                 return false;
             }
-            info.PageCount = Math.Max(1, MpValues.AsInt(header[6]) ?? 1);
+            info.PageCount = Math.Max(1, MpValues.AsInt(header[5]) ?? 1);   // Header[5] = pageNum（[6] 是时间戳）
 
             var extension = MpValues.AsMap(MpReader.Read(data, ref pos));
             var devices = extension is not null && extension.TryGetValue("devices", out var d)
@@ -97,7 +97,7 @@ public static class UInkSerializer
         // ── Header：固定 array(7)，字段位宽不可变（HDR-1）──
         writer.WriteArray(7);
         writer.WriteUInt16(0);                          // type
-        writer.WriteUInt16((ushort)FormatVersion);      // version = 11
+        writer.WriteUInt16((ushort)FormatVersion);      // version = 10（ICC-CE 只认 10）
         writer.WriteString(Guid.NewGuid().ToString());  // guid（str8，36 字符）
         writer.WriteUInt32(1);                          // deviceNum
         writer.WriteUInt32(1);                          // workspaceNum

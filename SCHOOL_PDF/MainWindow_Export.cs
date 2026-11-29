@@ -97,7 +97,7 @@ public partial class MainWindow
         try
         {
             File.WriteAllBytes(dialog.FileName, UInkSerializer.Build(_viewModel.Pages, _viewModel.PdfName));
-            ShowFloatingTip($"已另存 {strokeCount} 笔墨迹：{dialog.FileName}",
+            ShowFloatingTip($"已另存 {strokeCount} 笔墨迹（UInk v10，ICC-CE 可直接打开）：{dialog.FileName}",
                 iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Success);
         }
         catch (Exception ex)
