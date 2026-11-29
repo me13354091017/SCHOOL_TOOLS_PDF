@@ -1,1 +1,64 @@
-$(cat /tmp/release029.yml)
+name: Build and Release
+
+# 只在 workflow 自身变更时触发（日常提交不打包）；也支持在 Actions 页面手动 Run workflow。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply 0.1.29 patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fsSL -o patch029.patch "https://aka.doubaocdn.com/s/eU9smYUCwK"
+          $h = (Get-FileHash patch029.patch -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne "c0ed4f445a7225640ec284e26dfd8f9cec75f54cabbe49eafa0a496b27764042") { throw "patch hash mismatch: $h" }
+          git apply --ignore-whitespace --whitespace=nowarn patch029.patch
+          if ($LASTEXITCODE -ne 0) { throw "git apply failed: $LASTEXITCODE" }
+          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.29"' -Quiet)) { throw "installer.iss 未升到 0.1.29，补丁没生效" }
+          Remove-Item patch029.patch -Force
+          git status --short
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish win-x64 (self-contained)
+        run: dotnet publish SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj -c Release -r win-x64 --self-contained
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Compile installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DArch=x64 /DUseEnglishOnly=1 SCHOOL_PDF\installer.iss'
+
+      - name: Commit source to main
+        shell: pwsh
+        run: |
+          git config user.name "school-tools-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "feat: 0.1.29 浮动栏按压手感 + 去黑描边 + 打开 Word"
+          if ($LASTEXITCODE -eq 0) { git push }
+
+      - name: Replace GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v0.1.29 --yes --cleanup-tag 2>$null
+          git push origin :refs/tags/v0.1.29 2>$null
+          gh release create v0.1.29 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
+            --title "v0.1.29 浮动栏按压手感 + 去黑描边 + 打开 Word" `
+            --notes "这版重做浮动栏手感，并让另存的 Word 能重新打开。一、按压效果：按住拖动块时拖动块缩到 0.96，松手弹回，拖动、单击收起/展开都保留。二、去黑描边：浮动栏、拖动块和笔/橡皮/图形/文件菜单四个弹出面板全部去掉 2px 黑边，改成 18px 柔和投影。三、拖动整栏、单击收起展开、靠近右下预设位置吸附、贴右撞边自动向左展开都保留并复测。四、打开 Word：打开对话框现在能选 .docx（本程序另存的），页面图会重建成临时 PDF 继续批注，按文件指纹缓存，第二次打开直接复用；另存为 PDF 的文件也在同一个对话框里直接打开。"
