@@ -82,6 +82,29 @@ public sealed class PdfRenderService : IDisposable
     public string? DocumentPath => _documentPath;
     public string? DocumentPassword => _documentPassword;
 
+    /// <summary>取当前 PDF 的完整字节，供 .uink 内嵌。优先直接读原文件（最快、字节最原样）；
+    /// 原文件读不到时退回 PDFium 的 SaveAsCopy（保存的是当前文档状态，不含本程序的墨迹层）。</summary>
+    public byte[] ExtractDocumentBytes()
+    {
+        string path = _documentPath ?? throw new InvalidOperationException("没有打开的 PDF 文件。");
+        try
+        {
+            return File.ReadAllBytes(path);
+        }
+        catch
+        {
+            lock (PdfiumInterop.PdfiumLock)
+            {
+                if (_doc == IntPtr.Zero)
+                    throw new InvalidOperationException("PDF 已关闭，无法读取内嵌数据。");
+                using var buffer = new MemoryStream();
+                if (!PdfiumInterop.SaveAsCopy(_doc, buffer))
+                    throw new InvalidOperationException("PDFium 无法导出当前 PDF。");
+                return buffer.ToArray();
+            }
+        }
+    }
+
     public void OpenDocument(string path, string? password = null)
     {
         CloseDocument();

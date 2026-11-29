@@ -25,15 +25,28 @@ public static class UInkSerializer
     public const string WriteLevelText = "UInk 1.0 基础级（兼容 ICC-CE）";
     public const string ReadLevelText = "UInk 1.0/1.1 核心级";
 
+    /// <summary>私有扩展：把原始 PDF 一起塞进 Header Extension 的 extra 里。
+    /// 键名和结构只由本程序识别；ICC-CE 读到 extra 会跳过非字符串值，不会因此判无效。</summary>
+    private const string SchoolPdfExtraKey = "schoolPdf";
+
     public sealed class FileInfo
     {
         public int PageCount;
         public int Width;
         public int Height;
+
+        /// <summary>内嵌的原始 PDF（旧文件/仅墨迹文件为 null）。</summary>
+        public byte[]? PdfBytes;
+        public string PdfName = "";
+        public string PdfPassword = "";
+
+        /// <summary>保存时每页的坐标宽高；用于打开内嵌 PDF 后按页精确缩放墨迹（缺省回退到全局 Width/Height）。</summary>
+        public List<int> PageWidths = new();
+        public List<int> PageHeights = new();
     }
 
-    /// <summary>只读文件头：页数 + 画布尺寸（Header Extension 里 Device 的 width/height）。
-    /// 用于把 .uink 单独打开成空白 PDF，不解析任何笔迹。</summary>
+    /// <summary>只读文件头：页数、画布尺寸，以及 Header Extension.extra 里内嵌的原始 PDF。
+    /// 旧文件没有内嵌 PDF 时，调用方仍按画布尺寸建空白 PDF。</summary>
     public static bool TryInspect(byte[] data, out FileInfo info, out string error)
     {
         info = new FileInfo();
@@ -65,6 +78,25 @@ public static class UInkSerializer
             }
             info.Width = Math.Max(1, MpValues.AsInt(device.TryGetValue("width", out var w) ? w : null) ?? 1);
             info.Height = Math.Max(1, MpValues.AsInt(device.TryGetValue("height", out var h) ? h : null) ?? 1);
+
+            var extra = extension is not null && extension.TryGetValue("extra", out var e)
+                ? MpValues.AsMap(e) : null;
+            if (extra is not null && extra.TryGetValue(SchoolPdfExtraKey, out var sp))
+            {
+                var school = MpValues.AsMap(sp);
+                if (school is not null)
+                {
+                    info.PdfBytes = MpValues.AsBinary(school.TryGetValue("data", out var pd) ? pd : null);
+                    info.PdfName = MpValues.AsString(school.TryGetValue("name", out var pn) ? pn : null) ?? "";
+                    info.PdfPassword = MpValues.AsString(school.TryGetValue("password", out var pp) ? pp : null) ?? "";
+                    if (MpValues.AsList(school.TryGetValue("pageWidths", out var pw) ? pw : null) is { } widths)
+                        foreach (var item in widths)
+                            info.PageWidths.Add(Math.Max(1, MpValues.AsInt(item) ?? 1));
+                    if (MpValues.AsList(school.TryGetValue("pageHeights", out var ph) ? ph : null) is { } heights)
+                        foreach (var item in heights)
+                            info.PageHeights.Add(Math.Max(1, MpValues.AsInt(item) ?? 1));
+                }
+            }
             return true;
         }
         catch (Exception ex)
@@ -76,16 +108,24 @@ public static class UInkSerializer
 
     /// <summary>把整份文档的墨迹写成 UInk 主文件字节（.uink）。空页不写，页序由 Canvas 的 pageIndex 决定。</summary>
     public static byte[] Build(IEnumerable<PageModel> pages, string documentName)
+        => Build(pages, documentName, null, null);
+
+    /// <summary>连同原始 PDF 一起写成单文件 .uink：PDF 放在 Header Extension.extra.schoolPdf，
+    /// 本程序打开时还原原 PDF + 墨迹；其他 UInk 软件会跳过私有 extra，只显示墨迹。</summary>
+    public static byte[] Build(IEnumerable<PageModel> pages, string documentName, byte[]? pdfBytes, string? pdfFileName, string? pdfPassword = null)
     {
         var list = new List<PageModel>();
         int maxWidth = 1, maxHeight = 1;
         int pageNum = 0;
+        var pageSizes = new List<(int W, int H)>();
         foreach (var page in pages)
         {
             if (page.ContentWidth > maxWidth)
                 maxWidth = page.ContentWidth;
             if (page.ContentHeight > maxHeight)
                 maxHeight = page.ContentHeight;
+            pageSizes.Add(((int)Math.Max(1, Math.Round((double)page.ContentWidth)),
+                           (int)Math.Max(1, Math.Round((double)page.ContentHeight))));
             list.Add(page);
             pageNum++;   // 空白页也计入：每页都会写出一个 Canvas（FILE-5）
         }
@@ -105,7 +145,8 @@ public static class UInkSerializer
         writer.WriteUInt64((ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
         // ── Header Extension：一块显示区域 + 一个白板场景（HEXT-5：写了显式条目，Canvas 就必须引用 GUID）──
-        writer.WriteMap(4);
+        bool hasPdf = pdfBytes is { Length: > 0 };
+        writer.WriteMap(hasPdf ? 5 : 4);   // type / name / devices / workspaces [/ extra]
         writer.WriteString("type");
         writer.WriteUInt16(1);
         writer.WriteString("name");
@@ -136,6 +177,37 @@ public static class UInkSerializer
         writer.WriteString(string.IsNullOrWhiteSpace(documentName) ? "墨迹" : documentName);
         writer.WriteString("currentPageIndex");
         writer.WriteUInt32(0);
+
+        if (hasPdf)
+        {
+            // 私有扩展：extra 是规范允许的软件私有字段；ICC-CE 的 ReadStringMap 遇到非字符串值会 Skip，
+            // 所以内嵌 PDF 不会让 ICC-CE 判无效，它只是看不到 PDF 背景。
+            writer.WriteString("extra");
+            writer.WriteMap(1);
+            writer.WriteString(SchoolPdfExtraKey);
+            writer.WriteMap(string.IsNullOrEmpty(pdfPassword) ? 5 : 6);
+            writer.WriteString("data");
+            writer.WriteBinary(pdfBytes!);
+            writer.WriteString("name");
+            writer.WriteString(string.IsNullOrWhiteSpace(pdfFileName)
+                ? (string.IsNullOrWhiteSpace(documentName) ? "document.pdf" : documentName + ".pdf")
+                : pdfFileName);
+            writer.WriteString("pageWidths");
+            writer.WriteArray(pageSizes.Count);
+            foreach (var size in pageSizes)
+                writer.WriteUInt32((uint)size.W);
+            writer.WriteString("pageHeights");
+            writer.WriteArray(pageSizes.Count);
+            foreach (var size in pageSizes)
+                writer.WriteUInt32((uint)size.H);
+            writer.WriteString("mimeType");
+            writer.WriteString("application/pdf");
+            if (!string.IsNullOrEmpty(pdfPassword))
+            {
+                writer.WriteString("password");
+                writer.WriteString(pdfPassword);
+            }
+        }
 
         foreach (var page in list)
         {
@@ -272,7 +344,7 @@ public static class UInkSerializer
         object? headerObject;
         try
         {
-            headerObject = MpReader.Read(data, ref pos);
+            headerObject = MpReader.Read(data, ref pos, materializeBinary: false);
         }
         catch (Exception ex)
         {
@@ -303,7 +375,7 @@ public static class UInkSerializer
             object? block;
             try
             {
-                block = MpReader.Read(data, ref pos);
+                block = MpReader.Read(data, ref pos, materializeBinary: false);
             }
             catch
             {
