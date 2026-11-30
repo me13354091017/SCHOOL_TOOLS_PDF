@@ -1032,11 +1032,11 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SliderDefaultPdfPenWidth.Value = Math.Clamp(
             highlighter ? vm.Settings.DefaultPdfHighlighterWidth : vm.Settings.DefaultPdfPenWidth, 0.5, 20);
         SliderDefaultPdfAlpha.Value = Math.Clamp(vm.Settings.DefaultPdfHighlighterAlpha, 20, 240);
-        SliderDefaultEraserSizePdf.Value = Math.Clamp(vm.Settings.DefaultPdfEraserSize, 1, 30);
+        ComboBoxDefaultEraserSizePdf.SelectedIndex = Math.Clamp(vm.Settings.DefaultPdfEraserPreset, 0, 4);
+        ComboBoxDefaultEraserShapePdf.SelectedIndex = Math.Clamp(vm.Settings.DefaultPdfEraserShape, 0, 1);
         _syncingDefaultOptions = false;
         DefaultPdfPenWidthValue.Text = SliderDefaultPdfPenWidth.Value.ToString("0.#", CultureInfo.InvariantCulture);
         DefaultPdfAlphaValue.Text = ((int)SliderDefaultPdfAlpha.Value).ToString();
-        DefaultEraserSizeValuePdf.Text = ((int)SliderDefaultEraserSizePdf.Value).ToString();
         CardDefaultPdfAlpha.Visibility = highlighter ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1251,14 +1251,21 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         UpdateDefaultEraserSizeVisibility();
     }
 
-    /// <summary>PDF 默认橡皮粗细（与画板独立）：刷新 PDF 数值提示并落盘。</summary>
-    private void DefaultPdfEraserSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    /// <summary>PDF 默认橡皮大小（ICC-CE 五档，与画板独立）。</summary>
+    private void DefaultPdfEraserSizeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_syncingDefaultOptions || Vm is not { } vm) return;
-        int size = Math.Clamp((int)Math.Round(e.NewValue), 1, 30);
-        DefaultEraserSizeValuePdf.Text = size.ToString();
-        if (vm.Settings.DefaultPdfEraserSize == size) return;
-        vm.Settings.DefaultPdfEraserSize = size;
+        if (_syncingDefaultOptions || Vm is not { } vm || ComboBoxDefaultEraserSizePdf.SelectedIndex < 0) return;
+        if (vm.Settings.DefaultPdfEraserPreset == ComboBoxDefaultEraserSizePdf.SelectedIndex) return;
+        vm.Settings.DefaultPdfEraserPreset = ComboBoxDefaultEraserSizePdf.SelectedIndex;
+        SettingsService.Save(vm.Settings);
+    }
+
+    /// <summary>PDF 默认橡皮形状（ICC-CE：圆形 / 黑板擦）。</summary>
+    private void DefaultPdfEraserShapeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingDefaultOptions || Vm is not { } vm || ComboBoxDefaultEraserShapePdf.SelectedIndex < 0) return;
+        if (vm.Settings.DefaultPdfEraserShape == ComboBoxDefaultEraserShapePdf.SelectedIndex) return;
+        vm.Settings.DefaultPdfEraserShape = ComboBoxDefaultEraserShapePdf.SelectedIndex;
         SettingsService.Save(vm.Settings);
     }
 

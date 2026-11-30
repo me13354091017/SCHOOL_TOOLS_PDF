@@ -207,6 +207,159 @@ public sealed class InkToolViewModel : ViewModelBase
     /// <summary>实际直径 → 橡皮粗细滑块值(1~30)：反向换算并夹取有效范围。</summary>
     public static double SliderFromEraserSize(double size) => Math.Clamp((size - 15) / 3.5, 1, 30);
 
+    // ══════════ 橡皮（照 ICC-CE：5 档大小 + 圆形/黑板擦两种形状）══════════
+
+    /// <summary>ICC-CE 橡皮五档：基准 90 DIP × 档位系数；黑板擦再乘 0.6（宽 38:56 的板擦比例）。</summary>
+    private static readonly double[] EraserScale = { 0.5, 0.8, 1.0, 1.25, 1.5 };
+    private static readonly double[] EraserRectScale = { 0.7, 0.9, 1.0, 1.2, 1.3 };
+
+    /// <summary>档位（0 很小 ~ 4 很大）对应的擦除宽度（屏幕 DIP）。</summary>
+    public static double EraserWidthForPreset(int preset, bool circle)
+    {
+        preset = Math.Clamp(preset, 0, 4);
+        return circle ? 90 * EraserScale[preset] : 90 * EraserRectScale[preset] * 0.6;
+    }
+
+    /// <summary>当前直径最接近的档位（设置页改过默认粗细后回填滑块用）。</summary>
+    public static int NearestEraserPreset(double width, bool circle)
+    {
+        int best = 2;
+        double bestDelta = double.MaxValue;
+        for (int i = 0; i <= 4; i++)
+        {
+            double delta = Math.Abs(EraserWidthForPreset(i, circle) - width);
+            if (delta < bestDelta)
+            {
+                bestDelta = delta;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private int _eraserSizePreset = 2;
+
+    /// <summary>橡皮大小档位（0 很小 / 1 小 / 2 中 / 3 大 / 4 很大），改档即换算 EraserSize。</summary>
+    public int EraserSizePreset
+    {
+        get => _eraserSizePreset;
+        set
+        {
+            int preset = Math.Clamp(value, 0, 4);
+            if (_eraserSizePreset == preset && Math.Abs(EraserSize - EraserWidthForPreset(preset, IsCircleEraser)) < 0.01)
+                return;
+            _eraserSizePreset = preset;
+            OnPropertyChanged(nameof(EraserSizePreset));
+            EraserSize = EraserWidthForPreset(preset, IsCircleEraser);
+            OnPropertyChanged(nameof(EraserSizeText));
+        }
+    }
+
+    /// <summary>当前橡皮大小档位的显示名（很小/小/中/大/很大）。</summary>
+    public string EraserSizeText => _eraserSizePreset switch
+    {
+        0 => "很小",
+        1 => "小",
+        2 => "中",
+        3 => "大",
+        _ => "很大"
+    };
+
+    private bool _isCircleEraser;
+
+    /// <summary>橡皮形状：false=黑板擦（38:56 圆角矩形，ICC-CE 默认），true=圆形。</summary>
+    public bool IsCircleEraser
+    {
+        get => _isCircleEraser;
+        set
+        {
+            if (!SetField(ref _isCircleEraser, value))
+                return;
+            OnPropertyChanged(nameof(EraserShapeText));
+            EraserSize = EraserWidthForPreset(_eraserSizePreset, value);
+            OnPropertyChanged(nameof(EraserSizeText));
+        }
+    }
+
+    public string EraserShapeText => _isCircleEraser ? "圆形" : "黑板擦";
+
+    // ══════════ 激光笔外观（墨迹菜单「激光笔」页签：与毛笔同款粗细 + 调色）══════════
+
+    private double _laserWidth = 5;
+
+    /// <summary>激光实心直径（DIP，0.5~20，默认 5 = Inkeys 基准；滑块与预览共用）。</summary>
+    public double LaserWidth
+    {
+        get => _laserWidth;
+        set => SetField(ref _laserWidth, Math.Clamp(value, 0.5, 20));
+    }
+
+    /// <summary>激光调色盘（照 ICC-CE 激光笔调色：黑白红黄绿蓝粉青橙）。</summary>
+    public static readonly Color[] LaserColorMap =
+    {
+        Colors.Black,
+        Colors.White,
+        Color.FromRgb(0xFF, 0x2E, 0x40),
+        Color.FromRgb(0xEA, 0xB3, 0x08),
+        Color.FromRgb(0x16, 0xA3, 0x4A),
+        Color.FromRgb(0x25, 0x63, 0xEB),
+        Color.FromRgb(0xDB, 0x27, 0x77),
+        Color.FromRgb(0x0D, 0x94, 0x88),
+        Color.FromRgb(0xEA, 0x58, 0x0C)
+    };
+
+    private int _laserColorIndex = 2;
+
+    public int LaserColorIndex
+    {
+        get => _laserColorIndex;
+        private set
+        {
+            int index = Math.Clamp(value, 0, LaserColorMap.Length - 1);
+            if (_laserColorIndex == index)
+                return;
+            _laserColorIndex = index;
+            OnPropertyChanged(nameof(LaserColorIndex));
+            OnPropertyChanged(nameof(LaserColor));
+            OnPropertyChanged(nameof(LaserColorBrush));
+            SyncLaserSwatchSelection();
+        }
+    }
+
+    /// <summary>当前激光颜色。</summary>
+    public Color LaserColor => LaserColorMap[_laserColorIndex];
+
+    /// <summary>激光颜色画刷（预览曲线与色块绑定）。</summary>
+    public Brush LaserColorBrush
+    {
+        get
+        {
+            var brush = new SolidColorBrush(LaserColor);
+            brush.Freeze();
+            return brush;
+        }
+    }
+
+    /// <summary>激光色块集合（独立于画笔色，勾标互不影响）。</summary>
+    public ObservableCollection<PenSwatch> LaserSwatches { get; } = BuildLaserSwatches();
+
+    private static ObservableCollection<PenSwatch> BuildLaserSwatches()
+    {
+        var list = new ObservableCollection<PenSwatch>();
+        for (int i = 0; i < LaserColorMap.Length; i++)
+            list.Add(new PenSwatch(i, LaserColorMap[i]));
+        list[2].IsSelected = true;
+        return list;
+    }
+
+    public void SetLaserColor(int index) => LaserColorIndex = index;
+
+    public void SyncLaserSwatchSelection()
+    {
+        foreach (var swatch in LaserSwatches)
+            swatch.IsSelected = swatch.Index == _laserColorIndex;
+    }
+
     // ══════════ 墨迹选项（抄 Ink-Canvas MW_PenColors / MW_Settings，无 Settings 持久化）══════════
 
     // 画笔色-亮系（抄 ICA inkColorLightThemeMapping：0黑 1红 2绿 3蓝 4黄 5白 6粉 7青 8橙）

@@ -62,15 +62,24 @@ public partial class InkToolBar
     private void InitLaserHost()
     {
         LaserLayer.IsActive = Vm?.InkTool.IsLaserOn ?? false;
+        if (Vm is { } vm0)
+            LaserLayer.SetStyle(vm0.InkTool.LaserColor, vm0.InkTool.LaserWidth);
         if (!_laserModeSubscribed && Vm is { } vm)
         {
             _laserModeSubscribed = true;
             vm.InkTool.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName != nameof(InkToolViewModel.IsLaserOn))
-                    return;
-                LaserLayer.IsActive = vm.InkTool.IsLaserOn;
-                ApplyLaserHooks(LaserLayer.IsActive);
+                if (e.PropertyName == nameof(InkToolViewModel.IsLaserOn))
+                {
+                    LaserLayer.IsActive = vm.InkTool.IsLaserOn;
+                    ApplyLaserHooks(LaserLayer.IsActive);
+                }
+                else if (e.PropertyName is nameof(InkToolViewModel.LaserWidth)
+                         or nameof(InkToolViewModel.LaserColorIndex)
+                         or nameof(InkToolViewModel.LaserColor))
+                {
+                    LaserLayer.SetStyle(vm.InkTool.LaserColor, vm.InkTool.LaserWidth);
+                }
             };
         }
         if (Window.GetWindow(this) is { } window && _laserWindow != window)
