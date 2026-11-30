@@ -1,5 +1,5 @@
 name: Build and Release
-# trigger marker: 0.1.39
+# trigger marker: 0.1.39 (r2)
 
 # 只在 workflow 自身变更时触发（日常提交不打包）；也支持在 Actions 页面手动 Run workflow。
 on:
@@ -22,8 +22,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $patchUrl = 'https://aka.doubaocdn.com/s/572QJJh7UE'
-          $patchSha = '633cc3f8a923ee1c1dc750f0e564016ac2c2d809f3d7276451ffca4c3bd3a94f'
+          $patchUrl = 'https://aka.doubaocdn.com/s/S5sMfbJuOk'
+          $patchSha = '5629631ec58fe5a1910014ea16cd53cc5eaac14be3e7bc088a46ac446973968d'
           $hasVer = Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.39"' -Quiet
           $hasEraser = Select-String -Path SCHOOL_PDF/Controls/InkToolBar.xaml -Pattern 'x:Name="EraserSizeCombo"' -Quiet
           if (-not ($hasVer -and $hasEraser)) {
