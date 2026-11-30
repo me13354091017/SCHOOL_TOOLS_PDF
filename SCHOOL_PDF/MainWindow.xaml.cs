@@ -1079,9 +1079,10 @@ public partial class MainWindow : Window
 
     /// <summary>是否允许本帧 PDF 触摸手势（平移/缩放）：鼠标模式（非 IsInkMode）任何手指数都允许——它就是用来移动页面的；
     /// 批注模式（笔/橡皮/选择/形状）要求 ≥2 指且「多指书写」未开——单指必须留给书写/擦除/选择。
+    /// 激光模式只画光、不落墨，同样按批注模式门控：单指禁止平移，避免激光拖动时页面跟着跑。
     /// 手指数与停墨逻辑同源（_pdfActiveTouchIds，IsPalmTouch 手掌不计入）。</summary>
     private bool IsPdfGestureAllowed =>
-        !_viewModel.InkTool.IsInkMode
+        (!_viewModel.InkTool.IsInkMode && !_viewModel.InkTool.IsLaserOn)
         || (!_viewModel.InkTool.IsMultiFingerInk && _pdfActiveTouchIds.Count >= 2);
 
     /// <summary>当前活动手指的实时质心（PagesScrollViewer 视口坐标，缩放锚点用）；无跟踪点时返回 null。</summary>

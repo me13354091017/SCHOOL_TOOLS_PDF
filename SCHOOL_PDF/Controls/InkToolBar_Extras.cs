@@ -22,6 +22,8 @@ public partial class InkToolBar
     private Window? _laserWindow;
     private bool _moreOutsideHooked;
     private long _lastStylusTick;
+    /// <summary>激光模式下已接管的手指（触屏）：单指画光，双指让位给捏合缩放。</summary>
+    private readonly System.Collections.Generic.HashSet<int> _laserTouchIds = new();
 
     /// <summary>构造器调用：文件菜单定位/动画/关闭回调。</summary>
     private void InitExtras()
@@ -93,6 +95,9 @@ public partial class InkToolBar
             window.PreviewStylusDown += LaserWindowStylusDown;
             window.PreviewStylusMove += LaserWindowStylusMove;
             window.PreviewStylusUp += LaserWindowStylusUp;
+            window.PreviewTouchDown += LaserWindowTouchDown;
+            window.PreviewTouchMove += LaserWindowTouchMove;
+            window.PreviewTouchUp += LaserWindowTouchUp;
             _laserHooked = true;
         }
         else if (!active && _laserHooked)
@@ -110,6 +115,10 @@ public partial class InkToolBar
         window.PreviewStylusDown -= LaserWindowStylusDown;
         window.PreviewStylusMove -= LaserWindowStylusMove;
         window.PreviewStylusUp -= LaserWindowStylusUp;
+        window.PreviewTouchDown -= LaserWindowTouchDown;
+        window.PreviewTouchMove -= LaserWindowTouchMove;
+        window.PreviewTouchUp -= LaserWindowTouchUp;
+        _laserTouchIds.Clear();
         _laserHooked = false;
     }
 
@@ -210,6 +219,51 @@ public partial class InkToolBar
     {
         _lastStylusTick = Environment.TickCount64;
         LaserLayer.End();
+    }
+
+    // 触屏：笔/鼠标走 Stylus/Mouse，手指走 Touch（0.1.37 只挂了笔/鼠标，手指既不出光也拦不住页面）。
+    // 页面跟手的根因在 MainWindow.IsPdfGestureAllowed：激光不算墨迹模式 → 单指手势被放行。
+    private void LaserWindowTouchDown(object? sender, TouchEventArgs e)
+    {
+        if (Vm?.InkTool.IsLaserOn != true)
+            return;
+        _lastStylusTick = Environment.TickCount64;
+        _laserTouchIds.Add(e.TouchDevice.Id);
+        if (_laserTouchIds.Count > 1)
+        {
+            // 第二指落下：撤销当前光轨，让位给双指缩放/平移
+            LaserLayer.Clear();
+            return;
+        }
+        var point = e.TouchDevice.GetTouchPoint(LaserLayer).Position;
+        if (!LaserInterceptable(point))
+        {
+            _laserTouchIds.Remove(e.TouchDevice.Id);
+            return;
+        }
+        // 不置 Handled：页面不跟手由 MainWindow.IsPdfGestureAllowed 门控（激光下单指禁手势），
+        // 保留第二指给 ScrollViewer，双指捏合缩放仍可用
+        LaserLayer.Begin(point);
+    }
+
+    private void LaserWindowTouchMove(object? sender, TouchEventArgs e)
+    {
+        if (Vm?.InkTool.IsLaserOn != true || !_laserTouchIds.Contains(e.TouchDevice.Id))
+            return;
+        _lastStylusTick = Environment.TickCount64;
+        if (_laserTouchIds.Count > 1)
+            return;
+        if (!LaserLayer.IsDrawing)
+            return;
+        LaserLayer.Extend(e.TouchDevice.GetTouchPoint(LaserLayer).Position);
+    }
+
+    private void LaserWindowTouchUp(object? sender, TouchEventArgs e)
+    {
+        if (!_laserTouchIds.Remove(e.TouchDevice.Id))
+            return;
+        if (_laserTouchIds.Count == 0)
+            LaserLayer.End();
     }
 
     /// <summary>激光按钮：进入/退出激光模式（再点一次回到浏览，不弹任何菜单）。</summary>
