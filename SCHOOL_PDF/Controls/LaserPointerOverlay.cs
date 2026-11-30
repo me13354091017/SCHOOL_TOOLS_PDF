@@ -267,10 +267,15 @@ public sealed class LaserPointerOverlay : FrameworkElement
 
     public void End()
     {
-        if (_current is null)
-            return;
-        _current.EndSeconds = NowSeconds();
-        _current = null;
+        // 抬笔后不再显示笔尖光点（触屏/笔会被 WPF 补发鼠标事件，若不清理会在原地留一颗光斑）
+        _hover = null;
+        _hoverDirty = true;
+        if (_current is not null)
+        {
+            _current.EndSeconds = NowSeconds();
+            _current = null;
+        }
+        InvalidateVisual();
     }
 
     public void Clear()
@@ -355,6 +360,8 @@ public sealed class LaserPointerOverlay : FrameworkElement
         _lastFrameSeconds = now;
 
         bool work = _hoverDirty || _current is not null;
+        int trailsBefore = _trails.Count;
+        int particlesBefore = _particles.Count;
         if (UpdateParticles(now, dt))
             work = true;
 
@@ -368,6 +375,10 @@ public sealed class LaserPointerOverlay : FrameworkElement
             else if (ageAfterEnd > HoldSeconds)
                 work = true;                // 正在淡出：逐帧重绘
         }
+
+        // 有东西被回收就必须再画一帧，否则最后一帧（接近全亮）会一直糊在屏幕上 —— 激光残留的根因
+        if (_trails.Count != trailsBefore || _particles.Count != particlesBefore)
+            work = true;
 
         if (work)
         {

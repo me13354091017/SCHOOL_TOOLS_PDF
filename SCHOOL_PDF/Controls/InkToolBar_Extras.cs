@@ -184,6 +184,12 @@ public partial class InkToolBar
         // 没按：只让笔尖光点跟着走（Inkeys 的 LaserDot 悬停光点）；按住：延伸轨迹
         if (e.LeftButton != MouseButtonState.Pressed)
         {
+            // 触屏/笔抬笔后 WPF 会补发鼠标移动，不能把它当成悬停，否则原地留一颗光点
+            if (Environment.TickCount64 - _lastStylusTick < 400)
+            {
+                LaserLayer.Hover(null);
+                return;
+            }
             LaserLayer.Hover(LaserInterceptable(point) ? point : null);
             return;
         }
@@ -204,6 +210,7 @@ public partial class InkToolBar
     private void LaserWindowStylusDown(object sender, StylusEventArgs e)
     {
         _lastStylusTick = Environment.TickCount64;
+        LaserLayer.Hover(null);
         var point = e.GetPosition(LaserLayer);
         if (!LaserInterceptable(point))
             return;
@@ -237,6 +244,7 @@ public partial class InkToolBar
         if (Vm?.InkTool.IsLaserOn != true)
             return;
         _lastStylusTick = Environment.TickCount64;
+        LaserLayer.Hover(null);
         _laserTouchIds.Add(e.TouchDevice.Id);
         if (_laserTouchIds.Count > 1)
         {
