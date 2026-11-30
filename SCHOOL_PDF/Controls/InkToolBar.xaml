@@ -695,23 +695,113 @@
                                                 </Controls:UniformGrid>
                                             </ikw:SimpleStackPanel>
                                         </TabItem>
-                                        <!-- 激光笔并入批注：作为第四种「笔」放在墨迹菜单里，不再单独占一个工具栏按钮 -->
+                                        <!-- 激光笔并入批注：作为第四种「笔」放在墨迹菜单里，界面与毛笔（软笔）一致 -->
                                         <TabItem Header="激光笔">
-                                            <ikw:SimpleStackPanel Margin="12,2,12,12" Spacing="10">
-                                                <ikw:SimpleStackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-                                                    <Grid Width="34" Height="34">
-                                                        <Ellipse Width="26" Height="26" Fill="#332E40FF" />
-                                                        <Ellipse Width="14" Height="14" Fill="#FF2E40" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                        <Ellipse Width="5" Height="5" Fill="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                    </Grid>
-                                                    <TextBlock VerticalAlignment="Center" FontSize="14" Foreground="{DynamicResource FloatBarForeground}" Text="发光激光笔" />
+                                            <ikw:SimpleStackPanel Margin="12,2,12,12" Spacing="8">
+                                                <!-- 行1：多指书写 + 抬笔纠正（与毛笔页签同款） -->
+                                                <ikw:SimpleStackPanel HorizontalAlignment="Center" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">
+                                                    <TextBlock FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Text="多指书写" />
+                                                    <ui:ToggleSwitch x:Name="ToggleSwitchEnableMultiFingerInkLaser"
+                                                        MinWidth="0"
+                                                        OffContent=""
+                                                        OnContent=""
+                                                        Toggled="ToggleSwitchEnableMultiFingerInk_Toggled" />
+                                                    <TextBlock Margin="10,0,0,0" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Text="抬笔纠正" />
+                                                    <ui:ToggleSwitch x:Name="ToggleSwitchEnableInkToShapeLaser"
+                                                        MinWidth="0"
+                                                        IsOn="False"
+                                                        OffContent=""
+                                                        OnContent=""
+                                                        Toggled="ToggleSwitchEnableInkToShape_Toggled" />
                                                 </ikw:SimpleStackPanel>
-                                                <TextBlock FontSize="12" TextWrapping="Wrap" MaxWidth="220" Opacity="0.66"
-                                                           Foreground="{DynamicResource FloatBarForeground}"
-                                                           Text="按住拖动即出光轨，抬笔后保持 3 秒再淡出；鼠标或笔悬停显示光点。只指不写：不落墨、不进撤销、不写进 PDF。" />
-                                                <TextBlock FontSize="12" TextWrapping="Wrap" MaxWidth="220" Opacity="0.66"
-                                                           Foreground="{DynamicResource FloatBarForeground}"
-                                                           Text="激光模式下笔/手指只画光，页面不会跟着拖动；要翻页请用两指捏合缩放或退出激光。" />
+                                                <!-- 行2：粗细（激光实心直径，默认 5 = Inkeys 基准） -->
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Text="粗细" />
+                                                    <Slider x:Name="LaserWidthSlider"
+                                                        IsMoveToPointEnabled="True"
+                                                        Grid.Column="1"
+                                                        Margin="10,0,0,0"
+                                                        IsSnapToTickEnabled="True"
+                                                        Maximum="20"
+                                                        Minimum="0.5"
+                                                        TickFrequency="0.5"
+                                                        TickPlacement="None"
+                                                        ValueChanged="LaserWidthSlider_ValueChanged"
+                                                        Value="5"
+                                                        VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="14" Foreground="{DynamicResource FloatBarForeground}" Text="{Binding Value, ElementName=LaserWidthSlider, Mode=OneWay, StringFormat={}{0:0.#}}" />
+                                                </Grid>
+                                                <!-- 行3：粗细快捷档（与毛笔同款胶囊） -->
+                                                <ikw:SimpleStackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="6">
+                                                    <Border Margin="0" Padding="10,3" Background="Transparent" BorderBrush="{DynamicResource FloatBarBorderBrush}" BorderThickness="1" CornerRadius="12" Cursor="Hand" MouseUp="LaserWidthPreset_MouseUp" Tag="2">
+                                                        <TextBlock FontSize="12" Foreground="{DynamicResource FloatBarForeground}" Text="细 2" />
+                                                    </Border>
+                                                    <Border Margin="0" Padding="10,3" Background="Transparent" BorderBrush="{DynamicResource FloatBarBorderBrush}" BorderThickness="1" CornerRadius="12" Cursor="Hand" MouseUp="LaserWidthPreset_MouseUp" Tag="5">
+                                                        <TextBlock FontSize="12" Foreground="{DynamicResource FloatBarForeground}" Text="中 5" />
+                                                    </Border>
+                                                    <Border Margin="0" Padding="10,3" Background="Transparent" BorderBrush="{DynamicResource FloatBarBorderBrush}" BorderThickness="1" CornerRadius="12" Cursor="Hand" MouseUp="LaserWidthPreset_MouseUp" Tag="12">
+                                                        <TextBlock FontSize="12" Foreground="{DynamicResource FloatBarForeground}" Text="粗 12" />
+                                                    </Border>
+                                                </ikw:SimpleStackPanel>
+                                                <!-- 行4：激光预览（颜色与粗细实时跟随） -->
+                                                <Grid Height="34" Margin="0,2,0,0" HorizontalAlignment="Center">
+                                                    <Path
+                                                        x:Name="PreviewPathLaserGlow"
+                                                        Width="220"
+                                                        Height="34"
+                                                        Data="M 4,24 C 26,4 52,32 84,17 C 116,2 146,30 178,16 C 194,9 206,12 216,15"
+                                                        Opacity="0.35"
+                                                        Stroke="{Binding InkTool.LaserColorBrush}"
+                                                        StrokeThickness="{Binding InkTool.LaserWidth}"
+                                                        Stretch="None" />
+                                                    <Path
+                                                        x:Name="PreviewPathLaser"
+                                                        Width="220"
+                                                        Height="34"
+                                                        Data="M 4,24 C 26,4 52,32 84,17 C 116,2 146,30 178,16 C 194,9 206,12 216,15"
+                                                        Opacity="0.9"
+                                                        Stroke="{Binding InkTool.LaserColorBrush}"
+                                                        StrokeEndLineCap="Round"
+                                                        StrokeStartLineCap="Round"
+                                                        StrokeThickness="{Binding InkTool.LaserWidth}"
+                                                        Stretch="None" />
+                                                </Grid>
+                                                <!-- 行5：9 色激光调色（照 ICC-CE 激光笔调色） -->
+                                                <ItemsControl HorizontalAlignment="Center" ItemsSource="{Binding InkTool.LaserSwatches}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <Controls:UniformGrid Rows="2" Columns="5" />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border
+                                                                Width="44"
+                                                                Height="44"
+                                                                Margin="4"
+                                                                Background="{Binding Brush}"
+                                                                BorderBrush="{DynamicResource FloatBarBorderBrush}"
+                                                                BorderThickness="1.5"
+                                                                CornerRadius="100"
+                                                                Cursor="Hand"
+                                                                MouseUp="LaserSwatch_MouseUp"
+                                                                Tag="{Binding Index}">
+                                                                <Viewbox Margin="8" Visibility="{Binding IsSelected, Converter={StaticResource PaletteBoolToVisibility}}">
+                                                                    <Image
+                                                                        Width="24"
+                                                                        Height="24"
+                                                                        RenderOptions.BitmapScalingMode="HighQuality"
+                                                                        Source="/Resources/Icons-png/checked-white.png" />
+                                                                </Viewbox>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
                                             </ikw:SimpleStackPanel>
                                         </TabItem>
                                     </TabControl>
@@ -778,27 +868,42 @@
                                                             OnContent=""
                                                             Toggled="ToggleSwitchNibMode_Toggled" />
                                                     </ikw:SimpleStackPanel>
-                                                    <!--  粗细行（照 InkWidthSliderHard 三列 Grid；范围 1-30，实际 EraserSize=15+3.5x）  -->
+                                                    <!--  大小行（照 ICC-CE：五档 很小/小/中/大/很大，档位换算出擦除宽度）  -->
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto" />
                                                             <ColumnDefinition />
-                                                            <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Text="粗细" />
-                                                        <Slider x:Name="EraserSizeSlider"
-                                                            IsMoveToPointEnabled="True"
+                                                        <TextBlock FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Text="大小" />
+                                                        <ComboBox x:Name="EraserSizeCombo"
                                                             Grid.Column="1"
                                                             Margin="10,0,0,0"
-                                                            IsSnapToTickEnabled="True"
-                                                            Maximum="30"
-                                                            Minimum="1"
-                                                            TickFrequency="1"
-                                                            TickPlacement="None"
-                                                            Value="10"
-                                                            ValueChanged="EraserSizeSlider_ValueChanged"
-                                                            VerticalAlignment="Center" />
-                                                        <TextBlock Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="14" Foreground="{DynamicResource FloatBarForeground}" Text="{Binding Value, ElementName=EraserSizeSlider, Mode=OneWay}" />
+                                                            HorizontalAlignment="Stretch"
+                                                            SelectedIndex="2"
+                                                            SelectionChanged="EraserSizeCombo_SelectionChanged">
+                                                            <ComboBoxItem Content="很小" />
+                                                            <ComboBoxItem Content="小" />
+                                                            <ComboBoxItem Content="中" />
+                                                            <ComboBoxItem Content="大" />
+                                                            <ComboBoxItem Content="很大" />
+                                                        </ComboBox>
+                                                    </Grid>
+                                                    <!--  形状行（照 ICC-CE：圆形 / 黑板擦两种橡皮）  -->
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Text="形状" />
+                                                        <ComboBox x:Name="EraserShapeCombo"
+                                                            Grid.Column="1"
+                                                            Margin="10,0,0,0"
+                                                            HorizontalAlignment="Stretch"
+                                                            SelectedIndex="1"
+                                                            SelectionChanged="EraserShapeCombo_SelectionChanged">
+                                                            <ComboBoxItem Content="圆形" />
+                                                            <ComboBoxItem Content="黑板擦" />
+                                                        </ComboBox>
                                                     </Grid>
                                                     <!--  智能擦（仿 Inkeys）：擦到多半就整笔清掉，不留下细碎残段  -->
                                                     <ikw:SimpleStackPanel HorizontalAlignment="Center" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">

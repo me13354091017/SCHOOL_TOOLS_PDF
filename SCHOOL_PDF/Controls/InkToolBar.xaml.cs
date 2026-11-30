@@ -712,6 +712,8 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         vm.Settings.IsMultiFingerInkEnabled = t.IsMultiFingerInk;   // 多指书写全局共享
         vm.Settings.InkAlpha = t.InkAlpha;
         vm.Settings.UseLightThemeColor = t.IsUselightThemeColor;
+        vm.Settings.DefaultPdfLaserWidth = t.LaserWidth;         // 激光外观与笔选项一起落盘
+        vm.Settings.DefaultPdfLaserColor = t.LaserColorIndex;
         SettingsService.Save(vm.Settings);
     }
 
@@ -735,13 +737,30 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         PivotInk.SelectedIndex = vm.InkTool.IsLaserOn ? LaserTabIndex : (int)vm.InkTool.InkType;
         PivotInk.SelectionChanged += PivotInk_SelectionChanged;
         SyncActiveTabControls();
-        // 三个页签的多指书写开关同步到 VM 实际值（随文档记忆）
+        // 橡皮：五档大小 + 形状回填（摘处理器防写回设置）
+        _syncingEraserUi = true;
+        try
+        {
+            EraserSizeCombo.SelectedIndex = Math.Clamp(vm.InkTool.EraserSizePreset, 0, 4);
+            EraserShapeCombo.SelectedIndex = vm.InkTool.IsCircleEraser ? 0 : 1;
+        }
+        finally
+        {
+            _syncingEraserUi = false;
+        }
+        // 激光：粗细/颜色回填
+        LaserWidthSlider.Value = vm.InkTool.LaserWidth;
+        vm.InkTool.SyncLaserSwatchSelection();
+        // 页签的多指书写开关同步到 VM 实际值（随文档记忆）
         ToggleSwitchEnableMultiFingerInkHard.IsOn = vm.InkTool.IsMultiFingerInk;
         ToggleSwitchEnableMultiFingerInkSoft.IsOn = vm.InkTool.IsMultiFingerInk;
         ToggleSwitchEnableMultiFingerInkHighlighter.IsOn = vm.InkTool.IsMultiFingerInk;
-        // 两个页签（硬笔/软笔）的墨迹纠正开关同步到 VM 实际值（全局共享；荧光笔无此项）
+        // 激光页签的两个开关同样跟随全局值
+        ToggleSwitchEnableMultiFingerInkLaser.IsOn = vm.InkTool.IsMultiFingerInk;
+        // 两个页签（硬笔/软笔）+ 激光页签的墨迹纠正开关同步到 VM 实际值（全局共享；荧光笔无此项）
         ToggleSwitchEnableInkToShapeHard.IsOn = vm.InkTool.IsInkToShapeEnabled;
         ToggleSwitchEnableInkToShapeSoft.IsOn = vm.InkTool.IsInkToShapeEnabled;
+        ToggleSwitchEnableInkToShapeLaser.IsOn = vm.InkTool.IsInkToShapeEnabled;
         // 智能擦开关回填（页面画布静态开关同时同步）
         ToggleSwitchSmartErase.IsOn = vm.InkTool.IsSmartEraser;
         PageInkCanvas.SmartEraseEnabled = vm.InkTool.IsSmartEraser;
@@ -1207,11 +1226,14 @@ public void ApplyFloatBarText(bool show)
             double s = ViewboxFloatingBarScaleTransform.ScaleX * 0.65;
             EraserPaletteRoot.LayoutTransform = new ScaleTransform(s, s);
             EraserPalette.PlacementTarget = BtnEraser;
-            // 打开前回填 UI：Pivot 页签、粗细滑块（值=SliderFromEraserSize(EraserSize)）、手掌擦除/笔尖模式开关、滑动清空滑块复位
+            // 打开前回填 UI：Pivot 页签、五档大小/形状、手掌擦除/笔尖模式开关、滑动清空滑块复位
             if (Vm is { } vm)
             {
                 PivotEraser.SelectedIndex = vm.InkTool.IsStrokeEraser ? 1 : 0;
-                EraserSizeSlider.Value = InkToolViewModel.SliderFromEraserSize(vm.InkTool.EraserSize);
+                _syncingEraserUi = true;
+                EraserSizeCombo.SelectedIndex = Math.Clamp(vm.InkTool.EraserSizePreset, 0, 4);
+                EraserShapeCombo.SelectedIndex = vm.InkTool.IsCircleEraser ? 0 : 1;
+                _syncingEraserUi = false;
                 _syncingEraserToggles = true;
                 ToggleSwitchPalmEraseArea.IsOn = ToggleSwitchPalmEraseStroke.IsOn = vm.Settings.IsPalmEraseEnabled;
                 ToggleSwitchNibModeArea.IsOn = ToggleSwitchNibModeStroke.IsOn = vm.Settings.IsNibModeEnabled;
@@ -1255,15 +1277,65 @@ public void ApplyFloatBarText(bool show)
 
     /// <summary>橡皮粗细滑块（1-30）→ 实际 EraserSize=15+3.5x（MainWindow 监听变更统一刷 EraserShape），
     /// 并回写 EraserSizeSetting 持久化（同值守卫：菜单打开回填滑块不重复存盘）。</summary>
-    private void EraserSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    /// <summary>回填橡皮 UI 时的重入守卫（不写回设置）。</summary>
+    private bool _syncingEraserUi;
+
+    /// <summary>橡皮大小（ICC-CE 五档）：换档即按形状换算擦除宽度并持久化。</summary>
+    private void EraserSizeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (Vm is not { } vm) return;
-        vm.InkTool.EraserSize = InkToolViewModel.EraserSizeFromSlider(e.NewValue);
-        if (vm.Settings.EraserSizeSetting != (int)e.NewValue)
+        if (Vm is not { } vm || _syncingEraserUi || EraserSizeCombo.SelectedIndex < 0)
+            return;
+        vm.InkTool.EraserSizePreset = EraserSizeCombo.SelectedIndex;
+        if (vm.Settings.DefaultPdfEraserPreset != EraserSizeCombo.SelectedIndex)
         {
-            vm.Settings.EraserSizeSetting = (int)e.NewValue;
+            vm.Settings.DefaultPdfEraserPreset = EraserSizeCombo.SelectedIndex;
             SettingsService.Save(vm.Settings);
         }
+    }
+
+    /// <summary>橡皮形状（ICC-CE：圆形 / 黑板擦）：换形状即按当前档位重算擦除尺寸。</summary>
+    private void EraserShapeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Vm is not { } vm || _syncingEraserUi || EraserShapeCombo.SelectedIndex < 0)
+            return;
+        vm.InkTool.IsCircleEraser = EraserShapeCombo.SelectedIndex == 0;
+        int shape = vm.InkTool.IsCircleEraser ? 0 : 1;
+        if (vm.Settings.DefaultPdfEraserShape != shape)
+        {
+            vm.Settings.DefaultPdfEraserShape = shape;
+            SettingsService.Save(vm.Settings);
+        }
+    }
+
+    // ────────── 激光笔（并入批注，界面照毛笔：粗细 + 调色）──────────
+
+    private void LaserWidthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (Vm is not { } vm) return;
+        vm.InkTool.LaserWidth = e.NewValue;
+    }
+
+    /// <summary>激光粗细快捷档（细 2 / 中 5 / 粗 12）。</summary>
+    private void LaserWidthPreset_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (Vm is not { } vm || sender is not FrameworkElement { Tag: string tag }
+            || !double.TryParse(tag, out double width))
+            return;
+        vm.InkTool.LaserWidth = width;
+        LaserWidthSlider.Value = width;
+        vm.Settings.DefaultPdfLaserWidth = width;
+        SettingsService.Save(vm.Settings);
+    }
+
+    /// <summary>激光调色盘（9 色，独立于画笔色）。</summary>
+    private void LaserSwatch_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (Vm is not { } vm || sender is not FrameworkElement { Tag: string tag }
+            || !int.TryParse(tag, out int index))
+            return;
+        vm.InkTool.SetLaserColor(index);
+        vm.Settings.DefaultPdfLaserColor = index;
+        SettingsService.Save(vm.Settings);
     }
 
     // ────────── 手掌擦除 / 笔尖模式（橡皮菜单两页签各一份开关，靠同一处理器 + 重入守卫互同步）──────────
@@ -1645,6 +1717,7 @@ public void ApplyFloatBarText(bool show)
             if (ToggleSwitchEnableMultiFingerInkHard is { } a) a.IsOn = ts.IsOn;
             if (ToggleSwitchEnableMultiFingerInkSoft is { } b) b.IsOn = ts.IsOn;
             if (ToggleSwitchEnableMultiFingerInkHighlighter is { } c) c.IsOn = ts.IsOn;
+            if (ToggleSwitchEnableMultiFingerInkLaser is { } d) d.IsOn = ts.IsOn;
             SaveInkOptions();
         }
     }
@@ -1658,6 +1731,7 @@ public void ApplyFloatBarText(bool show)
             // 两个页签的墨迹纠正开关状态互相同步（程序化赋同值不会再次触发 Toggled）
             if (ToggleSwitchEnableInkToShapeHard is { } a) a.IsOn = ts.IsOn;
             if (ToggleSwitchEnableInkToShapeSoft is { } b) b.IsOn = ts.IsOn;
+            if (ToggleSwitchEnableInkToShapeLaser is { } c) c.IsOn = ts.IsOn;
             SaveInkOptions();
         }
     }

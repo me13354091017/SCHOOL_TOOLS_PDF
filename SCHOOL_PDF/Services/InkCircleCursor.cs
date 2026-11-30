@@ -99,6 +99,30 @@ internal sealed class InkCircleCursor : IDisposable
         });
     }
 
+    /// <summary>圆形橡皮光标（ICC-CE 圆形橡皮）：米白圆 + 灰描边 + 两道浅灰竖条，外径 = 擦除圆直径。</summary>
+    public static InkCircleCursor? CreateEraserCircle(double diameterDips, double dpiScale)
+    {
+        return Create(diameterDips, diameterDips, dpiScale, (dc, rect) =>
+        {
+            var center = new Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
+            double r = Math.Max(0.5, rect.Width / 2);
+            double stroke = Math.Max(1.0, rect.Width / 38.0);
+            dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xF2, 0xEE, 0xEB)), null, center, r, r);
+            dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromRgb(0xCD, 0xCD, 0xCD)), stroke),
+                center, Math.Max(0.5, r - stroke / 2), Math.Max(0.5, r - stroke / 2));
+
+            var stripe = new SolidColorBrush(Color.FromRgb(0xD1, 0xCF, 0xCD));
+            double sw = Math.Max(1.0, rect.Width * 0.13);
+            double sh = Math.Max(1.5, rect.Height * 0.39);
+            double gap = rect.Width * 0.12;
+            foreach (double sign in new[] { -1.0, 1.0 })
+            {
+                var box = new Rect(center.X + sign * gap - sw / 2, center.Y - sh / 2, sw, sh);
+                dc.DrawRoundedRectangle(stripe, null, box, sw / 2, sw / 2);
+            }
+        });
+    }
+
     /// <summary>生成宽 widthDips × 高 heightDips（屏幕 DIP）的光标；draw 收到的 Rect 为图形区（不含边距）。</summary>
     private static InkCircleCursor? Create(double widthDips, double heightDips, double dpiScale, Action<DrawingContext, Rect> draw)
     {

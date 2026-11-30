@@ -241,6 +241,22 @@ public class AppSettings
     [JsonPropertyName("defaultPdfEraserSize")]
     public int DefaultPdfEraserSize { get; set; } = 10;
 
+    /// <summary>PDF 橡皮大小档位（照 ICC-CE：0 很小 ~ 4 很大；默认 2 中）。</summary>
+    [JsonPropertyName("defaultPdfEraserPreset")]
+    public int DefaultPdfEraserPreset { get; set; } = 2;
+
+    /// <summary>PDF 橡皮形状（照 ICC-CE：0 圆形，1 黑板擦；默认黑板擦）。</summary>
+    [JsonPropertyName("defaultPdfEraserShape")]
+    public int DefaultPdfEraserShape { get; set; } = 1;
+
+    /// <summary>激光笔实心直径（DIP，默认 5 = Inkeys 基准）。</summary>
+    [JsonPropertyName("defaultPdfLaserWidth")]
+    public double DefaultPdfLaserWidth { get; set; } = 5;
+
+    /// <summary>激光笔颜色索引（0 黑 / 1 白 / 2 红 / 3 黄 / 4 绿 / 5 蓝 / 6 粉 / 7 青 / 8 橙）。</summary>
+    [JsonPropertyName("defaultPdfLaserColor")]
+    public int DefaultPdfLaserColor { get; set; } = 2;
+
     // ══ 数据存储 ══
 
     /// <summary>自动保存墨迹书写数据（侧车存储到 Data\Ink，不修改原 PDF）。关闭=完全停用（不读不写）。</summary>

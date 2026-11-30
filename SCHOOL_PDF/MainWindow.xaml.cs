@@ -92,6 +92,7 @@ public partial class MainWindow : Window
     private double _inkCursorRotateDeg;                                                     // 当前光标斜置角（0=不斜，缓存键之一）
     private Color _inkCursorColor;                                                          // 当前光标颜色（缓存键之一：换色/荧光笔 alpha 变化立即重建）
     private bool _inkCursorIsEraser;                                                        // 当前光标是否橡皮样式（缓存键之一）
+    private bool _inkCursorIsCircleEraser;                                                  // 当前光标是否圆形橡皮（缓存键之一）
 
     public MainWindow()
     {
@@ -421,9 +422,12 @@ public partial class MainWindow : Window
                     SyncPageEditingModes();   // 退出选择确定性离开 Select（不依赖绑定时序）
                 }
             }
-            else if (e.PropertyName == nameof(InkToolViewModel.EraserSize))
+            else if (e.PropertyName is nameof(InkToolViewModel.EraserSize)
+                     or nameof(InkToolViewModel.EraserSizePreset)
+                     or nameof(InkToolViewModel.IsCircleEraser))
             {
                 UpdateEraserShapes();   // 仅 PDF 侧橡皮形状（画板橡皮粗细由画板自行维护）
+                UpdateInkCursor();      // 圆形/黑板擦光标随之切换，尺寸 = 擦除洞
             }
             // 选形状/退出形状时确定性同步所有页面画布 EditingMode（不依赖绑定时序，防个别页脱钩残留）
             else if (e.PropertyName == nameof(InkToolViewModel.ShapeDrawMode))
@@ -1758,6 +1762,12 @@ public partial class MainWindow : Window
             return;
         }
         double size = _viewModel.InkTool.EraserSize / _viewModel.DisplayScale;
+        if (_viewModel.InkTool.IsCircleEraser)
+        {
+            foreach (var canvas in _pageInkCanvases)
+                canvas.EraserShape = new EllipseStylusShape(size, size);
+            return;
+        }
         foreach (var canvas in _pageInkCanvases)
             canvas.EraserShape = new RectangleStylusShape(size, InkCircleCursor.EraserBoardHeight(size));
     }
@@ -1785,6 +1795,7 @@ public partial class MainWindow : Window
         // 落入下方 else 还原 XAML 默认（Cursor="Pen" + ForceCursor=false，与 ICA 擦除模式配置一致）
         bool palmErasing = _palmEraseCanvases.Count > 0;
         bool customEraser = palmErasing || (tool == InkToolMode.Eraser && !_viewModel.InkTool.IsStrokeEraser);
+        bool circleEraser = customEraser && !palmErasing && _viewModel.InkTool.IsCircleEraser;
         double w, h;
         bool isRect = false;
         double rotateDeg = 0;
@@ -1792,7 +1803,7 @@ public partial class MainWindow : Window
         {
             // 屏幕擦除宽：面积擦恒为 EraserSize（EraserShape 已按 DisplayScale 反向补偿）；手掌擦除 = 手掌洞
             double diameter = palmErasing && _palmEraseScreenSize > 0 ? _palmEraseScreenSize : _viewModel.InkTool.EraserSize;
-            w = h = diameter;
+            w = h = diameter;   // 圆形/黑板擦的宽度都是擦除宽，黑板擦高度在光标里按 56:38 展开
         }
         else if (tool == InkToolMode.Pen && !_viewModel.InkTool.ShowPenCursor)
         {
@@ -1822,11 +1833,13 @@ public partial class MainWindow : Window
         // 宽或高变化 ≥1 DIP 或 形状/旋转/颜色/样式变化 就重建（亚像素差异不可见，避免每次落掌重建位图）
         if (_inkCursor == null || Math.Abs(_inkCursorWidth - w) >= 1.0 || Math.Abs(_inkCursorHeight - h) >= 1.0 ||
             _inkCursorIsRect != isRect || _inkCursorRotateDeg != rotateDeg ||
-            _inkCursorColor != color || _inkCursorIsEraser != isEraser)
+            _inkCursorColor != color || _inkCursorIsEraser != isEraser || _inkCursorIsCircleEraser != circleEraser)
         {
             double dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
             var created = isEraser
-                ? InkCircleCursor.CreateEraserBoard(w, dpi)                           // 黑板擦位图（38:56）= 擦除矩形
+                ? (circleEraser
+                    ? InkCircleCursor.CreateEraserCircle(w, dpi)                      // 圆形橡皮（ICC-CE 圆形）
+                    : InkCircleCursor.CreateEraserBoard(w, dpi))                      // 黑板擦位图（38:56）= 擦除矩形
                 : InkCircleCursor.CreatePenTip(w, h, dpi, color, isRect, rotateDeg);  // 与笔尖同形同色（荧光笔 alpha 原样）
             if (created == null)
                 return;
@@ -1838,6 +1851,7 @@ public partial class MainWindow : Window
             _inkCursorRotateDeg = rotateDeg;
             _inkCursorColor = color;
             _inkCursorIsEraser = isEraser;
+            _inkCursorIsCircleEraser = circleEraser;
             old?.Dispose();
         }
 
@@ -2534,7 +2548,8 @@ public partial class MainWindow : Window
             ["pdf_ink_alpha"] = s.InkAlpha.ToString(CultureInfo.InvariantCulture),
             ["pdf_palette_light"] = s.UseLightThemeColor ? "1" : "0",
             ["pdf_multi_finger"] = s.IsMultiFingerInkEnabled ? "1" : "0",
-            ["pdf_eraser_size"] = s.EraserSizeSetting.ToString(CultureInfo.InvariantCulture),
+            ["pdf_eraser_preset"] = _viewModel.InkTool.EraserSizePreset.ToString(CultureInfo.InvariantCulture),
+            ["pdf_eraser_shape"] = _viewModel.InkTool.IsCircleEraser ? "0" : "1",
             ["pdf_eraser_bystroke"] = s.EraserModeByStrokeSetting ? "1" : "0",
             ["pdf_shape_pinned"] = InkBar.ShapePanelPinned ? "1" : "0",
             ["pdf_thumbnail_open"] = _viewModel.IsThumbnailPanelVisible ? "1" : "0",

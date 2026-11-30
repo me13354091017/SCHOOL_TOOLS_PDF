@@ -8,25 +8,32 @@ namespace SchoolPdf.Controls;
 
 /// <summary>激光笔轨迹层（整窗铺满、不拦输入）。
 /// 外观照智绘教 Inkeys3 Draw3 的发光激光笔（开源，Alan-CRL/Inkeys3-Draw3，README 注明激光笔为粒子发光轨迹）：
-/// 96 DPI 下实体直径 5px、白芯约 1.67px、红色实心外套再向外固定扩散 5px 的柔光；
+/// 96 DPI 下实体直径 5px、白芯约 1.67px、实心外套再向外固定扩散 5px 的柔光（颜色与直径可由墨迹菜单调）；
 /// 抬笔后整条轨迹保持 3 秒（laserHoldDurationSeconds 默认 3.0），再 0.8 秒淡出；
 /// 笔尖按 6~90 粒/秒发射粒子，粒子从笔尖法线 ±25° 飞出、寿命 0.55~0.75 秒、半径 0.28~1.4 DIP。
 /// 只画光，不落墨、不进撤销栈、不写 PDF。</summary>
 public sealed class LaserPointerOverlay : FrameworkElement
 {
-    // ── Inkeys LaserStyleConstants（96 DPI 基准，DIP 与 96 DPI 像素 1:1）──
-    private const double SolidDiameter = 5.0;     // 红色实心外套直径
-    private const double CoreDiameter = 1.67;     // 白色笔芯直径
-    private const double GlowSpread = 5.0;        // 外套向外固定扩散的柔光宽度
-    private const double TipGlowRadius = 7.5;     // 笔尖光晕外径 = 2.5 + 5
+    // ── Inkeys 基准（96 DPI 基准，DIP 与 96 DPI 像素 1:1）；实物直径可由墨迹菜单「粗细」缩放 ──
+    private const double BaseSolidDiameter = 5.0;  // 默认实心外套直径（粗细 5）
+    private const double BaseCoreDiameter = 1.67;  // 默认白色笔芯直径
+    private const double BaseGlowSpread = 5.0;     // 默认外套向外固定扩散的柔光宽度
+    private const double BaseTipGlowRadius = 7.5;  // 默认笔尖光晕外径 = 2.5 + 5
 
     private const double HoldSeconds = 3.0;       // 抬笔后保持（Inkeys 默认 3.0s）
     private const double FadeSeconds = 0.8;       // 保持结束后的淡出时长
     private const int MaxPointsPerTrail = 900;    // 单条轨迹采样上限（防长按累积几何）
     private const int MaxParticles = 160;         // 粒子上限（WPF 软件绘制，超量丢最旧）
 
-    private static readonly Color LaserRed = Color.FromRgb(0xFF, 0x2E, 0x40);
+    /// <summary>默认激光色（Inkeys 红）。</summary>
+    public static readonly Color DefaultLaserColor = Color.FromRgb(0xFF, 0x2E, 0x40);
     private static readonly Color CoreWhite = Color.FromRgb(0xFF, 0xFF, 0xFF);
+
+    private Color _laserColor = DefaultLaserColor;
+    private double _solidDiameter = BaseSolidDiameter;
+    private double _coreDiameter = BaseCoreDiameter;
+    private double _glowSpread = BaseGlowSpread;
+    private double _tipGlowRadius = BaseTipGlowRadius;
 
     private sealed class Trail
     {
@@ -45,13 +52,13 @@ public sealed class LaserPointerOverlay : FrameworkElement
     private readonly List<Particle> _particles = new();
     private readonly Random _random = new(20261130);
 
-    private readonly Pen _glowOuterPen;   // 最外层柔光
-    private readonly Pen _glowInnerPen;   // 贴身柔光
-    private readonly Pen _solidPen;       // 红色实心外套
-    private readonly Pen _corePen;        // 白色笔芯
-    private readonly Brush _tipGlowBrush;
-    private readonly Brush _tipSolidBrush;
-    private readonly Brush _tipCoreBrush;
+    private Pen _glowOuterPen = null!;   // 最外层柔光
+    private Pen _glowInnerPen = null!;   // 贴身柔光
+    private Pen _solidPen = null!;       // 彩色实心外套
+    private Pen _corePen = null!;        // 白色笔芯
+    private Brush _tipGlowBrush = null!;
+    private Brush _tipSolidBrush = null!;
+    private Brush _tipCoreBrush = null!;
 
     // 粒子画笔表：[亮度档][尺寸档][透明度档]，全部冻结，逐帧只换索引不新建对象
     private readonly Brush[,,] _particleBrushes = new Brush[4, 4, 5];
@@ -69,22 +76,42 @@ public sealed class LaserPointerOverlay : FrameworkElement
         IsHitTestVisible = false;
         SnapsToDevicePixels = false;
 
-        _glowOuterPen = MakePen(Color.FromArgb(0x1A, LaserRed.R, LaserRed.G, LaserRed.B), SolidDiameter + GlowSpread * 2);
-        _glowInnerPen = MakePen(Color.FromArgb(0x3A, LaserRed.R, LaserRed.G, LaserRed.B), SolidDiameter + GlowSpread);
-        _solidPen = MakePen(Color.FromArgb(0xF0, LaserRed.R, LaserRed.G, LaserRed.B), SolidDiameter);
-        _corePen = MakePen(Color.FromArgb(0xF5, CoreWhite.R, CoreWhite.G, CoreWhite.B), CoreDiameter);
-
-        _tipGlowBrush = MakeTipBrush(0x66, LaserRed);
-        _tipSolidBrush = MakeTipBrush(0xF0, LaserRed);
-        _tipCoreBrush = MakeTipBrush(0xF8, CoreWhite);
-
-        BuildParticleBrushes();
+        RebuildBrushes();
 
         // 用渲染帧驱动（跟屏幕刷新同拍，比固定 20ms 定时器更跟手，空闲时不占帧）
         CompositionTarget.Rendering += OnRendering;
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         _timer.Start();   // 兜底：极端情况下 Rendering 不触发时把过期轨迹清掉
         _timer.Tick += (_, _) => { if (_active) InvalidateVisual(); };
+    }
+
+    /// <summary>激光外观：颜色 + 实心直径（DIP，默认 5，随墨迹菜单「粗细」变化）。</summary>
+    public void SetStyle(Color color, double solidDiameter)
+    {
+        double d = Math.Clamp(solidDiameter, 1.0, 40.0);
+        if (_laserColor == color && Math.Abs(_solidDiameter - d) < 0.01)
+            return;
+        _laserColor = color;
+        _solidDiameter = d;
+        _coreDiameter = BaseCoreDiameter * d / BaseSolidDiameter;
+        _glowSpread = BaseGlowSpread * d / BaseSolidDiameter;
+        _tipGlowRadius = BaseTipGlowRadius * d / BaseSolidDiameter;
+        RebuildBrushes();
+        InvalidateVisual();
+    }
+
+    private void RebuildBrushes()
+    {
+        _glowOuterPen = MakePen(Color.FromArgb(0x1A, _laserColor.R, _laserColor.G, _laserColor.B), _solidDiameter + _glowSpread * 2);
+        _glowInnerPen = MakePen(Color.FromArgb(0x3A, _laserColor.R, _laserColor.G, _laserColor.B), _solidDiameter + _glowSpread);
+        _solidPen = MakePen(Color.FromArgb(0xF0, _laserColor.R, _laserColor.G, _laserColor.B), _solidDiameter);
+        _corePen = MakePen(Color.FromArgb(0xF5, CoreWhite.R, CoreWhite.G, CoreWhite.B), _coreDiameter);
+
+        _tipGlowBrush = MakeTipBrush(0x66, _laserColor);
+        _tipSolidBrush = MakeTipBrush(0xF0, _laserColor);
+        _tipCoreBrush = MakeTipBrush(0xF8, CoreWhite);
+
+        BuildParticleBrushes();
     }
 
     private static Pen MakePen(Color color, double width)
@@ -122,9 +149,9 @@ public sealed class LaserPointerOverlay : FrameworkElement
             // 亮度越高越接近白，暗小粒子偏纯红（Inkeys 核心白混合上限 0.82）
             double whiteMix = 0.82 * brightness;
             var color = Color.FromRgb(
-                (byte)(LaserRed.R + (CoreWhite.R - LaserRed.R) * whiteMix),
-                (byte)(LaserRed.G + (CoreWhite.G - LaserRed.G) * whiteMix),
-                (byte)(LaserRed.B + (CoreWhite.B - LaserRed.B) * whiteMix));
+                (byte)(_laserColor.R + (CoreWhite.R - _laserColor.R) * whiteMix),
+                (byte)(_laserColor.G + (CoreWhite.G - _laserColor.G) * whiteMix),
+                (byte)(_laserColor.B + (CoreWhite.B - _laserColor.B) * whiteMix));
             for (int s = 0; s < 4; s++)
             {
                 for (int a = 0; a < 5; a++)
@@ -452,7 +479,7 @@ public sealed class LaserPointerOverlay : FrameworkElement
             double fade = 1 - SmoothStep(t);
             // 前 10% 保持出生半径，之后平滑缩到 20%
             double shrink = t < 0.1 ? 1.0 : 1.0 - 0.8 * SmoothStep((t - 0.1) / 0.9);
-            double radius = Math.Max(0.25, p.Radius * shrink * 1.6);   // 1.6 = 辉光外径倍率
+            double radius = Math.Max(0.25, p.Radius * shrink * 1.6 * (_solidDiameter / BaseSolidDiameter));   // 1.6 = 辉光外径倍率
 
             int b = Math.Clamp((int)((p.Brightness - 0.36) / 0.17), 0, 3);
             int s = Math.Clamp((int)((p.Radius - 0.28) / 0.28), 0, 3);
@@ -467,9 +494,9 @@ public sealed class LaserPointerOverlay : FrameworkElement
         if (strength <= 0)
             return;
         // 光晕（半径 7.5）+ 红色外套（2.5）+ 白芯（0.84）
-        dc.DrawEllipse(_tipGlowBrush, null, p, TipGlowRadius, TipGlowRadius);
-        dc.DrawEllipse(_tipSolidBrush, null, p, SolidDiameter / 2, SolidDiameter / 2);
-        dc.DrawEllipse(_tipCoreBrush, null, p, CoreDiameter / 2, CoreDiameter / 2);
+        dc.DrawEllipse(_tipGlowBrush, null, p, _tipGlowRadius, _tipGlowRadius);
+        dc.DrawEllipse(_tipSolidBrush, null, p, _solidDiameter / 2, _solidDiameter / 2);
+        dc.DrawEllipse(_tipCoreBrush, null, p, _coreDiameter / 2, _coreDiameter / 2);
     }
 }
 
