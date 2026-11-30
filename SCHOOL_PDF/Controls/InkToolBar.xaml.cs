@@ -732,7 +732,7 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         if (Vm is not { } vm) return;
         // Pivot 页签按记忆的墨迹类型落位（先摘掉处理器避免触发页签切换回写）
         PivotInk.SelectionChanged -= PivotInk_SelectionChanged;
-        PivotInk.SelectedIndex = (int)vm.InkTool.InkType;
+        PivotInk.SelectedIndex = vm.InkTool.IsLaserOn ? LaserTabIndex : (int)vm.InkTool.InkType;
         PivotInk.SelectionChanged += PivotInk_SelectionChanged;
         SyncActiveTabControls();
         // 三个页签的多指书写开关同步到 VM 实际值（随文档记忆）
@@ -844,6 +844,17 @@ public void ApplyFloatBarText(bool show)
     /// 灰区画在 CheckBorder 上（hover 不被按钮模板覆盖）；隐藏文字时图标撑满按钮，底部叠加强调色小圆条。</summary>
     private void UpdateBoardToolState(string? mode)
     {
+        // 激光并入批注后不再有独立按钮：高亮落在批注按钮上
+        if (mode == "laser")
+            mode = "pen";
+        // 切到非激光工具时，墨迹菜单页签从「激光笔」退回当前笔型
+        else if (PivotInk is { } pivot && pivot.SelectedIndex == LaserTabIndex)
+        {
+            pivot.SelectionChanged -= PivotInk_SelectionChanged;
+            pivot.SelectedIndex = (int)(Vm?.InkTool.InkType ?? InkPenType.Hard);
+            pivot.SelectionChanged += PivotInk_SelectionChanged;
+            SyncActiveTabControls();
+        }
         _lastMode = mode;
         MouseCheckBorder.Background = Brushes.Transparent;
         MouseCheckBorder.Opacity = 1;
@@ -1023,7 +1034,8 @@ public void ApplyFloatBarText(bool show)
             }
         }
 
-        if (Vm?.InkTool.ActiveTool != InkToolMode.Pen)
+        bool inPenGroup = Vm?.InkTool.ActiveTool is InkToolMode.Pen or InkToolMode.Laser;
+        if (!inPenGroup)
         {
             Vm?.InkTool.SetActiveTool(InkToolMode.Pen);
             UpdateBoardToolState("pen");
@@ -1656,11 +1668,23 @@ public void ApplyFloatBarText(bool show)
     {
         if (Vm is not { } vm || PivotInk.SelectedIndex < 0)
             return;
+        // 第四页＝激光笔：并入批注的「笔型」之一，选中即进入激光
+        if (PivotInk.SelectedIndex == LaserTabIndex)
+        {
+            vm.InkTool.SetActiveTool(InkToolMode.Laser);
+            UpdateBoardToolState("laser");
+            return;
+        }
+        if (vm.InkTool.IsLaserOn)   // 从激光页切回画笔：退出激光，回到批注
+            vm.InkTool.SetActiveTool(InkToolMode.Pen);
         vm.InkTool.SwitchInkType((InkPenType)PivotInk.SelectedIndex);
         SyncActiveTabControls();
         ApplyThemeToPalette();
         SaveInkOptions();
     }
+
+    /// <summary>激光笔在墨迹菜单里的页签序号（硬笔/软笔/荧光笔之后）。</summary>
+    private const int LaserTabIndex = 3;
 
     /// <summary>点击"画板"：请求主窗口进入画板模式（画板由 MainWindow 承载，浮动栏自身不管画板）。</summary>
     public event EventHandler? BoardRequested;

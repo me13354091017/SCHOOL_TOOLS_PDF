@@ -155,6 +155,7 @@
                             <Button x:Name="BtnLaser"
                             Width="30"
                             Height="32"
+                                Visibility="Collapsed"
                                 Margin="2,0,0,0"
                                 Padding="0"
                                 BorderThickness="0"
@@ -692,6 +693,25 @@
                                                         </Viewbox>
                                                     </Border>
                                                 </Controls:UniformGrid>
+                                            </ikw:SimpleStackPanel>
+                                        </TabItem>
+                                        <!-- 激光笔并入批注：作为第四种「笔」放在墨迹菜单里，不再单独占一个工具栏按钮 -->
+                                        <TabItem Header="激光笔">
+                                            <ikw:SimpleStackPanel Margin="12,2,12,12" Spacing="10">
+                                                <ikw:SimpleStackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                                                    <Grid Width="34" Height="34">
+                                                        <Ellipse Width="26" Height="26" Fill="#332E40FF" />
+                                                        <Ellipse Width="14" Height="14" Fill="#FF2E40" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        <Ellipse Width="5" Height="5" Fill="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Grid>
+                                                    <TextBlock VerticalAlignment="Center" FontSize="14" Foreground="{DynamicResource FloatBarForeground}" Text="发光激光笔" />
+                                                </ikw:SimpleStackPanel>
+                                                <TextBlock FontSize="12" TextWrapping="Wrap" MaxWidth="220" Opacity="0.66"
+                                                           Foreground="{DynamicResource FloatBarForeground}"
+                                                           Text="按住拖动即出光轨，抬笔后保持 3 秒再淡出；鼠标或笔悬停显示光点。只指不写：不落墨、不进撤销、不写进 PDF。" />
+                                                <TextBlock FontSize="12" TextWrapping="Wrap" MaxWidth="220" Opacity="0.66"
+                                                           Foreground="{DynamicResource FloatBarForeground}"
+                                                           Text="激光模式下笔/手指只画光，页面不会跟着拖动；要翻页请用两指捏合缩放或退出激光。" />
                                             </ikw:SimpleStackPanel>
                                         </TabItem>
                                     </TabControl>
