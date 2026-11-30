@@ -25,6 +25,12 @@ public sealed record InkRestoreData(InkStoreService? Store, Dictionary<int, byte
 public sealed class MainViewModel : ViewModelBase, IDisposable
 {
     private const int PageBufferSize = 2;
+
+    /// <summary>块级懒加载：视口外侧各预建几页的墨迹层（InkCanvas）。1 = 上下各一页，翻页不掉墨。</summary>
+    private const int PageBlockPreload = 1;
+
+    /// <summary>块级懒加载：超出视口 ±N 页的页块释放（回收 InkCanvas，只留等尺寸空占位）。</summary>
+    private const int PageBlockRelease = 4;
     private const int PageVerticalMargin = 12;   // 页间距（对齐 KillerPDF：槽位底边 Margin 12px）
     private const int ThumbnailWidth = 140;
     private const int ThumbnailMargin = 10;
@@ -300,6 +306,30 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Math.Min(MaxBaseWidth, (int)Math.Round(pageWidth * _dpiScale));
 
     /// <summary>滚动停止去抖：只补缺失页的模糊 base，不渲染清晰位图（滚动不清晰）。</summary>
+    /// <summary>块级懒加载：只让视口附近页实例化墨迹层（InkCanvas），远处页回到空占位。
+    /// 打开几百页文档时不必一次建几百个画布；滚到附近补建、滚远释放，滚动与切换页几乎零等待。</summary>
+    private void UpdateLoadedBlocks(int first, int last)
+    {
+        if (!HasPdf || Pages.Count == 0 || first < 0)
+            return;
+
+        int keepLo = Math.Max(0, first - PageBlockPreload);
+        int keepHi = Math.Min(Pages.Count - 1, last + PageBlockPreload);
+        for (int i = keepLo; i <= keepHi; i++)
+        {
+            if (!Pages[i].IsBlockLoaded)
+                Pages[i].IsBlockLoaded = true;      // 触发模板切换 → 建 InkCanvas（绑定同一份 Strokes）
+        }
+
+        int releaseLo = Math.Max(0, first - PageBlockRelease);
+        int releaseHi = Math.Min(Pages.Count - 1, last + PageBlockRelease);
+        for (int i = 0; i < Pages.Count; i++)
+        {
+            if ((i < releaseLo || i > releaseHi) && Pages[i].IsBlockLoaded)
+                Pages[i].IsBlockLoaded = false;     // 释放：墨水在 PageModel.Strokes 里，画布只是视图
+        }
+    }
+
     private void ScheduleScrollRender(bool pageExited)
     {
         // 缩放引发的变化：滚动 debounce 与 1s 释放交给缩放路径（sharpen/release），此处不重复处理，
@@ -328,6 +358,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // 滚动停止后：补缺失 base；视口内页面（含部分可见）处于放大状态且没有清晰位图的直接补 hi
         // （不再等成为"当前页"）；未放大时 needHi=false 自动走 base，零额外开销。
         LoadPageImages(first, last, needHiInViewport: true);
+        UpdateLoadedBlocks(first, last);   // 滚动停下：补建视口附近页的墨迹层
         RestartReleaseTimer();   // 清晰后重新计 1s 空闲，避免立即释放
     }
 
@@ -1056,6 +1087,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 Rotation = rotation,
             };
             ApplyPageRotation(page, rotation);
+            // 块级懒加载：打开时只给首屏几页建墨迹层，其余页留空占位（滚动/跳页时再补）
+            page.IsBlockLoaded = i <= PageBlockPreload;
             Pages.Add(page);
             if (sw.ElapsedMilliseconds - lastSlice >= RebuildPageSliceMs)
             {
@@ -1111,6 +1144,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             UpdateThumbnailHighlight();
             SyncPageNumberText();
         }
+
+        // 块级懒加载：滚动中不建画布（避免每帧搭 InkCanvas 卡手），停下后由 OnScrollDebounceTick 补
+        if (!IsScrolling)
+            UpdateLoadedBlocks(first, last);
 
         // 滚动停止后：补缺失 base；视口内页面（含部分可见）需要清晰的直接补 hi（不等成为当前页）。
         ScheduleScrollRender(pageExited);

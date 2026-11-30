@@ -89,6 +89,7 @@ public partial class InkToolBar
             window.PreviewMouseDown += LaserWindowMouseDown;
             window.PreviewMouseMove += LaserWindowMouseMove;
             window.PreviewMouseUp += LaserWindowMouseUp;
+            window.MouseLeave += LaserWindowMouseLeave;
             window.PreviewStylusDown += LaserWindowStylusDown;
             window.PreviewStylusMove += LaserWindowStylusMove;
             window.PreviewStylusUp += LaserWindowStylusUp;
@@ -105,6 +106,7 @@ public partial class InkToolBar
         window.PreviewMouseDown -= LaserWindowMouseDown;
         window.PreviewMouseMove -= LaserWindowMouseMove;
         window.PreviewMouseUp -= LaserWindowMouseUp;
+        window.MouseLeave -= LaserWindowMouseLeave;
         window.PreviewStylusDown -= LaserWindowStylusDown;
         window.PreviewStylusMove -= LaserWindowStylusMove;
         window.PreviewStylusUp -= LaserWindowStylusUp;
@@ -158,14 +160,26 @@ public partial class InkToolBar
 
     private void LaserWindowMouseMove(object sender, MouseEventArgs e)
     {
-        if (e.StylusDevice != null || e.LeftButton != MouseButtonState.Pressed)
+        if (e.StylusDevice != null || Vm?.InkTool.IsLaserOn != true)
             return;
+        var point = e.GetPosition(LaserLayer);
+        // 没按：只让笔尖光点跟着走（Inkeys 的 LaserDot 悬停光点）；按住：延伸轨迹
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            LaserLayer.Hover(LaserInterceptable(point) ? point : null);
+            return;
+        }
         if (Environment.TickCount64 - _lastStylusTick < 140)
             return;
-        if (Vm?.InkTool.IsLaserOn != true || !LaserLayer.IsDrawing)
+        if (!LaserLayer.IsDrawing)
+        {
+            LaserLayer.Hover(null);
             return;
-        LaserLayer.Extend(e.GetPosition(LaserLayer));
+        }
+        LaserLayer.Extend(point);
     }
+
+    private void LaserWindowMouseLeave(object sender, MouseEventArgs e) => LaserLayer.Hover(null);
 
     private void LaserWindowMouseUp(object sender, MouseButtonEventArgs e) => LaserLayer.End();
 
@@ -183,7 +197,13 @@ public partial class InkToolBar
         _lastStylusTick = Environment.TickCount64;
         if (Vm?.InkTool.IsLaserOn != true)
             return;
-        LaserLayer.Extend(e.GetPosition(LaserLayer));
+        var point = e.GetPosition(LaserLayer);
+        if (!LaserLayer.IsDrawing)
+        {
+            LaserLayer.Hover(LaserInterceptable(point) ? point : null);
+            return;
+        }
+        LaserLayer.Extend(point);
     }
 
     private void LaserWindowStylusUp(object sender, StylusEventArgs e)
