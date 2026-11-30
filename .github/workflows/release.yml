@@ -1,5 +1,5 @@
 name: Build and Release
-# trigger marker: 0.1.37
+# trigger marker: 0.1.38
 
 # 只在 workflow 自身变更时触发（日常提交不打包）；也支持在 Actions 页面手动 Run workflow。
 on:
@@ -18,24 +18,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Ensure 0.1.37 source
+      - name: Ensure 0.1.38 source
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $patchUrl = 'https://aka.doubaocdn.com/s/YhVVboaleq'
-          $patchSha = '384038b36a5971ee527ce1c1253a698483691dccf4b20039740f5cc8d50c6e47'
-          $hasVer = Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.37"' -Quiet
-          $hasBlock = Select-String -Path SCHOOL_PDF/ViewModels/MainViewModel.cs -Pattern 'IsBlockLoaded' -Quiet
-          if (-not ($hasVer -and $hasBlock)) {
-            $patch = Join-Path $env:RUNNER_TEMP '0.1.37.patch'
+          $patchUrl = 'https://aka.doubaocdn.com/s/xaYfErFCvq'
+          $patchSha = '3128d4fb2f9101a98b08ac7f31210e0db20771553f0777d7db2db61853b51749'
+          $hasVer = Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.38"' -Quiet
+          $hasLaserTab = Select-String -Path SCHOOL_PDF/Controls/InkToolBar.xaml -Pattern 'Header="激光笔"' -Quiet
+          if (-not ($hasVer -and $hasLaserTab)) {
+            $patch = Join-Path $env:RUNNER_TEMP '0.1.38.patch'
             Invoke-WebRequest -Uri $patchUrl -OutFile $patch -UseBasicParsing
             $hash = (Get-FileHash -Path $patch -Algorithm SHA256).Hash.ToLower()
             if ($hash -ne $patchSha) { throw "补丁哈希不匹配：$hash" }
             git apply --ignore-whitespace --whitespace=nowarn $patch
-            if ($LASTEXITCODE -ne 0) { throw 'git apply 0.1.37 失败' }
+            if ($LASTEXITCODE -ne 0) { throw 'git apply 0.1.38 失败' }
           }
-          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.37"' -Quiet)) { throw '0.1.37 版本号没生效' }
-          if (-not (Select-String -Path SCHOOL_PDF/ViewModels/MainViewModel.cs -Pattern 'IsBlockLoaded' -Quiet)) { throw '块级懒加载代码没生效' }
+          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.38"' -Quiet)) { throw '0.1.38 版本号没生效' }
+          if (-not (Select-String -Path SCHOOL_PDF/Controls/InkToolBar.xaml -Pattern 'Header="激光笔"' -Quiet)) { throw '激光笔页签没生效' }
           git status --short
 
       - uses: actions/setup-dotnet@v4
@@ -57,7 +57,7 @@ jobs:
           git config user.name "school-tools-bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A -- . ':(exclude)SCHOOL_PDF/dist'
-          git commit -m "feat: 0.1.37 Inkeys 式激光笔 + 块级懒加载"
+          git commit -m "feat: 0.1.38 激光笔并入批注 + 激光拖动不再带动页面"
           if ($LASTEXITCODE -eq 0) { git push }
 
       - name: Replace GitHub Release
@@ -65,8 +65,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v0.1.37 --yes --cleanup-tag 2>$null
-          git push origin :refs/tags/v0.1.37 2>$null
-          gh release create v0.1.37 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
-            --title "v0.1.37 Inkeys 式激光笔 + 块级懒加载" `
-            --notes-file ".github/release-notes-0.1.37.md"
+          gh release delete v0.1.38 --yes --cleanup-tag 2>$null
+          git push origin :refs/tags/v0.1.38 2>$null
+          gh release create v0.1.38 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
+            --title "v0.1.38 激光笔并入批注" `
+            --notes-file ".github/release-notes-0.1.38.md"
