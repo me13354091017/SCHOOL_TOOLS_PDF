@@ -64,4 +64,14 @@ public sealed class PageModel : ViewModelBase
         get => _image;
         set => SetField(ref _image, value);
     }
+
+    private bool _isBlockLoaded;
+
+    /// <summary>页面块（墨迹层）是否已实例化：块级懒加载只在视口附近的页建 InkCanvas，
+    /// 打开几百页的大文档时不必一次建几百个画布，滚到附近再补建，滚远再释放。</summary>
+    public bool IsBlockLoaded
+    {
+        get => _isBlockLoaded;
+        set => SetField(ref _isBlockLoaded, value);
+    }
 }

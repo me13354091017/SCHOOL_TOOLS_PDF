@@ -1644,6 +1644,8 @@ public partial class MainWindow : Window
     {
         if (sender is not PageInkCanvas pageCanvas)
             return;
+        // 块级懒加载：页块可能被回收（滚远释放、滚回重建），列表里不能留下已卸载的旧画布
+        _pageInkCanvases.Remove(pageCanvas);
         // 卸载页若为当前选择页：清引用并隐藏窗口级选择工具栏（防悬空引用与幽灵工具栏）
         if (_selectionInkCanvas == pageCanvas)
         {

@@ -2,7 +2,7 @@
 
 面向课堂讲授与教学资料批注的 Windows PDF 应用——阅读、手写、标注在同一套工作流里完成，讲解时的圈画、公式推演与图形示意不必再切换到另一款白板工具。
 
-当前版本 **v0.1.36（UInk 1.0 / 1.1 双版本保存）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
+当前版本 **v0.1.37（Inkeys 式激光笔 + 块级懒加载）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
 
 ## 功能
 
@@ -41,6 +41,7 @@
 
 | 版本 | 内容 |
 | --- | --- |
+| **v0.1.37** | 【激光笔】改用 Inkeys 风格发光激光笔：白芯 + 红色实心外套 + 外扩柔光，抬笔后保持 3 秒再 0.8 秒淡出，笔尖按笔速发射粒子，悬停即显示光点；【性能】打开文档改为块级懒加载，只给视口附近页建墨迹画布，几百页文档打开与翻页明显变快；【浮动栏】收起后拖动块显示当前工具图标（笔 / 橡皮 / 选择 / 激光） |
 | **v0.1.36** | 另存为 .uink 时新增 UInk 1.1 选项：保存对话框下拉框可选「1.0（兼容 ICC-CE）」或「1.1（新标准）」；1.1 写 Header.version=11，并按当前 DPI 把坐标换算成设备像素，Inkeys 等 1.1 软件可读；ICC-CE 仍只接受 1.0，默认保持 1.0 |
 | **v0.1.35** | 保存 .uink 时把整份原始 PDF 一起装进同一个文件：打开后直接还原原 PDF 与批注，不再按画布尺寸新建空白页；带密码的 PDF 会把密码一并记在私有扩展里，ICC-CE 等软件仍只读墨迹、自动跳过内嵌 PDF；保存提示改为「整个 PDF + N 笔墨迹」 |
 | **v0.1.34** | 修复 ICC-CE 打开 .uink 提示“无效文件”：ICC-CE 读取器只接受 Header.version=10，本程序之前写的是 11；现在统一按 v10 写出，同时修正打开 .uink 时页数取错 Header 字段（[5] pageNum，不是 [6] 时间戳）的问题 |
@@ -68,7 +69,7 @@
 
 ## 下载
 
-- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.36/SCHOOL_TOOLS_PDF_x64_setup.exe)
+- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.37/SCHOOL_TOOLS_PDF_x64_setup.exe)
 
 ## 仓库结构
 

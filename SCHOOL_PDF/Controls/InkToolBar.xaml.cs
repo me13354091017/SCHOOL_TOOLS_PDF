@@ -133,6 +133,11 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
                                 UpdatePenPreview();
                                 return;
                             }
+                            if (e.PropertyName == nameof(InkToolViewModel.ActiveTool))
+                            {
+                                UpdateHandleGlyph();   // 收起态拖动块图标跟随当前工具（笔/橡皮/选择/激光）
+                                return;
+                            }
                             if (e.PropertyName != nameof(InkToolViewModel.ShapeDrawMode)) return;
                             // 图形面板选中态：选中项强调色圆角底+图标反色，归 0 全部复位
                             UpdateShapeItemHighlight(Vm?.InkTool.ShapeDrawMode ?? 0);
@@ -390,16 +395,14 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         ViewboxFloatingBar.BeginAnimation(OpacityProperty, opacityAnim);
     }
 
-    /// <summary>收起状态下拖动块上显示当前工具的字（笔 / 擦 / 选 / 激）。</summary>
+    /// <summary>收起状态下拖动块上显示当前工具的图标（笔 / 橡皮 / 选择 / 激光）。</summary>
     private void UpdateHandleGlyph()
     {
-        HandleToolGlyph.Text = Vm?.InkTool.ActiveTool switch
-        {
-            InkToolMode.Eraser => "擦",
-            InkToolMode.Select => "选",
-            InkToolMode.Laser => "激",
-            _ => "笔"
-        };
+        var tool = Vm?.InkTool.ActiveTool ?? InkToolMode.None;
+        HandleGlyphPen.Visibility = tool is InkToolMode.Pen or InkToolMode.None ? Visibility.Visible : Visibility.Collapsed;
+        HandleGlyphEraser.Visibility = tool == InkToolMode.Eraser ? Visibility.Visible : Visibility.Collapsed;
+        HandleGlyphSelect.Visibility = tool == InkToolMode.Select ? Visibility.Visible : Visibility.Collapsed;
+        HandleGlyphLaser.Visibility = tool == InkToolMode.Laser ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>单击拖动块：收起 / 展开整条栏。</summary>

@@ -1360,14 +1360,29 @@
                     <Ellipse Width="2.6" Height="2.6" Fill="{DynamicResource FloatBarForeground}" Opacity="0.5" />
                     <Ellipse Width="2.6" Height="2.6" Fill="{DynamicResource FloatBarForeground}" Opacity="0.5" />
                 </UniformGrid>
-                <TextBlock
-                    x:Name="HandleToolGlyph"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    FontSize="14"
-                    Foreground="{DynamicResource FloatBarForeground}"
-                    Visibility="Collapsed"
-                    Text="笔" />
+                <!-- 收起态：显示当前工具的图标（笔 / 橡皮 / 选择 / 激光），比单字更好认 -->
+                <Grid x:Name="HandleToolGlyph" HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Width="20" Height="20" Visibility="Collapsed">
+                    <ui:FontIcon x:Name="HandleGlyphPen"
+                                 FontFamily="{StaticResource FluentIconFontFamily}"
+                                 FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Foreground="{DynamicResource FloatBarForeground}"
+                                 Glyph="&#xee56;" />
+                    <ui:FontIcon x:Name="HandleGlyphEraser"
+                                 FontFamily="{StaticResource FluentIconFontFamily}"
+                                 FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Foreground="{DynamicResource FloatBarForeground}"
+                                 Glyph="&#xe75c;" Visibility="Collapsed" />
+                    <ui:FontIcon x:Name="HandleGlyphSelect"
+                                 FontFamily="{StaticResource FluentIconFontFamily}"
+                                 FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Foreground="{DynamicResource FloatBarForeground}"
+                                 Glyph="&#xe958;" Visibility="Collapsed" />
+                    <Grid x:Name="HandleGlyphLaser" Width="20" Height="20" Visibility="Collapsed">
+                        <Ellipse Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="#FF2E40" />
+                        <Ellipse Width="4.4" Height="4.4" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="#FFFFFF" />
+                    </Grid>
+                </Grid>
             </Grid>
         </Border>
 
