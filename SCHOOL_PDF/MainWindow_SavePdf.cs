@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -34,9 +35,17 @@ public partial class MainWindow
         {
             PrepareInkForSave();
             int savedPages = await _viewModel.SaveAnnotationsToOriginalPdfAsync();
-            ShowFloatingTip(savedPages == 0
-                ? "当前没有待保存的批注"
-                : $"已将 {savedPages} 页批注保存到原 PDF", InfoBarSeverity.Success);
+            if (savedPages == 0)
+            {
+                if (_lastSaveStrokeTotal > 0)
+                    ShowFloatingTip("检测到墨迹但未能归到页面，请查看错误日志后重试", InfoBarSeverity.Error);
+                else if (_lastSaveBoardStrokes > 0)
+                    ShowFloatingTip($"PDF 页没有批注；画板里有 {_lastSaveBoardStrokes} 笔墨迹，已保存在画板，下次打开仍在", InfoBarSeverity.Warning);
+                else
+                    ShowFloatingTip("当前没有待保存的批注", InfoBarSeverity.Warning);
+            }
+            else
+                ShowFloatingTip($"已将 {savedPages} 页批注保存到原 PDF", InfoBarSeverity.Success);
         }
         catch (Exception ex)
         {
@@ -55,33 +64,75 @@ public partial class MainWindow
     /// 避免「屏幕上明明有墨、保存却说没有待保存的批注」。</summary>
     private void PrepareInkForSave()
     {
-        int canvasCount = 0, canvasStrokes = 0, modelStrokes = 0, synced = 0;
-        foreach (var canvas in _pageInkCanvases)
+        // 列表可能被换文档 Reset 清空、或 Loaded 早于 DataContext 而漏登记：先按视觉树补齐，再盘点。
+        EnsurePageCanvasRegistry();
+        var seen = new HashSet<PageInkCanvas>();
+        int canvasCount = 0, canvasStrokes = 0, modelStrokes = 0, synced = 0, committed = 0, pending = 0;
+        foreach (var pageCanvas in EnumerateAllPageCanvases())
         {
-            if (canvas is not PageInkCanvas pageCanvas)
+            if (!seen.Add(pageCanvas))
                 continue;
             canvasCount++;
-            pageCanvas.Controller.FinalizeAllForSave();
+            pending += pageCanvas.PendingInkSessions;
+            committed += pageCanvas.CommitPendingForSave();   // 湿墨/自绘笔画强制落进 Strokes（含兜底订阅）
             canvasStrokes += pageCanvas.Strokes.Count;
-            if (pageCanvas.DataContext is PageModel page)
+            var page = ResolvePageForCanvas(pageCanvas);
+            if (page == null)
+                continue;
+            if (!ReferenceEquals(page.Strokes, pageCanvas.Strokes))
             {
-                if (!ReferenceEquals(page.Strokes, pageCanvas.Strokes))
+                foreach (var stroke in pageCanvas.Strokes)
                 {
-                    foreach (var stroke in pageCanvas.Strokes)
-                    {
-                        if (page.Strokes.Contains(stroke))
-                            continue;
-                        page.Strokes.Add(stroke);
-                        synced++;
-                    }
+                    if (page.Strokes.Contains(stroke))
+                        continue;
+                    page.Strokes.Add(stroke);
+                    synced++;
                 }
-                modelStrokes += page.Strokes.Count;
             }
+            modelStrokes += page.Strokes.Count;
         }
         int documentStrokes = 0;
         foreach (var page in _viewModel.Pages)
             documentStrokes += page.Strokes.Count;
-        App.LogText($"保存前墨迹盘点：HasPdf={_viewModel.HasPdf} 页数={_viewModel.Pages.Count} 画布={canvasCount} 画布笔画={canvasStrokes} 已加载页模型笔画={modelStrokes} 全文档笔画={documentStrokes} 画布补同步={synced} 脏页={_dirtyPdfPages.Count} InkStore={(_viewModel.InkStore != null)} 工具={_viewModel.InkTool.ActiveTool} 多指={_viewModel.InkTool.IsMultiFingerInk}");
+        int boardStrokes = Board.GetCurrentBoardStrokeCount();
+        _lastSaveCanvasCount = canvasCount;
+        _lastSaveStrokeTotal = documentStrokes;
+        _lastSaveBoardStrokes = boardStrokes;
+        _lastSavePendingSessions = pending;
+        App.LogText($"保存前墨迹盘点：HasPdf={_viewModel.HasPdf} 页数={_viewModel.Pages.Count} 画布={canvasCount} 画布笔画={canvasStrokes} 已加载页模型笔画={modelStrokes} 全文档笔画={documentStrokes} 画布补同步={synced} 补收笔={committed} 残留会话={pending} 画板笔画={boardStrokes} 脏页={_dirtyPdfPages.Count} InkStore={(_viewModel.InkStore != null)} 工具={_viewModel.InkTool.ActiveTool} 多指={_viewModel.InkTool.IsMultiFingerInk}");
+    }
+
+    private int _lastSaveCanvasCount, _lastSaveStrokeTotal, _lastSaveBoardStrokes, _lastSavePendingSessions;
+
+    /// <summary>保存时的画布全集：注册表 + 视觉树（换文档 Reset 后列表可能为空，但画布还活着）。</summary>
+    private IEnumerable<PageInkCanvas> EnumerateAllPageCanvases()
+    {
+        var seen = new HashSet<PageInkCanvas>();
+        foreach (var canvas in _pageInkCanvases)
+            if (canvas is PageInkCanvas pageCanvas && seen.Add(pageCanvas))
+                yield return pageCanvas;
+        if (PagesScrollViewer != null)
+        {
+            foreach (var pageCanvas in FindVisualChildren<PageInkCanvas>(PagesScrollViewer))
+                if (seen.Add(pageCanvas))
+                    yield return pageCanvas;
+        }
+    }
+
+    /// <summary>画布 → 当前文档的 PageModel：DataContext 优先；失效（换文档后指向旧模型/旧集合）时按笔画集合反查，
+    /// 最后按 PageIndex 落到当前 Pages 上，保证墨迹一定归到会被保存的页。</summary>
+    private PageModel? ResolvePageForCanvas(PageInkCanvas canvas)
+    {
+        if (canvas.DataContext is PageModel contextPage && _viewModel.Pages.Contains(contextPage))
+            return contextPage;
+        foreach (var page in _viewModel.Pages)
+            if (ReferenceEquals(page.Strokes, canvas.Strokes))
+                return page;
+        if (_trackedStrokePages.TryGetValue(canvas.Strokes, out int tracked) && tracked >= 0 && tracked < _viewModel.Pages.Count)
+            return _viewModel.Pages[tracked];
+        if (canvas.DataContext is PageModel stale && stale.PageIndex >= 0 && stale.PageIndex < _viewModel.Pages.Count)
+            return _viewModel.Pages[stale.PageIndex];
+        return null;
     }
 
     /// <summary>标题栏临时显示“正在保存”：摘掉 XAML 的 {Binding WindowTitle} 后写本地值，

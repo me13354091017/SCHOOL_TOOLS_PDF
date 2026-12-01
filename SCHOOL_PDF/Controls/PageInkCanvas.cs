@@ -74,6 +74,32 @@ public class PageInkCanvas : InkCanvas
         Unloaded += OnLazyUnloaded;
     }
 
+    /// <summary>保存前把在绘湿墨强制落进 Strokes，返回本次补进的笔数。
+    /// 关键：即使宿主忘了挂 StrokeReady（画布未登记/DataContext 迟到），这里临时兜底订阅，
+    /// 保证控制器补收的笔画不会因为"没人接"而被丢掉。</summary>
+    public int CommitPendingForSave()
+    {
+        int before = Strokes.Count;
+        void Fallback(Stroke stroke, int deviceId)
+        {
+            if (!Strokes.Contains(stroke))
+                Strokes.Add(stroke);
+        }
+        Controller.StrokeReady += Fallback;
+        try
+        {
+            Controller.FinalizeAllForSave(forceCommit: true);
+        }
+        finally
+        {
+            Controller.StrokeReady -= Fallback;
+        }
+        return Math.Max(0, Strokes.Count - before);
+    }
+
+    /// <summary>当前仍在绘的会话数（诊断用）。</summary>
+    public int PendingInkSessions => Controller.PendingSessionCount;
+
     // ══════════ 块级懒加载（页级挂起）══════════
 
     private void OnLazyLoaded(object sender, RoutedEventArgs e)
