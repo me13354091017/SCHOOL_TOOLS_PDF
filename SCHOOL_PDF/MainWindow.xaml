@@ -541,6 +541,7 @@
                                                  远离视口的页只留空占位，滚到附近补建、滚远释放 -->
                                             <ContentControl Width="{Binding ContentWidth}" Height="{Binding ContentHeight}"
                                                             HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                            Content="{Binding}"
                                                             Focusable="False" IsTabStop="False">
                                                 <ContentControl.Style>
                                                     <Style TargetType="ContentControl">
