@@ -328,31 +328,22 @@
                                 </ComboBox>
                             </ui:SettingsCard>
 
-                            <ui:SettingsCard x:Name="CardDefaultEraserSizePdf" Header="橡皮大小">
+                            <ui:SettingsCard x:Name="CardDefaultEraserSizePdf" Header="橡皮粗细">
                                 <ui:SettingsCard.HeaderIcon>
                                     <ic:FluentIcon Icon="SquareEraser" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
                                 </ui:SettingsCard.HeaderIcon>
-                                <ComboBox x:Name="ComboBoxDefaultEraserSizePdf"
-                                          MinWidth="130" HorizontalAlignment="Right"
-                                          SelectionChanged="DefaultPdfEraserSizeCombo_SelectionChanged">
-                                    <ComboBoxItem Content="很小"/>
-                                    <ComboBoxItem Content="小"/>
-                                    <ComboBoxItem Content="中"/>
-                                    <ComboBoxItem Content="大"/>
-                                    <ComboBoxItem Content="很大"/>
-                                </ComboBox>
-                            </ui:SettingsCard>
-
-                            <ui:SettingsCard Header="橡皮形状">
-                                <ui:SettingsCard.HeaderIcon>
-                                    <ic:FluentIcon Icon="SquareEraser" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
-                                </ui:SettingsCard.HeaderIcon>
-                                <ComboBox x:Name="ComboBoxDefaultEraserShapePdf"
-                                          MinWidth="130" HorizontalAlignment="Right"
-                                          SelectionChanged="DefaultPdfEraserShapeCombo_SelectionChanged">
-                                    <ComboBoxItem Content="圆形"/>
-                                    <ComboBoxItem Content="黑板擦"/>
-                                </ComboBox>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="16"
+                                               Foreground="{DynamicResource ToolbarForegroundBrush}" Margin="12,0,0,0" MinWidth="40"
+                                               TextAlignment="Right">
+                                        <Run x:Name="DefaultEraserSizeValuePdf" Text="10"/>
+                                    </TextBlock>
+                                    <Slider x:Name="SliderDefaultEraserSizePdf"
+                                            IsMoveToPointEnabled="True"
+                                            Minimum="1" Maximum="30" TickFrequency="1" IsSnapToTickEnabled="True"
+                                            Width="220"
+                                            ValueChanged="DefaultPdfEraserSizeSlider_ValueChanged"/>
+                                </DockPanel>
                             </ui:SettingsCard>
 
                             <ui:SettingsCard Header="固定图形菜单">

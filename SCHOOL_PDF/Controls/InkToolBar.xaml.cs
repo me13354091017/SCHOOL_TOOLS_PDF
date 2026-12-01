@@ -737,12 +737,11 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         PivotInk.SelectedIndex = vm.InkTool.IsLaserOn ? LaserTabIndex : (int)vm.InkTool.InkType;
         PivotInk.SelectionChanged += PivotInk_SelectionChanged;
         SyncActiveTabControls();
-        // 橡皮：五档大小 + 形状回填（摘处理器防写回设置）
+        // 橡皮：粗细滑块回填（摘处理器防写回设置）
         _syncingEraserUi = true;
         try
         {
-            EraserSizeCombo.SelectedIndex = Math.Clamp(vm.InkTool.EraserSizePreset, 0, 4);
-            EraserShapeCombo.SelectedIndex = vm.InkTool.IsCircleEraser ? 0 : 1;
+            EraserSizeSlider.Value = InkToolViewModel.SliderFromEraserSize(vm.InkTool.EraserSize);
         }
         finally
         {
@@ -1226,13 +1225,12 @@ public void ApplyFloatBarText(bool show)
             double s = ViewboxFloatingBarScaleTransform.ScaleX * 0.65;
             EraserPaletteRoot.LayoutTransform = new ScaleTransform(s, s);
             EraserPalette.PlacementTarget = BtnEraser;
-            // 打开前回填 UI：Pivot 页签、五档大小/形状、手掌擦除/笔尖模式开关、滑动清空滑块复位
+            // 打开前回填 UI：Pivot 页签、粗细滑块、手掌擦除/笔尖模式开关、滑动清空滑块复位
             if (Vm is { } vm)
             {
                 PivotEraser.SelectedIndex = vm.InkTool.IsStrokeEraser ? 1 : 0;
                 _syncingEraserUi = true;
-                EraserSizeCombo.SelectedIndex = Math.Clamp(vm.InkTool.EraserSizePreset, 0, 4);
-                EraserShapeCombo.SelectedIndex = vm.InkTool.IsCircleEraser ? 0 : 1;
+                EraserSizeSlider.Value = InkToolViewModel.SliderFromEraserSize(vm.InkTool.EraserSize);
                 _syncingEraserUi = false;
                 _syncingEraserToggles = true;
                 ToggleSwitchPalmEraseArea.IsOn = ToggleSwitchPalmEraseStroke.IsOn = vm.Settings.IsPalmEraseEnabled;
@@ -1280,29 +1278,18 @@ public void ApplyFloatBarText(bool show)
     /// <summary>回填橡皮 UI 时的重入守卫（不写回设置）。</summary>
     private bool _syncingEraserUi;
 
-    /// <summary>橡皮大小（ICC-CE 五档）：换档即按形状换算擦除宽度并持久化。</summary>
-    private void EraserSizeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    /// <summary>橡皮粗细滑块（1-30，与画板橡皮同款）→ EraserSize=15+3.5x，并落盘 EraserSizeSetting。</summary>
+    private void EraserSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (Vm is not { } vm || _syncingEraserUi || EraserSizeCombo.SelectedIndex < 0)
+        if (Vm is not { } vm || _syncingEraserUi)
             return;
-        vm.InkTool.EraserSizePreset = EraserSizeCombo.SelectedIndex;
-        if (vm.Settings.DefaultPdfEraserPreset != EraserSizeCombo.SelectedIndex)
+        int slider = (int)Math.Clamp(Math.Round(e.NewValue), 1, 30);
+        double size = InkToolViewModel.EraserSizeFromSlider(slider);
+        if (Math.Abs(vm.InkTool.EraserSize - size) > 0.01)
+            vm.InkTool.EraserSize = size;
+        if (vm.Settings.DefaultPdfEraserSize != slider)
         {
-            vm.Settings.DefaultPdfEraserPreset = EraserSizeCombo.SelectedIndex;
-            SettingsService.Save(vm.Settings);
-        }
-    }
-
-    /// <summary>橡皮形状（ICC-CE：圆形 / 黑板擦）：换形状即按当前档位重算擦除尺寸。</summary>
-    private void EraserShapeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (Vm is not { } vm || _syncingEraserUi || EraserShapeCombo.SelectedIndex < 0)
-            return;
-        vm.InkTool.IsCircleEraser = EraserShapeCombo.SelectedIndex == 0;
-        int shape = vm.InkTool.IsCircleEraser ? 0 : 1;
-        if (vm.Settings.DefaultPdfEraserShape != shape)
-        {
-            vm.Settings.DefaultPdfEraserShape = shape;
+            vm.Settings.DefaultPdfEraserSize = slider;
             SettingsService.Save(vm.Settings);
         }
     }
