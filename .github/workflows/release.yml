@@ -1,5 +1,5 @@
 name: Build and Release
-# trigger marker: 0.1.42
+# trigger marker: 0.1.42 (r2)
 
 # 只在 workflow 自身变更时触发（日常提交不打包）；也支持在 Actions 页面手动 Run workflow。
 on:
@@ -22,8 +22,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $patchUrl = 'https://aka.doubaocdn.com/s/99fv6PZkh4'
-          $patchSha = '1082410fca4af51ad07680195490b745443ca04b36b79a6bd738d15237b95c04'
+          $patchUrl = 'https://aka.doubaocdn.com/s/S31OKYHuSq'
+          $patchSha = '04ff65ad51929381225a83ff218fcd9bdb3f8e10bac66510409921d25cdb1cca'
           $hasVer = Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.42"' -Quiet
           $hasFallback = (Test-Path 'SCHOOL_PDF/MainWindow_TouchInk.cs') -and (Select-String -Path SCHOOL_PDF/MainWindow_TouchInk.cs -Pattern '兜底提交' -Quiet)
           if (-not ($hasVer -and $hasFallback)) {
