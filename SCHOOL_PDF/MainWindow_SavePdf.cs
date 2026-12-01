@@ -21,6 +21,11 @@ public partial class MainWindow
     private async void SaveAnnotationsToPdf_Click(object sender, RoutedEventArgs e)
     {
         // 文案与标题在调用前就换好：SaveAnnotationsToOriginalPdfAsync 内部会立即显示加载页
+        if (!_viewModel.HasPdf)
+        {
+            ShowFloatingTip("当前没有打开 PDF，无法保存到原 PDF", InfoBarSeverity.Warning);
+            return;
+        }
         var caption = FindOpeningCaption();
         if (caption != null)
             caption.Text = SavingCaption;
@@ -76,7 +81,7 @@ public partial class MainWindow
         int documentStrokes = 0;
         foreach (var page in _viewModel.Pages)
             documentStrokes += page.Strokes.Count;
-        App.LogText($"保存前墨迹盘点：画布={canvasCount} 画布笔画={canvasStrokes} 已加载页模型笔画={modelStrokes} 全文档笔画={documentStrokes} 画布补同步={synced}");
+        App.LogText($"保存前墨迹盘点：HasPdf={_viewModel.HasPdf} 页数={_viewModel.Pages.Count} 画布={canvasCount} 画布笔画={canvasStrokes} 已加载页模型笔画={modelStrokes} 全文档笔画={documentStrokes} 画布补同步={synced} 脏页={_dirtyPdfPages.Count} InkStore={(_viewModel.InkStore != null)} 工具={_viewModel.InkTool.ActiveTool} 多指={_viewModel.InkTool.IsMultiFingerInk}");
     }
 
     /// <summary>标题栏临时显示“正在保存”：摘掉 XAML 的 {Binding WindowTitle} 后写本地值，

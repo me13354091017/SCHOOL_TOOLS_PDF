@@ -69,6 +69,7 @@ public partial class MainWindow : Window
     private StrokeCollection? AddedStroke;          // 面积擦拆分笔画累加器
     private StrokeCollection? _eraseTargetStrokes;  // 本批所属页集合
     private readonly Dictionary<StrokeCollection, int> _trackedStrokePages = new();
+    private int _inkDiagLogBudget = 60;   // 诊断日志配额：记录前若干笔的落集合情况，避免长期写爆日志
     private readonly List<InkCanvas> _pageInkCanvases = new();                              // 页面画布（切橡皮时统一设置 EraserShape，保证黑板擦指针首显）
     private readonly HashSet<InkCanvas> _palmEraseCanvases = new();                          // 正在做手掌擦除的页面画布（面积擦历史需走平铺累加器，抬手统一恢复绑定）
     private double _palmEraseScreenSize;                                                     // 手掌擦除洞的屏幕 DIP 宽（0 = 未在手掌擦除；光标与洞等大）
@@ -1513,8 +1514,11 @@ public partial class MainWindow : Window
         if (sender is not InkCanvas inkCanvas || inkCanvas.DataContext is not PageModel page)
             return;
         TrackStrokeCollection(page);
-        if (!_pageInkCanvases.Contains(inkCanvas))
+        bool firstLoad = !_pageInkCanvases.Contains(inkCanvas);
+        if (firstLoad)
             _pageInkCanvases.Add(inkCanvas);
+        if (firstLoad && _inkDiagLogBudget > 0)
+            App.LogText($"页面画布装载：页{page.PageIndex + 1} 当前画布={_pageInkCanvases.Count} 页模型笔画={page.Strokes.Count}");
         // 手掌擦除：Loaded 可能多次触发，先摘后挂防重复订阅（橡皮菜单「手掌擦除」开关的落笔入口）
         inkCanvas.TouchDown -= PageCanvas_PalmTouchDown;
         inkCanvas.TouchDown += PageCanvas_PalmTouchDown;
@@ -2351,6 +2355,11 @@ public partial class MainWindow : Window
             return;
         // 抬笔/擦除/纠正/撤销回放全部标脏（置于回放门之前，去抖吸收中间态；D3）
         int changedPage = _trackedStrokePages[strokes];
+        if (e.Added.Count > 0 && _inkDiagLogBudget > 0)
+        {
+            _inkDiagLogBudget--;
+            App.LogText($"墨迹入集合：页{changedPage + 1} 新增={e.Added.Count} 该集合总数={strokes.Count} 已加载画布={_pageInkCanvases.Count}");
+        }
         MarkPdfDirty(changedPage);
         // 缩略图墨迹同步刷新（与标脏同位：回放门之前，书写/擦除/撤销/重做全覆盖）。
         // 独立于 InkStore：自动保存关闭（MarkPdfDirty 早退）时缩略图照样刷新。
