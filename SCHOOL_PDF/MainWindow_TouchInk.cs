@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Ink;
 using SchoolPdf.Controls;
+using SchoolPdf.Services;
 using SchoolPdf.ViewModels;
 
 namespace SchoolPdf;
@@ -20,6 +21,7 @@ public partial class MainWindow
     {
         public PageInkCanvas Canvas = null!;
         public int SyntheticId;
+        public readonly List<(double X, double Y)> Points = new();   // 兜底提交用（控制器没落笔时自己建一笔）
     }
 
     private bool IsTouchInkActive
@@ -42,7 +44,9 @@ public partial class MainWindow
             return;
 
         int syntheticId = -100000 - touchId;
-        _touchInkSessions[touchId] = new TouchInkSession { Canvas = canvas, SyntheticId = syntheticId };
+        var session = new TouchInkSession { Canvas = canvas, SyntheticId = syntheticId };
+        session.Points.Add((point.X, point.Y));
+        _touchInkSessions[touchId] = session;
         canvas.Controller.BeginStroke(syntheticId, -1);
         canvas.Controller.AppendSamples(syntheticId, BuildTouchPoints(point));
         e.Handled = true;
@@ -55,6 +59,7 @@ public partial class MainWindow
         if (!_touchInkSessions.TryGetValue(e.TouchDevice.Id, out var session))
             return;
         var touchPoint = e.TouchDevice.GetTouchPoint(session.Canvas);
+        session.Points.Add((touchPoint.Position.X, touchPoint.Position.Y));
         session.Canvas.Controller.AppendSamples(
             session.SyntheticId, BuildTouchPoints(touchPoint.Position));
         e.Handled = true;
@@ -67,10 +72,32 @@ public partial class MainWindow
         if (!_touchInkSessions.Remove(e.TouchDevice.Id, out var session))
             return;
         var touchPoint = e.TouchDevice.GetTouchPoint(session.Canvas);
-        session.Canvas.Controller.AppendSamples(
-            session.SyntheticId, BuildTouchPoints(touchPoint.Position));
-        session.Canvas.Controller.MarkStrokeUp(session.SyntheticId);
-        session.Canvas.Controller.OnDeviceUpProcessed(session.SyntheticId, -1);
+        session.Points.Add((touchPoint.Position.X, touchPoint.Position.Y));
+        int strokesBefore = session.Canvas.Strokes.Count;
+        try
+        {
+            session.Canvas.Controller.AppendSamples(
+                session.SyntheticId, BuildTouchPoints(touchPoint.Position));
+            session.Canvas.Controller.MarkStrokeUp(session.SyntheticId);
+            session.Canvas.Controller.OnDeviceUpProcessed(session.SyntheticId, -1);
+        }
+        catch (Exception ex)
+        {
+            ConsoleLog.Write("多指书写", $"控制器收笔异常：{ex.Message}");
+            session.Canvas.Controller.AbortStroke(session.SyntheticId);
+        }
+        // 兜底：控制器没把这一笔交上来（会话异常/被提前收掉）时，用自己的采样直接落笔，
+        // 保证「写完手一抬墨迹就没了 / 存不进去」不会发生。
+        if (session.Canvas.Strokes.Count == strokesBefore)
+        {
+            var fallback = BuildStroke(session);
+            if (fallback is not null)
+            {
+                fallback.AddPropertyData(TimePressureController.SelfDrawnDeviceGuid, session.SyntheticId);
+                CommitSelfDrawnStroke(session.Canvas, fallback, session.SyntheticId);
+                ConsoleLog.Write("多指书写", $"兜底提交：点数={session.Points.Count}");
+            }
+        }
         e.Handled = true;
     }
 
@@ -103,6 +130,20 @@ public partial class MainWindow
             return pageCanvas;
         }
         return null;
+    }
+
+    /// <summary>兜底笔画：触摸采样 → Stroke（等宽 0.5，与画板多指书写一致）。</summary>
+    private static Stroke? BuildStroke(TouchInkSession session)
+    {
+        if (session.Points.Count == 0)
+            return null;
+        var points = new StylusPointCollection(session.Points.Count);
+        foreach (var (x, y) in session.Points)
+            points.Add(new StylusPoint(x, y, 0.5f));
+        return new Stroke(points)
+        {
+            DrawingAttributes = session.Canvas.DefaultDrawingAttributes.Clone()
+        };
     }
 
     private static StylusPointCollection BuildTouchPoints(Point point)
