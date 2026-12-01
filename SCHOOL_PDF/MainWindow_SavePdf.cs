@@ -4,6 +4,8 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
 using iNKORE.UI.WPF.Modern.Controls;
+using SchoolPdf.Controls;
+using SchoolPdf.Models;
 using SchoolPdf.ViewModels;
 
 namespace SchoolPdf;
@@ -25,6 +27,7 @@ public partial class MainWindow
         ApplySavingTitle();
         try
         {
+            PrepareInkForSave();
             int savedPages = await _viewModel.SaveAnnotationsToOriginalPdfAsync();
             ShowFloatingTip(savedPages == 0
                 ? "当前没有待保存的批注"
@@ -41,6 +44,39 @@ public partial class MainWindow
                 caption.Text = OpeningCaption;
             RestoreTitleBinding();
         }
+    }
+
+    /// <summary>保存前清场：先让每页把还在绘的会话补收笔，再把画布上多出来的笔画并回页模型，
+    /// 避免「屏幕上明明有墨、保存却说没有待保存的批注」。</summary>
+    private void PrepareInkForSave()
+    {
+        int canvasCount = 0, canvasStrokes = 0, modelStrokes = 0, synced = 0;
+        foreach (var canvas in _pageInkCanvases)
+        {
+            if (canvas is not PageInkCanvas pageCanvas)
+                continue;
+            canvasCount++;
+            pageCanvas.Controller.FinalizeAllForSave();
+            canvasStrokes += pageCanvas.Strokes.Count;
+            if (pageCanvas.DataContext is PageModel page)
+            {
+                if (!ReferenceEquals(page.Strokes, pageCanvas.Strokes))
+                {
+                    foreach (var stroke in pageCanvas.Strokes)
+                    {
+                        if (page.Strokes.Contains(stroke))
+                            continue;
+                        page.Strokes.Add(stroke);
+                        synced++;
+                    }
+                }
+                modelStrokes += page.Strokes.Count;
+            }
+        }
+        int documentStrokes = 0;
+        foreach (var page in _viewModel.Pages)
+            documentStrokes += page.Strokes.Count;
+        App.LogText($"保存前墨迹盘点：画布={canvasCount} 画布笔画={canvasStrokes} 已加载页模型笔画={modelStrokes} 全文档笔画={documentStrokes} 画布补同步={synced}");
     }
 
     /// <summary>标题栏临时显示“正在保存”：摘掉 XAML 的 {Binding WindowTitle} 后写本地值，
