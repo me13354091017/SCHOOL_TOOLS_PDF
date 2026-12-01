@@ -1771,6 +1771,14 @@ public partial class MainWindow : Window
         {
             BindingOperations.SetBinding(canvas, modeProperty, saved);
         }
+        else if (canvas.EditingMode == InkCanvasEditingMode.None
+                 && _viewModel.InkTool.ActiveTool == InkToolMode.Pen
+                 && _viewModel.InkTool.ShapeDrawMode == 0)
+        {
+            // 兜底：曾经因为别的路径被置成 None（没留下可还原的绑定）时，回到画笔必须能落墨，
+            // 否则输入只走叠加层预览、抬笔不产生 Stroke，保存时就是「没有待保存的批注」。
+            canvas.EditingMode = InkCanvasEditingMode.Ink;
+        }
     }
 
     /// <summary>按擦除模式同步全部页面画布 EraserShape（照画板 EraserIcon_Click / EraserIconByStrokes_Click）：
@@ -1945,6 +1953,7 @@ public partial class MainWindow : Window
                 }
                 else
                 {
+                    App.LogText($"批注收笔被手势门拦下：笔画点数={e.Stroke.StylusPoints.Count} 画布现有={gestureCanvas.Strokes.Count} 工具={_viewModel.InkTool.ActiveTool} 多指={_viewModel.InkTool.IsMultiFingerInk}");
                     var savedCommitType = _currentCommitType;
                     _currentCommitType = CommitReason.CodeInput;
                     try { gestureCanvas.Strokes.Remove(e.Stroke); }

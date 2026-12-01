@@ -574,6 +574,21 @@ public sealed class TimePressureController
             FinalizeOrphan(deviceId);
     }
 
+    /// <summary>保存前清场：把所有在绘会话按僵死路径补收笔（能提交就提交），再收掉剩余空会话，
+    /// 保证「屏幕上看得见的墨」在保存前已经落进 Strokes。</summary>
+    public void FinalizeAllForSave()
+    {
+        List<int> ids;
+        lock (_sync)
+            ids = new List<int>(_sessions.Keys);
+        foreach (int deviceId in ids)
+            FinalizeOrphan(deviceId);
+        lock (_sync)
+            ids = new List<int>(_sessions.Keys);
+        foreach (int deviceId in ids)
+            EndSession(deviceId);
+    }
+
     /// <summary>单个僵死会话补收笔（UI 线程）。</summary>
     private void FinalizeOrphan(int deviceId)
     {
@@ -581,14 +596,16 @@ public sealed class TimePressureController
         int samples;
         lock (_sync)
         {
-            if (!_sessions.TryGetValue(deviceId, out var session) || session.UpElapsedMs > 0)
+            if (!_sessions.TryGetValue(deviceId, out var session))
                 return;
+            bool upReceived = session.UpElapsedMs > 0;
             double idle = session.Clock.Elapsed.TotalMilliseconds - session.LastSampleElapsedMs;
             // 刚落笔的新会话（采样极少且仍在收点）不是僵死会话：宿主"触点清零"后可能已经开始了下一笔
-            if (session.Samples.Count < 3 && idle < 200)
+            if (!upReceived && session.Samples.Count < 3 && idle < 200)
                 return;
-            // 用最后一点时刻当"抬笔时刻"：避免用活时钟把末点点龄灌大 → 定格成全宽圆点
-            session.UpElapsedMs = Math.Max(1.0, session.LastSampleElapsedMs);
+            // 已经记录过抬笔时刻的会话保留原时刻（终态与正常收笔一致）；否则用最后一点时刻补一个
+            if (!upReceived)
+                session.UpElapsedMs = Math.Max(1.0, session.LastSampleElapsedMs);
             tabletDeviceId = session.TabletDeviceId;
             samples = session.Samples.Count;
         }
@@ -722,9 +739,17 @@ public sealed class TimePressureController
             // 阈值保守，避免把正常长按不动误判成僵死。
             foreach (var pair in _sessions)
             {
+                double nowMs = pair.Value.Clock.Elapsed.TotalMilliseconds;
                 if (pair.Value.UpElapsedMs > 0)
+                {
+                    // 已收到抬笔时刻、但 OnDeviceUpProcessed 迟迟没来（回调丢失）：湿墨会永远糊在叠加层上，
+                    // 看着像写上了、其实不在 Strokes 里，保存时自然「没有待保存的批注」。
+                    // 抬笔后 600ms 仍未清场就按僵死会话补收笔：能提交就提交，提交不了也要收掉。
+                    if (nowMs - pair.Value.UpElapsedMs >= 600)
+                        stale.Add(pair.Key);
                     continue;
-                if (pair.Value.Clock.Elapsed.TotalMilliseconds - pair.Value.LastSampleElapsedMs >= 10000)
+                }
+                if (nowMs - pair.Value.LastSampleElapsedMs >= 10000)
                     stale.Add(pair.Key);
             }
         }
