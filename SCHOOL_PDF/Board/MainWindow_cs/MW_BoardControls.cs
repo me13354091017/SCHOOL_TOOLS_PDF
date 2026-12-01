@@ -17,6 +17,10 @@ namespace SchoolPdf.Board
         public Action<int, StrokeCollection>? PersistSink;
         /// <summary>画板内墨迹/变换发生（由 MainWindow 套 300ms 去抖）。</summary>
         public Action? InkChanged;
+        /// <summary>画板橡皮粗细变化（1-30）→ MainWindow 同步 PDF 橡皮（两侧同一档）。</summary>
+        public Action<int>? EraserSizeSync;
+        /// <summary>画板橡皮模式变化（true=墨迹擦）→ MainWindow 同步 PDF 橡皮模式。</summary>
+        public Action<bool>? EraserModeSync;
         /// <summary>画板中间插页：给 newCurrent 让位——库内槽位整体 +1（D9 的中间加页分支；末尾加页无位移不需要）。</summary>
         public Action<int>? BoardSlotInserted;
         /// <summary>画板删页：删除 removed 行并将后续行整体 -1（D9；末尾删除由关闭时 TrimBoardSlots 兜底）。</summary>
@@ -28,6 +32,9 @@ namespace SchoolPdf.Board
             if (currentMode != 1) return;
             PersistSink?.Invoke(CurrentWhiteboardIndex, inkCanvas.Strokes);   // 当前槽位↔当前画布配对恒正确
         }
+
+        /// <summary>当前画板槽位的墨迹笔数（保存盘点/提示用；不在画板模式返回 0）。</summary>
+        public int GetCurrentBoardStrokeCount() => currentMode == 1 ? inkCanvas.Strokes.Count : 0;
 
         /// <summary>关闭时取页签状态供写 view_state。</summary>
         public (int Current, int Total) GetBoardPageState() => (CurrentWhiteboardIndex, WhiteboardTotalCount);

@@ -108,6 +108,69 @@ namespace SchoolPdf.Board
         private void SyncBoardEraserDiameter()
             => EraserDiameter = InkToolViewModel.EraserSizeFromSlider(Settings.Canvas.EraserSizeSetting);
 
+        /// <summary>PDF 侧橡皮粗细 → 画板：同一档（1-30）、同一实际直径、同一光标；写设置并回填菜单滑块。
+        /// 内部 _syncingBoardEraser 守卫防止滑块回填再触发 BoardEraserSizeSlider_ValueChanged 反向回写。</summary>
+        public void ApplyEraserSizeFromPdf(int slider)
+        {
+            int size = Math.Clamp(slider, 1, 30);
+            if (Settings.Canvas.EraserSizeSetting == size
+                && Math.Abs(BoardEraserSizeSlider.Value - size) < 0.01
+                && Math.Abs(EraserDiameter - InkToolViewModel.EraserSizeFromSlider(size)) < 0.01)
+                return;   // 已同档：避免拖 PDF 滑块时每一步都写一次 Settings.json
+            _syncingBoardEraser = true;
+            try
+            {
+                Settings.Canvas.EraserSizeSetting = size;
+                BoardEraserSizeSlider.Value = size;
+                SyncBoardEraserDiameter();
+                if (isLoaded)
+                {
+                    ApplyEraserShape();
+                    ApplyEraserCursor();
+                }
+            }
+            finally
+            {
+                _syncingBoardEraser = false;
+            }
+            SaveSettingsToFile();
+        }
+
+        /// <summary>PDF 侧橡皮模式 → 画板：面积擦/墨迹擦同页签、同 EraserShape/EditingMode；橡皮激活时即时生效。</summary>
+        public void ApplyEraserModeFromPdf(bool byStroke)
+        {
+            if (Settings.Canvas.EraserModeByStrokeSetting == byStroke
+                && BoardPivotEraser.SelectedIndex == (byStroke ? 1 : 0)
+                && forcePointEraser == !byStroke)
+                return;
+            _syncingBoardEraser = true;
+            try
+            {
+                Settings.Canvas.EraserModeByStrokeSetting = byStroke;
+                BoardPivotEraser.SelectedIndex = byStroke ? 1 : 0;
+                forcePointEraser = !byStroke;
+                if (isLoaded && currentMode == 1 && BoardEraser.Opacity != 1)
+                    ApplyBoardEraserMode();
+            }
+            finally
+            {
+                _syncingBoardEraser = false;
+            }
+            SaveSettingsToFile();
+            if (isLoaded)
+            {
+                ApplyEraserShape();
+                ApplyEraserCursor();
+            }
+        }
+
+        /// <summary>启动/切文档时一次性对齐两侧橡皮（粗细 + 模式）。</summary>
+        public void ApplyEraserSettingsFromPdf(int slider, bool byStroke)
+        {
+            ApplyEraserSizeFromPdf(slider);
+            ApplyEraserModeFromPdf(byStroke);
+        }
+
         /// <summary>按当前模式（forcePointEraser：true=面积擦，false=墨迹擦）建立橡皮 EraserShape/EditingMode。
         /// 直径取画板自身 Canvas.EraserSizeSetting（15+3.5x 换算，与 PDF 侧完全独立）；黑板擦 38:56 矩形。</summary>
         private void ApplyBoardEraserMode()
@@ -144,6 +207,7 @@ namespace SchoolPdf.Board
             forcePointEraser = !byStroke;
             if (BoardEraser.Opacity != 1)   // 已激活（0.99）：即时切换 EraserShape/EditingMode，不关菜单；
                 ApplyBoardEraserMode();     // 未激活（Loaded 回填页签）不应用，避免误切画布模式
+            EraserModeSync?.Invoke(byStroke);   // 同步 PDF 橡皮模式
         }
 
         /// <summary>橡皮粗细滑块（1-30）→ 画板实际直径 = 15+3.5x，并即时刷新画板形状/光标；
@@ -161,6 +225,7 @@ namespace SchoolPdf.Board
             SyncBoardEraserDiameter();
             ApplyEraserShape();
             ApplyEraserCursor();
+            EraserSizeSync?.Invoke(size);   // 同步 PDF 橡皮同档（MainWindow 接线，内部有重入守卫）
         }
 
         // ────────── 手掌擦除 / 笔尖模式（画板橡皮菜单两页签各一份开关；逻辑与 PDF InkToolBar 同名处理器逐字一致）──────────

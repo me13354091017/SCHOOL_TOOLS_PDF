@@ -574,15 +574,25 @@ public sealed class TimePressureController
             FinalizeOrphan(deviceId);
     }
 
+    /// <summary>当前仍在绘的会话数（保存盘点用：>0 说明屏幕上的墨还没进 Strokes）。</summary>
+    public int PendingSessionCount
+    {
+        get
+        {
+            lock (_sync)
+                return _sessions.Count;
+        }
+    }
+
     /// <summary>保存前清场：把所有在绘会话按僵死路径补收笔（能提交就提交），再收掉剩余空会话，
     /// 保证「屏幕上看得见的墨」在保存前已经落进 Strokes。</summary>
-    public void FinalizeAllForSave()
+    public void FinalizeAllForSave(bool forceCommit = true)
     {
         List<int> ids;
         lock (_sync)
             ids = new List<int>(_sessions.Keys);
         foreach (int deviceId in ids)
-            FinalizeOrphan(deviceId);
+            FinalizeOrphan(deviceId, forceCommit);
         lock (_sync)
             ids = new List<int>(_sessions.Keys);
         foreach (int deviceId in ids)
@@ -590,7 +600,7 @@ public sealed class TimePressureController
     }
 
     /// <summary>单个僵死会话补收笔（UI 线程）。</summary>
-    private void FinalizeOrphan(int deviceId)
+    private void FinalizeOrphan(int deviceId, bool forceCommit = false)
     {
         int tabletDeviceId;
         int samples;
@@ -610,7 +620,9 @@ public sealed class TimePressureController
             samples = session.Samples.Count;
         }
         ConsoleLog.Write("时间笔锋", $"丢失抬笔补收笔 dev={deviceId} 采样={samples}");
-        if (ShouldCommitOnUp(deviceId, tabletDeviceId))
+        // 保存前强制提交：不再依赖 ShouldCommitOnUp 的设备判定——会话还在就说明原生命中管线没提交，
+        // 此时若按"主设备由原生提交"跳过，屏幕上看得见的湿墨就永远不会进 Strokes。
+        if (forceCommit || ShouldCommitOnUp(deviceId, tabletDeviceId))
         {
             CommitSelfDrawnStroke(deviceId);
             return;

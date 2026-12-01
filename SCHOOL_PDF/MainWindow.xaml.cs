@@ -331,6 +331,44 @@ public partial class MainWindow : Window
                 RestartInkSaveTimer();
             }
         };
+        // 橡皮双向同步：画板/PDF 共用同一档粗细与同一擦除模式（用户要求「橡皮擦样式同步 STP 白板，以上都要」）
+        Board.EraserSizeSync = slider =>
+        {
+            int size = Math.Clamp(slider, 1, 30);
+            if (_viewModel.Settings.DefaultPdfEraserSize != size)
+            {
+                _viewModel.Settings.DefaultPdfEraserSize = size;
+                SettingsService.Save(_viewModel.Settings);
+            }
+            double target = InkToolViewModel.EraserSizeFromSlider(size);
+            if (Math.Abs(_viewModel.InkTool.EraserSize - target) > 0.01)
+                _viewModel.InkTool.EraserSize = target;
+            InkBar.RestoreMenuControlsFromVm();   // 回填 PDF 墨迹菜单滑块（内部有重入守卫，不反写）
+            UpdateEraserShapes();
+            UpdateInkCursor();
+        };
+        Board.EraserModeSync = byStroke =>
+        {
+            if (_viewModel.InkTool.IsStrokeEraser != byStroke)
+                _viewModel.InkTool.IsStrokeEraser = byStroke;
+            if (_viewModel.Settings.EraserModeByStrokeSetting != byStroke)
+            {
+                _viewModel.Settings.EraserModeByStrokeSetting = byStroke;
+                SettingsService.Save(_viewModel.Settings);
+            }
+            InkBar.RestoreMenuControlsFromVm();
+            UpdateEraserShapes();
+            UpdateInkCursor();
+        };
+        // PDF 侧改动（墨迹菜单/设置）→ 推给画板；画板侧改动经上面的回调推进来，画板内部有 _syncingBoardEraser 守卫
+        _viewModel.InkTool.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(InkToolViewModel.EraserSize))
+                Board.ApplyEraserSizeFromPdf((int)Math.Round(InkToolViewModel.SliderFromEraserSize(_viewModel.InkTool.EraserSize)));
+            else if (e.PropertyName == nameof(InkToolViewModel.IsStrokeEraser))
+                Board.ApplyEraserModeFromPdf(_viewModel.InkTool.IsStrokeEraser);
+        };
+        Board.ApplyEraserSettingsFromPdf(_viewModel.Settings.DefaultPdfEraserSize, _viewModel.InkTool.IsStrokeEraser);   // 启动即统一
         // 触摸手势（对齐 KillerPDF）：handledEventsToo=true——祖先/内建元素可能先标记 Manipulation
         // 事件已处理，普通订阅会被吞掉。ScrollViewer 内置触摸平移已关（PanningMode=None），
         // 平移/缩放/惯性全部在下面这套处理器里按手指数门控自行实现。
@@ -1508,17 +1546,25 @@ public partial class MainWindow : Window
     }
 
 
-    /// <summary>页面 InkCanvas 加载：跟踪该页 StrokeCollection 的变更（供撤销注册），并登记到画布列表。</summary>
+    /// <summary>页面 InkCanvas 加载：跟踪该页 StrokeCollection 的变更（供撤销注册），并登记到画布列表。
+    /// 注意：不能要求 DataContext 此刻已是 PageModel——模板首次加载时 DataContext 可能尚未传播；
+    /// 一旦在这里早退，画布既不会登记、也不会挂自绘提交处理器，多指模式下笔迹只留在湿墨叠加层，
+    /// 保存时就会出现「屏幕上明明有墨、Strokes 却是 0」。DataContext 迟到由 DataContextChanged 补挂。</summary>
     private void InkCanvas_Loaded(object sender, RoutedEventArgs e)
     {
-        if (sender is not InkCanvas inkCanvas || inkCanvas.DataContext is not PageModel page)
+        if (sender is not InkCanvas inkCanvas)
             return;
-        TrackStrokeCollection(page);
+        var page = inkCanvas.DataContext as PageModel;
+        if (page != null)
+            TrackStrokeCollection(page);
         bool firstLoad = !_pageInkCanvases.Contains(inkCanvas);
         if (firstLoad)
             _pageInkCanvases.Add(inkCanvas);
         if (firstLoad && _inkDiagLogBudget > 0)
-            App.LogText($"页面画布装载：页{page.PageIndex + 1} 当前画布={_pageInkCanvases.Count} 页模型笔画={page.Strokes.Count}");
+            App.LogText($"页面画布装载：页{(page != null ? page.PageIndex + 1 : -1)} 当前画布={_pageInkCanvases.Count} 页模型笔画={page?.Strokes.Count ?? -1} DataContext={inkCanvas.DataContext?.GetType().Name ?? "null"}");
+        // DataContext 迟到补挂（Loaded 可能先于 DataContext 传播；Loaded 只触发一次，必须单独监听）
+        inkCanvas.DataContextChanged -= PageInkCanvas_DataContextChanged;
+        inkCanvas.DataContextChanged += PageInkCanvas_DataContextChanged;
         // 手掌擦除：Loaded 可能多次触发，先摘后挂防重复订阅（橡皮菜单「手掌擦除」开关的落笔入口）
         inkCanvas.TouchDown -= PageCanvas_PalmTouchDown;
         inkCanvas.TouchDown += PageCanvas_PalmTouchDown;
@@ -1576,6 +1622,61 @@ public partial class MainWindow : Window
         if (_inkTraceCollectors.Remove(inkCanvas, out var oldTrace))
             oldTrace.Dispose();
         _inkTraceCollectors[inkCanvas] = new InkTraceCollector(inkCanvas);
+    }
+
+    /// <summary>DataContext 迟到补挂：Loaded 早于 DataContext 传播时，画布既不在注册表里、也没挂自绘提交处理器；
+    /// 这里补登记 + 补跟踪 + 补挂处理器，避免"看得见的墨不在 Strokes 里"。</summary>
+    private void PageInkCanvas_DataContextChanged(object? sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not InkCanvas canvas || e.NewValue is not PageModel page)
+            return;
+        TrackStrokeCollection(page);
+        bool added = !_pageInkCanvases.Contains(canvas);
+        if (added)
+            _pageInkCanvases.Add(canvas);
+        if (canvas is PageInkCanvas pageCanvas)
+            AttachSelfDrawHandler(pageCanvas);
+        if (added)
+            App.LogText($"页面画布补挂：页{page.PageIndex + 1} 画布={_pageInkCanvases.Count} 页模型笔画={page.Strokes.Count}");
+    }
+
+    /// <summary>自绘笔画提交处理器（多指 / 硬笔屏蔽）：幂等挂接，画布未登记也能提交。</summary>
+    private void AttachSelfDrawHandler(PageInkCanvas pageCanvas)
+    {
+        if (_selfDrawHandlers.ContainsKey(pageCanvas))
+            return;
+        if (pageCanvas.Controller.Overlay.Parent is null && pageCanvas.Parent is Panel host)
+            host.Children.Add(pageCanvas.Controller.Overlay);
+        Action<Stroke, int> handler = (stroke, deviceId) => CommitSelfDrawnStroke(pageCanvas, stroke, deviceId);
+        _selfDrawHandlers[pageCanvas] = handler;
+        pageCanvas.Controller.StrokeReady += handler;
+    }
+
+    /// <summary>按视觉树补齐画布注册表：列表可能因换文档 Reset 被清空而画布仍存活（Loaded 不会再触发），
+    /// 只信列表会漏掉正在书写的画布 → 保存盘点为 0。保存、切工具、刷橡皮前都调一次（幂等、开销仅遍历已实化页）。</summary>
+    private void EnsurePageCanvasRegistry()
+    {
+        if (PagesScrollViewer == null)
+            return;
+        int added = 0;
+        foreach (var canvas in FindVisualChildren<PageInkCanvas>(PagesScrollViewer))
+        {
+            if (!_pageInkCanvases.Contains(canvas))
+            {
+                _pageInkCanvases.Add(canvas);
+                added++;
+            }
+            if (canvas.DataContext is PageModel page)
+                TrackStrokeCollection(page);
+            AttachSelfDrawHandler(canvas);
+        }
+        if (added > 0)
+        {
+            int total = 0;
+            foreach (var page in _viewModel.Pages)
+                total += page.Strokes.Count;
+            App.LogText($"页面画布补登记：新增={added} 画布={_pageInkCanvases.Count} 文档笔画={total}");
+        }
     }
 
     /// <summary>停顿强制识别触发门（PDF 宿主）：画笔工具、非荧光笔、非形状模式、内建墨迹模式。
@@ -1660,6 +1761,10 @@ public partial class MainWindow : Window
     {
         if (sender is not PageInkCanvas pageCanvas)
             return;
+        // 页面被回收前先把在绘湿墨落进 Strokes：否则滚远/换版式时叠加层一销毁，这笔墨就彻底没了。
+        int flushed = pageCanvas.CommitPendingForSave();
+        if (flushed > 0)
+            App.LogText($"页面卸载补收笔：补进={flushed} 画布笔画={pageCanvas.Strokes.Count}");
         // 块级懒加载：页块可能被回收（滚远释放、滚回重建），列表里不能留下已卸载的旧画布
         _pageInkCanvases.Remove(pageCanvas);
         // 卸载页若为当前选择页：清引用并隐藏窗口级选择工具栏（防悬空引用与幽灵工具栏）
@@ -1720,6 +1825,7 @@ public partial class MainWindow : Window
                                && !_viewModel.Settings.HighlighterPressureEnabled)
                               || (_viewModel.InkTool.InkStyle == 2 && !_viewModel.InkTool.PressureEnabled);
         _viewModel.InkTool.DrawingAttributes.IgnorePressure = ignorePressure;   // 放循环前：ApplyCurrentColor 以 Clone 重建，克隆链继承
+        EnsurePageCanvasRegistry();   // 列表可能被换文档 Reset 清空：先按视觉树补齐，避免新画布不参与武装/多指
         foreach (var canvas in _pageInkCanvases)
         {
             if (canvas is not PageInkCanvas pageCanvas)
@@ -2351,10 +2457,25 @@ public partial class MainWindow : Window
     /// 回放门在最顶（CodeInput 等价，必须在批处理分支之前）；面积擦平铺累加器；绘制逐事件提交；墨迹纠正合成单条历史。</summary>
     private void PageStrokes_StrokesChanged(object? sender, StrokeCollectionChangedEventArgs e)
     {
-        if (sender is not StrokeCollection strokes || !_trackedStrokePages.ContainsKey(strokes))
+        if (sender is not StrokeCollection strokes)
             return;
+        // 画布注册/跟踪可能因换文档 Reset、Loaded 早于 DataContext 而缺失：按集合反查所属画布补跟踪，
+        // 否则这里早退 → 不标脏 → 既不进侧车库，也不参与保存盘点。
+        if (!_trackedStrokePages.TryGetValue(strokes, out int changedPage))
+        {
+            changedPage = -1;
+            foreach (var canvas in _pageInkCanvases)
+            {
+                if (!ReferenceEquals(canvas.Strokes, strokes) || canvas.DataContext is not PageModel owner)
+                    continue;
+                TrackStrokeCollection(owner);
+                changedPage = owner.PageIndex;
+                break;
+            }
+            if (changedPage < 0)
+                return;
+        }
         // 抬笔/擦除/纠正/撤销回放全部标脏（置于回放门之前，去抖吸收中间态；D3）
-        int changedPage = _trackedStrokePages[strokes];
         if (e.Added.Count > 0 && _inkDiagLogBudget > 0)
         {
             _inkDiagLogBudget--;
@@ -2381,7 +2502,7 @@ public partial class MainWindow : Window
             stroke.StylusPointsReplaced += Stroke_StylusPointsReplaced;
             stroke.DrawingAttributesChanged += Stroke_DrawingAttributesChanged;
             StrokeInitialHistory[stroke] = stroke.StylusPoints.Clone();
-            _strokePage[stroke] = _trackedStrokePages[strokes];
+            _strokePage[stroke] = changedPage;
         }
         if (_currentCommitType == CommitReason.CodeInput || _currentCommitType == CommitReason.ShapeDrawing)
             return;   // 画板 L228 等价：回放门 + 形状预览门
@@ -2552,6 +2673,8 @@ public partial class MainWindow : Window
 
             Board.LoadPersistedBoard(data.BoardSlots, data.ViewState);
             Board.ApplyDocumentMenuState(data.ViewState);   // 画板菜单记忆回读（调色盘/手势/图形置顶）
+            // 橡皮只有一套真源（PDF 设置）：文档打开后把画板侧强制对齐，避免旧文档视图状态带回不同档位
+            Board.ApplyEraserSettingsFromPdf(_viewModel.Settings.DefaultPdfEraserSize, _viewModel.InkTool.IsStrokeEraser);
         }
         catch (Exception ex)
         {
@@ -2643,10 +2766,17 @@ public partial class MainWindow : Window
         var (_, bt) = Board.GetBoardPageState();
         store.TrimBoardSlots(bt);   // 清陈旧槽位（任务链排在 SaveViewState 之后，D9）
 
-        // ② 去抖窗口内未及写入的墨迹（画布此刻即最终态）
-        foreach (var page in _dirtyPdfPages)
-            if (page >= 0 && page < _viewModel.Pages.Count)
-                store.SavePage(page, _viewModel.Pages[page].Strokes);
+        // ② 关闭前把在绘湿墨强制落进 Strokes，再全量保存所有有墨的页——不只信 _dirtyPdfPages：
+        //    换文档 Reset / Loaded 早于 DataContext 都可能漏标脏，只存脏页会让"下次打开墨迹没了"。
+        EnsurePageCanvasRegistry();
+        foreach (var canvas in EnumerateAllPageCanvases())
+            canvas.CommitPendingForSave();
+        for (int page = 0; page < _viewModel.Pages.Count; page++)
+        {
+            var strokes = _viewModel.Pages[page].Strokes;
+            if (_dirtyPdfPages.Contains(page) || strokes.Count > 0)
+                store.SavePage(page, strokes);
+        }
         _dirtyPdfPages.Clear();
         _dirtyBoardInk = false;
         Board.PersistCurrentSlot();   // 画板模式中直接关闭窗口的兜底（内部判 currentMode==1）
