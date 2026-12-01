@@ -132,6 +132,15 @@ public partial class MainWindow
             return _viewModel.Pages[tracked];
         if (canvas.DataContext is PageModel stale && stale.PageIndex >= 0 && stale.PageIndex < _viewModel.Pages.Count)
             return _viewModel.Pages[stale.PageIndex];
+        // 最后兜底：从外层 ContentPresenter 找页模型（DataContext 为 null 时画布仍能归页保存）
+        var ancestor = FindPageModelAncestor(canvas);
+        if (ancestor != null)
+        {
+            if (_viewModel.Pages.Contains(ancestor))
+                return ancestor;
+            if (ancestor.PageIndex >= 0 && ancestor.PageIndex < _viewModel.Pages.Count)
+                return _viewModel.Pages[ancestor.PageIndex];
+        }
         return null;
     }
 

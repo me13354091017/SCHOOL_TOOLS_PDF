@@ -1504,6 +1504,19 @@ public partial class MainWindow : Window
         _viewModel.UpdateVisiblePages(_pdfScrollViewer.VerticalOffset, _pdfScrollViewer.ViewportHeight);
     }
 
+    /// <summary>向上找承载 PageModel 的 ContentPresenter（页面墨迹层 DataContext 丢失时的兜底）。</summary>
+    private static PageModel? FindPageModelAncestor(DependencyObject start)
+    {
+        var current = start;
+        while (current != null)
+        {
+            if (current is ContentPresenter presenter && presenter.Content is PageModel page)
+                return page;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
     private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
     {
         var count = VisualTreeHelper.GetChildrenCount(parent);
@@ -1555,6 +1568,14 @@ public partial class MainWindow : Window
         if (sender is not InkCanvas inkCanvas)
             return;
         var page = inkCanvas.DataContext as PageModel;
+        if (page == null)
+        {
+            // 兜底：页面墨迹层的 ContentControl 若 Content 为空，模板内 DataContext 会是 null；
+            // 从外层 ItemsControl 的 ContentPresenter 找回 PageModel 并补给画布，让 Strokes 绑定恢复。
+            page = FindPageModelAncestor(inkCanvas);
+            if (page != null)
+                inkCanvas.DataContext = page;
+        }
         if (page != null)
             TrackStrokeCollection(page);
         bool firstLoad = !_pageInkCanvases.Contains(inkCanvas);
