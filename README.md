@@ -2,7 +2,7 @@
 
 面向课堂讲授与教学资料批注的 Windows PDF 应用——阅读、手写、标注在同一套工作流里完成，讲解时的圈画、公式推演与图形示意不必再切换到另一款白板工具。
 
-当前版本 **v0.1.46（墨迹保存根因修复）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
+当前版本 **v0.1.47（拖动浮动栏防穿透）** ｜ Windows 10 19041+ ｜ .NET 10 ｜ WPF + PDFium + WinRT Ink
 
 ## 功能
 
@@ -41,6 +41,7 @@
 
 | 版本 | 内容 |
 | --- | --- |
+| **v0.1.47** | 【浮动栏】拖动浮动栏（尤其是右侧九点拖动块）时，激光笔会同时命中页面、边拖边出光；现在把拖动块纳入栏体输入区，并在拖动期间整笔丢弃页面墨迹与激光输入，按下拖动块还会立即收掉已有光轨 |
 | **v0.1.46** | 【批注】修复页面墨迹层根因：`ContentControl` 未绑定 `Content`，模板内 `DataContext` 为 null，`Strokes="{Binding Strokes}"` 全部失效——笔迹只写进 InkCanvas 自己的集合，页模型始终 0，保存必然「没有批注」。现已绑定 `Content="{Binding}"`，并加 `ContentPresenter` 祖先兜底归页；0.1.45 的补登记/补收笔保留作双保险 |
 | **v0.1.45** | 【批注】保存/关闭前按视觉树补登记页面画布，把仍在湿墨叠加层里的自绘笔画强制落进 Strokes，并在关闭时全量保存所有有墨页——修复「刚写的墨迹保存却说没有」；【画板】保存前提示画板笔数，PDF 页无批注时明确告知「已保存在画板，下次打开仍在」；【橡皮擦】PDF 与画板共用同一档粗细/同一面积擦·墨迹擦模式，任一侧调整即时同步，形状与光标统一为黑板擦 |
 | **v0.1.44** | 【批注】保存时输出完整墨迹盘点（是否打开 PDF / 页数 / 画布数 / 页模型笔画 / 脏页 / 存储状态），每次落笔与页面画布装载也记日志；未打开 PDF 时点保存改为明确提示，不再说「没有待保存的批注」 |
@@ -78,7 +79,7 @@
 
 ## 下载
 
-- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.46/SCHOOL_TOOLS_PDF_x64_setup.exe)
+- 安装包：[SCHOOL_TOOLS_PDF_x64_setup.exe](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v0.1.47/SCHOOL_TOOLS_PDF_x64_setup.exe)
 
 ## 仓库结构
 

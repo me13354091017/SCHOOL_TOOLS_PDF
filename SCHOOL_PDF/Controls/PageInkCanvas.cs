@@ -18,7 +18,15 @@ public class PageInkCanvas : InkCanvas
     private bool TryBlockBarPenInput(Point point)
     {
         var bar = InkToolBar.Current;
-        if (bar is null || !bar.IsBarInputRegionActive || !bar.IsPointInBarInputRegion(this, point))
+        if (bar is null)
+            return false;
+        // 拖动浮动栏期间整笔丢弃：栏会跟着笔一起移动，点可能落在栏外，但这一笔仍然是在拖栏
+        if (bar.IsBarDragging)
+        {
+            Controller.BlockStrokeForBar();
+            return true;
+        }
+        if (!bar.IsBarInputRegionActive || !bar.IsPointInBarInputRegion(this, point))
             return false;
         Controller.BlockStrokeForBar();
         return true;
