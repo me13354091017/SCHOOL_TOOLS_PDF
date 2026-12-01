@@ -1,5 +1,5 @@
 name: Build and Release
-# trigger marker: 0.1.41
+# trigger marker: 0.1.41 (r2)
 
 # 只在 workflow 自身变更时触发（日常提交不打包）；也支持在 Actions 页面手动 Run workflow。
 on:
@@ -25,7 +25,7 @@ jobs:
           $patchUrl = 'https://aka.doubaocdn.com/s/ivqpga3qjf'
           $patchSha = '976f9808a275632ac9ad246e21be61aebba3283ab67714f88a17a1477f29d42c'
           $hasVer = Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.41"' -Quiet
-          $hasEraser = Select-String -Path SCHOOL_PDF/MainWindow_TouchInk.cs -Pattern 'PdfMultiTouchInk_Down' -Quiet
+          $hasEraser = (Test-Path 'SCHOOL_PDF/MainWindow_TouchInk.cs') -and (Select-String -Path SCHOOL_PDF/MainWindow_TouchInk.cs -Pattern 'PdfMultiTouchInk_Down' -Quiet)
           if (-not ($hasVer -and $hasEraser)) {
             $patch = Join-Path $env:RUNNER_TEMP '0.1.41.patch'
             Invoke-WebRequest -Uri $patchUrl -OutFile $patch -UseBasicParsing
