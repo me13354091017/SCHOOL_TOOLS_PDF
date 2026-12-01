@@ -186,6 +186,9 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
     /// 避免打开文档回填历史墨迹（无指针悬停）时误删浮动栏下方原有的批注。</summary>
     internal bool IsPointerOverBarBody => BorderFloatingBarMainControls.IsMouseOver || FloatingBarHandle.IsMouseOver;
 
+    /// <summary>正在拖动浮动栏。拖动期间所有墨迹/激光输入都必须丢弃，避免笔一边拖栏一边画到页面上。</summary>
+    internal bool IsBarDragging => _barDragging;
+
     /// <summary>栏体是否处于可交互可见状态（隐藏/加载期不做墨迹丢弃判定）。</summary>
     internal bool IsBarInputRegionActive =>
         IsVisible && BorderFloatingBarMainControls.IsVisible &&
@@ -444,6 +447,9 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
             return;
         _barDragging = true;
         _barMoved = false;
+        // 拖栏立即收掉激光：即使按下前已经有一点光轨，也不能跟着拖动继续画
+        LaserLayer.Hover(null);
+        LaserLayer.Clear();
         _barDragStart = e.GetPosition(this);
         _barDragRight0 = _placementRightMargin;
         _barDragBottom0 = _placementBottomMargin;

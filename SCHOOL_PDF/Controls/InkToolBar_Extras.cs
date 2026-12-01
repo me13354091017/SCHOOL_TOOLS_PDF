@@ -146,22 +146,11 @@ public partial class InkToolBar
     {
         if (Vm?.InkTool.IsLaserOn != true)
             return false;
-        // 点在墨迹栏本体上不画（那是按钮操作）
-        var bar = BorderFloatingBarMainControls;
-        if (bar is { IsVisible: true } && bar.ActualWidth > 4)
-        {
-            try
-            {
-                var p = LaserLayer.TranslatePoint(pointInLayer, bar);
-                if (new Rect(0, 0, bar.ActualWidth, bar.ActualHeight).Contains(p))
-                    return false;
-            }
-            catch
-            {
-                // 变换失败按"可画"处理
-            }
-        }
-        return true;
+        // 拖动浮动栏期间不出光：笔正按在拖动块上移动，不能同时给页面画激光
+        if (_barDragging)
+            return false;
+        // 栏体与右侧独立拖动块都算输入区；以前只判栏体，拖右侧九点块会在页面上漏出激光
+        return !IsPointInBarInputRegion(LaserLayer, pointInLayer);
     }
 
     private void LaserWindowMouseDown(object sender, MouseButtonEventArgs e)

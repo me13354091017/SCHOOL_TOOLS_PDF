@@ -33,6 +33,8 @@ public partial class MainWindow
     {
         if (!IsTouchInkActive)
             return;
+        if (InkToolBar.Current?.IsBarDragging == true)
+            return;
         int touchId = e.TouchDevice.Id;
         if (_touchInkSessions.ContainsKey(touchId))
             return;
@@ -56,6 +58,12 @@ public partial class MainWindow
     {
         if (_touchInkSessions.Count == 0)
             return;
+        // 另一根手指开始拖浮动栏：立即中断在绘笔迹，避免拖栏的同时继续往页面写字
+        if (InkToolBar.Current?.IsBarDragging == true)
+        {
+            AbortTouchInkSessions();
+            return;
+        }
         if (!_touchInkSessions.TryGetValue(e.TouchDevice.Id, out var session))
             return;
         var touchPoint = e.TouchDevice.GetTouchPoint(session.Canvas);
