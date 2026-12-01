@@ -64,6 +64,7 @@ public sealed class LaserPointerOverlay : FrameworkElement
     private readonly Brush[,,] _particleBrushes = new Brush[4, 4, 5];
 
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _hoverIdleTimer;   // 悬停光点静止一会儿就收掉，避免"写完停在那里留一颗红点"
     private Trail? _current;
     private bool _active;
     private Point? _hover;
@@ -83,6 +84,16 @@ public sealed class LaserPointerOverlay : FrameworkElement
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         _timer.Start();   // 兜底：极端情况下 Rendering 不触发时把过期轨迹清掉
         _timer.Tick += (_, _) => { if (_active) InvalidateVisual(); };
+        _hoverIdleTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(700) };
+        _hoverIdleTimer.Tick += (_, _) =>
+        {
+            _hoverIdleTimer.Stop();
+            if (_hover is null)
+                return;
+            _hover = null;
+            _hoverDirty = true;
+            InvalidateVisual();
+        };
     }
 
     /// <summary>激光外观：颜色 + 实心直径（DIP，默认 5，随墨迹菜单「粗细」变化）。</summary>
@@ -208,6 +219,15 @@ public sealed class LaserPointerOverlay : FrameworkElement
             return;   // 位置没动不重绘（静止光点不占帧）
         _hover = point;
         _hoverDirty = true;
+        if (point.HasValue)
+        {
+            _hoverIdleTimer.Stop();
+            _hoverIdleTimer.Start();
+        }
+        else
+        {
+            _hoverIdleTimer.Stop();
+        }
     }
 
     public void Begin(Point point)
@@ -272,7 +292,11 @@ public sealed class LaserPointerOverlay : FrameworkElement
         _hoverDirty = true;
         if (_current is not null)
         {
-            _current.EndSeconds = NowSeconds();
+            // 点按（只有一个采样点）不留任何光斑：这种"点"没有轨迹可看，留着就是一颗红点
+            if (_current.Points.Count <= 1)
+                _trails.Remove(_current);
+            else
+                _current.EndSeconds = NowSeconds();
             _current = null;
         }
         InvalidateVisual();

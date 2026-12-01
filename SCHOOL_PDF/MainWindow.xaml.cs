@@ -350,6 +350,13 @@ public partial class MainWindow : Window
             new EventHandler<TouchEventArgs>(PdfView_PreviewTouchMove), true);
         PagesScrollViewer.AddHandler(UIElement.PreviewTouchUpEvent,
             new EventHandler<TouchEventArgs>(PdfView_PreviewTouchUp), true);
+        // 多指书写：WPF 触摸只提升一路 stylus，必须自己按触点分发才能多指同时落墨。
+        PagesScrollViewer.AddHandler(UIElement.PreviewTouchDownEvent,
+            new EventHandler<TouchEventArgs>(PdfMultiTouchInk_Down), true);
+        PagesScrollViewer.AddHandler(UIElement.PreviewTouchMoveEvent,
+            new EventHandler<TouchEventArgs>(PdfMultiTouchInk_Move), true);
+        PagesScrollViewer.AddHandler(UIElement.PreviewTouchUpEvent,
+            new EventHandler<TouchEventArgs>(PdfMultiTouchInk_Up), true);
         // 暂停触摸透明光标接管（TouchCursorHider）：先恢复默认光标，待问题修复后取消注释。
         // 触摸兜底：部分设备触摸不提升为鼠标消息，按下即接管光标（橡皮/画笔光标开关的保留判定在此内部处理）
         //AddHandler(UIElement.PreviewTouchDownEvent,
@@ -1688,6 +1695,10 @@ public partial class MainWindow : Window
     /// 失去武装时控制器会立即中断当前笔画并清空叠加层，避免模式切换残留湿墨。</summary>
     private void RefreshTimePressureArmed()
     {
+        // 多指书写靠 Touch 自绘，进/出该模式时清理残留会话，并让 ScrollViewer 让开触摸（否则手势先吞掉触点）
+        if (!IsTouchInkActive)
+            AbortTouchInkSessions();
+        ApplyManipulationGate();
         // 形状手绘模式下必须解除武装：形状模式 ActiveTool 仍是 Pen，插件会在笔线程继续采集并绘制湿墨叠加层，
         // 表现为"绘制几何时墨迹线与图形同时出现"，抬笔/下次输入才随 AbortStroke 清空（"墨迹线消失"）。
         bool armed = _viewModel.InkTool.InkStyle == 3
@@ -1723,6 +1734,19 @@ public partial class MainWindow : Window
             pageCanvas.Controller.SelfDrawAllDevices = multiFinger;
             ApplySelfDrawEditingMode(pageCanvas, multiFinger);
             pageCanvas.DefaultDrawingAttributes.IgnorePressure = ignorePressure;   // 各页共享 VM DA 实例，幂等直改（对齐 ApplyEraserShapeForMode 写法）
+        }
+    }
+
+    /// <summary>多指书写自绘期间别让 ScrollViewer/画布的手势抢触点；选择工具自己也要求关手势，两者取交集。</summary>
+    private void ApplyManipulationGate()
+    {
+        bool allow = !IsTouchInkActive && _viewModel.InkTool.ActiveTool != InkToolMode.Select;
+        if (PagesScrollViewer.IsManipulationEnabled != allow)
+            PagesScrollViewer.IsManipulationEnabled = allow;
+        foreach (var canvas in _pageInkCanvases)
+        {
+            if (canvas.IsManipulationEnabled != allow)
+                canvas.IsManipulationEnabled = allow;
         }
     }
 
@@ -1762,12 +1786,6 @@ public partial class MainWindow : Window
             return;
         }
         double size = _viewModel.InkTool.EraserSize / _viewModel.DisplayScale;
-        if (_viewModel.InkTool.IsCircleEraser)
-        {
-            foreach (var canvas in _pageInkCanvases)
-                canvas.EraserShape = new EllipseStylusShape(size, size);
-            return;
-        }
         foreach (var canvas in _pageInkCanvases)
             canvas.EraserShape = new RectangleStylusShape(size, InkCircleCursor.EraserBoardHeight(size));
     }
@@ -1795,7 +1813,7 @@ public partial class MainWindow : Window
         // 落入下方 else 还原 XAML 默认（Cursor="Pen" + ForceCursor=false，与 ICA 擦除模式配置一致）
         bool palmErasing = _palmEraseCanvases.Count > 0;
         bool customEraser = palmErasing || (tool == InkToolMode.Eraser && !_viewModel.InkTool.IsStrokeEraser);
-        bool circleEraser = customEraser && !palmErasing && _viewModel.InkTool.IsCircleEraser;
+        bool circleEraser = false;   // PDF 橡皮统一黑板擦（与画板同款），不再提供圆形
         double w, h;
         bool isRect = false;
         double rotateDeg = 0;
@@ -2548,8 +2566,7 @@ public partial class MainWindow : Window
             ["pdf_ink_alpha"] = s.InkAlpha.ToString(CultureInfo.InvariantCulture),
             ["pdf_palette_light"] = s.UseLightThemeColor ? "1" : "0",
             ["pdf_multi_finger"] = s.IsMultiFingerInkEnabled ? "1" : "0",
-            ["pdf_eraser_preset"] = _viewModel.InkTool.EraserSizePreset.ToString(CultureInfo.InvariantCulture),
-            ["pdf_eraser_shape"] = _viewModel.InkTool.IsCircleEraser ? "0" : "1",
+            ["pdf_eraser_size"] = ((int)Math.Round(InkToolViewModel.SliderFromEraserSize(_viewModel.InkTool.EraserSize))).ToString(CultureInfo.InvariantCulture),
             ["pdf_eraser_bystroke"] = s.EraserModeByStrokeSetting ? "1" : "0",
             ["pdf_shape_pinned"] = InkBar.ShapePanelPinned ? "1" : "0",
             ["pdf_thumbnail_open"] = _viewModel.IsThumbnailPanelVisible ? "1" : "0",

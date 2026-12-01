@@ -868,42 +868,27 @@
                                                             OnContent=""
                                                             Toggled="ToggleSwitchNibMode_Toggled" />
                                                     </ikw:SimpleStackPanel>
-                                                    <!--  大小行（照 ICC-CE：五档 很小/小/中/大/很大，档位换算出擦除宽度）  -->
+                                                    <!--  粗细行（与画板橡皮同款：范围 1-30，实际 EraserSize=15+3.5x）  -->
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto" />
                                                             <ColumnDefinition />
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Text="大小" />
-                                                        <ComboBox x:Name="EraserSizeCombo"
-                                                            Grid.Column="1"
-                                                            Margin="10,0,0,0"
-                                                            HorizontalAlignment="Stretch"
-                                                            SelectedIndex="2"
-                                                            SelectionChanged="EraserSizeCombo_SelectionChanged">
-                                                            <ComboBoxItem Content="很小" />
-                                                            <ComboBoxItem Content="小" />
-                                                            <ComboBoxItem Content="中" />
-                                                            <ComboBoxItem Content="大" />
-                                                            <ComboBoxItem Content="很大" />
-                                                        </ComboBox>
-                                                    </Grid>
-                                                    <!--  形状行（照 ICC-CE：圆形 / 黑板擦两种橡皮）  -->
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto" />
-                                                            <ColumnDefinition />
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Text="形状" />
-                                                        <ComboBox x:Name="EraserShapeCombo"
+                                                        <TextBlock FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Text="粗细" />
+                                                        <Slider x:Name="EraserSizeSlider"
                                                             Grid.Column="1"
                                                             Margin="10,0,0,0"
-                                                            HorizontalAlignment="Stretch"
-                                                            SelectedIndex="1"
-                                                            SelectionChanged="EraserShapeCombo_SelectionChanged">
-                                                            <ComboBoxItem Content="圆形" />
-                                                            <ComboBoxItem Content="黑板擦" />
-                                                        </ComboBox>
+                                                            IsMoveToPointEnabled="True"
+                                                            IsSnapToTickEnabled="True"
+                                                            Maximum="30"
+                                                            Minimum="1"
+                                                            TickFrequency="1"
+                                                            TickPlacement="None"
+                                                            Value="10"
+                                                            ValueChanged="EraserSizeSlider_ValueChanged"
+                                                            VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="14" Foreground="{DynamicResource FloatBarForeground}" Text="{Binding Value, ElementName=EraserSizeSlider, Mode=OneWay}" />
                                                     </Grid>
                                                     <!--  智能擦（仿 Inkeys）：擦到多半就整笔清掉，不留下细碎残段  -->
                                                     <ikw:SimpleStackPanel HorizontalAlignment="Center" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">
