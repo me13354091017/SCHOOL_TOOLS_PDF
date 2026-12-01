@@ -1,5 +1,5 @@
 name: Build and Release
-# trigger marker: 0.1.43
+# trigger marker: 0.1.44
 
 # 只在 workflow 自身变更时触发（日常提交不打包）；也支持在 Actions 页面手动 Run workflow。
 on:
@@ -18,24 +18,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Ensure 0.1.43 source
+      - name: Ensure 0.1.44 source
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $patchUrl = 'https://aka.doubaocdn.com/s/FMjTuxVke1'
-          $patchSha = '42030c823426c6b08c853998ffbacb55205a1734ad6e605993f050ffbb1322b0'
-          $hasVer = Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.43"' -Quiet
-          $hasSaveFix = (Test-Path 'SCHOOL_PDF/MainWindow_SavePdf.cs') -and (Select-String -Path SCHOOL_PDF/MainWindow_SavePdf.cs -Pattern 'FinalizeAllForSave' -Quiet)
+          $patchUrl = 'https://aka.doubaocdn.com/s/XB39aXARYW'
+          $patchSha = 'd02d6b85c3dc9463673d4389aae4a7774b55fb9062201cc3986c77dca83a78d9'
+          $hasVer = Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.44"' -Quiet
+          $hasSaveFix = (Test-Path 'SCHOOL_PDF/MainWindow_SavePdf.cs') -and (Select-String -Path SCHOOL_PDF/MainWindow_SavePdf.cs -Pattern 'HasPdf=' -Quiet)
           if (-not ($hasVer -and $hasSaveFix)) {
-            $patch = Join-Path $env:RUNNER_TEMP '0.1.43.patch'
+            $patch = Join-Path $env:RUNNER_TEMP '0.1.44.patch'
             Invoke-WebRequest -Uri $patchUrl -OutFile $patch -UseBasicParsing
             $hash = (Get-FileHash -Path $patch -Algorithm SHA256).Hash.ToLower()
             if ($hash -ne $patchSha) { throw "补丁哈希不匹配：$hash" }
             git apply --ignore-whitespace --whitespace=nowarn $patch
-            if ($LASTEXITCODE -ne 0) { throw 'git apply 0.1.43 失败' }
+            if ($LASTEXITCODE -ne 0) { throw 'git apply 0.1.44 失败' }
           }
-          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.43"' -Quiet)) { throw '0.1.43 版本号没生效' }
-          if (-not (Select-String -Path SCHOOL_PDF/MainWindow_SavePdf.cs -Pattern 'FinalizeAllForSave' -Quiet)) { throw '保存前清场没生效' }
+          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.44"' -Quiet)) { throw '0.1.44 版本号没生效' }
+          if (-not (Select-String -Path SCHOOL_PDF/MainWindow_SavePdf.cs -Pattern 'HasPdf=' -Quiet)) { throw '墨迹盘点诊断没生效' }
           git status --short
 
       - uses: actions/setup-dotnet@v4
@@ -57,7 +57,7 @@ jobs:
           git config user.name "school-tools-bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A -- . ':(exclude)SCHOOL_PDF/dist'
-          git commit -m "fix: 0.1.43 墨迹保存修复（僵死会话补收笔）"
+          git commit -m "chore: 0.1.44 墨迹保存诊断日志"
           if ($LASTEXITCODE -eq 0) { git push }
 
       - name: Replace GitHub Release
@@ -65,8 +65,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v0.1.43 --yes --cleanup-tag 2>$null
-          git push origin :refs/tags/v0.1.43 2>$null
-          gh release create v0.1.43 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
-            --title "v0.1.43 墨迹保存修复" `
-            --notes-file ".github/release-notes-0.1.43.md"
+          gh release delete v0.1.44 --yes --cleanup-tag 2>$null
+          git push origin :refs/tags/v0.1.44 2>$null
+          gh release create v0.1.44 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
+            --title "v0.1.44 墨迹保存定位" `
+            --notes-file ".github/release-notes-0.1.44.md"
