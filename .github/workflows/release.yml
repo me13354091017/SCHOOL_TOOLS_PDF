@@ -1,5 +1,5 @@
 name: Build and Release
-# trigger marker: 0.1.47
+# trigger marker: 0.1.47b
 
 # 只在 workflow 自身变更时触发（日常提交不打包）；也支持在 Actions 页面手动 Run workflow。
 on:
@@ -22,8 +22,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $patchUrl = 'https://aka.doubaocdn.com/s/TO9qSwSiNK'
-          $patchSha = '53d886fb5e3ecb3caa7c5b8bfc5a82d5bfc4bb018e4b52a1835883ee48ee6331'
+          $patchUrl = 'https://aka.doubaocdn.com/s/HghNabQNE7'
+          $patchSha = 'd795a37cb5271715af614a0400cedfade7ec5076b78aa0cdd27ba058371f542e'
           $hasVer = Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "0.1.47"' -Quiet
           $hasFix = (Test-Path 'SCHOOL_PDF/Controls/PageInkCanvas.cs') -and (Select-String -Path SCHOOL_PDF/Controls/PageInkCanvas.cs -Pattern 'IsBarDragging' -Quiet)
           if (-not ($hasVer -and $hasFix)) {
