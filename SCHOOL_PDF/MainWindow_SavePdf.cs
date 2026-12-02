@@ -62,7 +62,7 @@ public partial class MainWindow
 
     /// <summary>保存前清场：先让每页把还在绘的会话补收笔，再把画布上多出来的笔画并回页模型，
     /// 避免「屏幕上明明有墨、保存却说没有待保存的批注」。</summary>
-    private void PrepareInkForSave()
+    internal void PrepareInkForSave()
     {
         // 列表可能被换文档 Reset 清空、或 Loaded 早于 DataContext 而漏登记：先按视觉树补齐，再盘点。
         EnsurePageCanvasRegistry();
