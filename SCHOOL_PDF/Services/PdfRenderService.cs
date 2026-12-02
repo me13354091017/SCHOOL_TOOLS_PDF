@@ -350,6 +350,19 @@ public sealed class PdfRenderService : IDisposable
         }
     }
 
+    /// <summary>页原生尺寸（PDF pt，1/72 英寸），打印按它算纸张上的实际大小。
+    /// 只读文档，不渲染；调用方不能持有 PdfiumLock。</summary>
+    public (double WidthPoints, double HeightPoints) GetPageSizePoints(int pageIndex)
+    {
+        lock (PdfiumInterop.PdfiumLock)
+        {
+            var doc = _doc;
+            if (doc == IntPtr.Zero)
+                throw new InvalidOperationException("文档未打开");
+            return GetPageSizeCachedLocked(doc, pageIndex);
+        }
+    }
+
     /// <summary>一次持锁批量取所有页的两种槽位尺寸（页面宽 / 缩略图宽）。
     /// 原打开流程分两圈、每页各拿一次 PdfiumLock；几百页文档光锁开销就是上千次。
     /// 尺寸走 FPDF_GetPageSizeByIndexF（不构造页面对象），这里只是把它收进一次锁内。</summary>

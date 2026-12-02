@@ -1,8 +1,6 @@
 # SCHOOL_TOOLS_PDF
 
 > 面向课堂的 Windows PDF 批注与打印工具：打开讲义、手写圈画、激光指示、保存批注、直接打印，一套工作流完成。
->
-> 当前 v1.0.0 正在验收测试：测试包不创建 Release；验收通过后再发布安装包与更新公告。
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D4)
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4)
@@ -42,7 +40,7 @@ SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 PDF 课堂工具。�
 
 ### 打印（v1.0.0 新增）
 
-- 打印预览：打印前先看当前页，支持前后翻页检查
+- 打印预览：打印前先看当前页，支持前后翻页按钮、鼠标滚轮、`PageUp` / `PageDown` 翻页检查
 - 打印机选择、全部页 / 当前页 / 自定义页码范围（`1-3,5,8-10`）
 - 打印份数 1–999
 - 自动 / 纵向 / 横向

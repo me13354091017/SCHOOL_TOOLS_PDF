@@ -85,6 +85,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ObservableCollection<PageModel> Pages { get; } = new();
     public ObservableCollection<ThumbnailModel> Thumbnails { get; } = new();
 
+    /// <summary>打印窗口按页取原始 PDF 尺寸与高分辨率位图；只读，不转移所有权。</summary>
+    internal PdfRenderService PdfRender => _pdf;
+
     /// <summary>墨迹批注工具状态 + 全局撤销栈（GetPageStrokes 由构造器注入）。</summary>
     public InkToolViewModel InkTool { get; } = new();
 

@@ -231,8 +231,14 @@
 
     </Window.Resources>
 
+    <!-- 打印入口：Ctrl+P / 文件菜单 / 工具栏共用同一预览窗口 -->
+    <Window.CommandBindings>
+        <CommandBinding Command="ApplicationCommands.Print" Executed="PrintCommand_Executed"/>
+    </Window.CommandBindings>
+
     <!-- 墨迹撤销/重做快捷键：Ctrl+Z 撤销，Ctrl+Y 重做（工具栏仅 4 按钮，重做无按钮） -->
     <Window.InputBindings>
+        <KeyBinding Command="ApplicationCommands.Print" Key="P" Modifiers="Control"/>
         <KeyBinding Command="{Binding InkTool.UndoCommand}" Key="Z" Modifiers="Control"/>
         <KeyBinding Command="{Binding InkTool.RedoCommand}" Key="Y" Modifiers="Control"/>
     </Window.InputBindings>
@@ -291,6 +297,11 @@
                                     <ic:FluentIcon Icon="Document" IconVariant="Regular" FontSize="24"/>
                                 </MenuItem.Icon>
                             </MenuItem>
+                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="打印（Ctrl+P）" Click="PrintPdf_Click">
+                                <MenuItem.Icon>
+                                    <ic:FluentIcon Icon="Print" IconVariant="Regular" FontSize="24"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
                             <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 UInk 墨迹（1.0 / 1.1）" Click="SaveAsUInk_Click">
                                 <MenuItem.Icon>
                                     <ic:FluentIcon Icon="DocumentAdd" IconVariant="Regular" FontSize="24"/>
@@ -321,6 +332,12 @@
                     <Button Style="{StaticResource IconButton}" Click="SaveAnnotationsToPdf_Click" ToolTip="保存到原 PDF">
                         <Grid Width="32" Height="32">
                             <ic:FluentIcon Icon="Save" IconVariant="Regular" FontSize="24"
+                                           Foreground="{DynamicResource ToolbarForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Button>
+                    <Button Style="{StaticResource IconButton}" Click="PrintPdf_Click" ToolTip="打印（Ctrl+P）">
+                        <Grid Width="32" Height="32">
+                            <ic:FluentIcon Icon="Print" IconVariant="Regular" FontSize="24"
                                            Foreground="{DynamicResource ToolbarForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Grid>
                     </Button>
