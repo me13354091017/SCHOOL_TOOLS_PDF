@@ -59,19 +59,20 @@ jobs:
         run: |
           python -m pip install --quiet pillow
           $py = Join-Path $env:RUNNER_TEMP 'make_sample.py'
-          @'
-import sys
-from PIL import Image, ImageDraw, ImageFont
-img = Image.new("RGB", (1240, 1754), "white")
-draw = ImageDraw.Draw(img)
-font = ImageFont.truetype(r"C:\Windows\Fonts\msyh.ttc", 56)
-lines = ["大连教育学院附属高级中学", "SCHOOL_TOOLS PDF 1.1.0", "OCR 与文档导出自检", "第一行 中文识别测试", "Second line English OCR test", "语文 数学 英语", "2026 年 12 月 3 日"]
-y = 180
-for line in lines:
-    draw.text((120, y), line, fill="black", font=font)
-    y += 110
-img.save(sys.argv[1], "PDF", resolution=150)
-'@ | Set-Content -Encoding UTF8 $py
+          $lines = @(
+            'import sys',
+            'from PIL import Image, ImageDraw, ImageFont',
+            'img = Image.new("RGB", (1240, 1754), "white")',
+            'draw = ImageDraw.Draw(img)',
+            'font = ImageFont.truetype(r"C:\Windows\Fonts\msyh.ttc", 56)',
+            'lines = ["大连教育学院附属高级中学", "SCHOOL_TOOLS PDF 1.1.0", "OCR 与文档导出自检", "第一行 中文识别测试", "Second line English OCR test", "语文 数学 英语", "2026 年 12 月 3 日"]',
+            'y = 180',
+            'for line in lines:',
+            '    draw.text((120, y), line, fill="black", font=font)',
+            '    y += 110',
+            'img.save(sys.argv[1], "PDF", resolution=150)'
+          )
+          $lines | Set-Content -Encoding UTF8 $py
           python $py "$env:RUNNER_TEMP\sample.pdf"
 
       - name: Run self-test
