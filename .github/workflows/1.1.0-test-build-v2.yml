@@ -22,9 +22,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $patch = Join-Path $env:RUNNER_TEMP '1.1.0-test.patch'
-          Invoke-WebRequest -Uri 'https://aka.doubaocdn.com/s/hFZeq76GRm' -OutFile $patch -UseBasicParsing
+          Invoke-WebRequest -Uri 'https://aka.doubaocdn.com/s/tVAlNwTyLR' -OutFile $patch -UseBasicParsing
           $hash = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne 'cbf4a32b5b40093f3a659bf6bbba5b76086531e5fd56811def1b9274e6527200') { throw "补丁哈希不匹配：$hash" }
+          if ($hash -ne '57c3c48ca1a718cb8fa9b3510dfbc1ea222497d2d57e526e584c0d2bd349a164') { throw "补丁哈希不匹配：$hash" }
           git apply --ignore-whitespace --whitespace=nowarn $patch
           if ($LASTEXITCODE -ne 0) { throw 'git apply 1.1.0 失败' }
           if (-not (Test-Path 'SCHOOL_PDF/Features/Conversion/ConvertExportWindow.xaml')) { throw '转换导出窗口缺失' }
