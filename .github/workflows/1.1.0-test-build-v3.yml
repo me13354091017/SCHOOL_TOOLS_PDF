@@ -67,9 +67,12 @@ jobs:
           $exe = Get-ChildItem -Path 'SCHOOL_PDF/bin/Release' -Filter 'SCHOOL_TOOLS_PDF.exe' -Recurse | Where-Object { $_.FullName -match 'publish' } | Select-Object -First 1
           if (-not $exe) { throw '找不到发布后的 exe' }
           $out = Join-Path $env:RUNNER_TEMP 'selftest'
-          & $exe.FullName '--self-test' "$env:RUNNER_TEMP\sample.pdf" $out
-          $code = $LASTEXITCODE
-          if (Test-Path (Join-Path $out 'self-test.log')) { Get-Content (Join-Path $out 'self-test.log') }
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $proc = Start-Process -FilePath $exe.FullName -ArgumentList @('--self-test', "$env:RUNNER_TEMP\sample.pdf", $out) -PassThru -Wait -NoNewWindow
+          $code = $proc.ExitCode
+          $logFile = Join-Path $out 'self-test.log'
+          if (Test-Path $logFile) { Get-Content $logFile }
+          Write-Host "自检退出码：$code"
           if ($code -ne 0) { throw "自检失败：$code" }
 
       - name: Upload self-test log
