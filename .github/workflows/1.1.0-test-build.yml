@@ -21,9 +21,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $patch = Join-Path $env:RUNNER_TEMP '1.1.0-test.patch'
-          Invoke-WebRequest -Uri 'https://aka.doubaocdn.com/s/15RCP8WfpP' -OutFile $patch -UseBasicParsing
+          Invoke-WebRequest -Uri 'https://aka.doubaocdn.com/s/aVkNInrJ7P' -OutFile $patch -UseBasicParsing
           $hash = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne 'aa9227a2ad464a85bf8409a6393f731c5f2934d32ab76082cfad59f8d8e4e7c7') { throw "补丁哈希不匹配：$hash" }
+          if ($hash -ne '57d447c81b6e8e11692a73f35ce0538f7cd3d951b77d94ecbe7d23a6d73c5b45') { throw "补丁哈希不匹配：$hash" }
           git apply --ignore-whitespace --whitespace=nowarn $patch
           if ($LASTEXITCODE -ne 0) { throw 'git apply 1.1.0 失败' }
           if (-not (Test-Path 'SCHOOL_PDF/Features/Conversion/ConvertExportWindow.xaml')) { throw '转换导出窗口缺失' }
@@ -53,6 +53,45 @@ jobs:
 
       - name: Publish win-x64 (self-contained)
         run: dotnet publish SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj -c Release -r win-x64 --self-contained
+
+      - name: Create OCR sample
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pillow
+          $py = Join-Path $env:RUNNER_TEMP 'make_sample.py'
+          @'
+import sys
+from PIL import Image, ImageDraw, ImageFont
+img = Image.new("RGB", (1240, 1754), "white")
+draw = ImageDraw.Draw(img)
+font = ImageFont.truetype(r"C:\Windows\Fonts\msyh.ttc", 56)
+lines = ["大连教育学院附属高级中学", "SCHOOL_TOOLS PDF 1.1.0", "OCR 与文档导出自检", "第一行 中文识别测试", "Second line English OCR test", "语文 数学 英语", "2026 年 12 月 3 日"]
+y = 180
+for line in lines:
+    draw.text((120, y), line, fill="black", font=font)
+    y += 110
+img.save(sys.argv[1], "PDF", resolution=150)
+'@ | Set-Content -Encoding UTF8 $py
+          python $py "$env:RUNNER_TEMP\sample.pdf"
+
+      - name: Run self-test
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path 'SCHOOL_PDF/bin/Release' -Filter 'SCHOOL_TOOLS_PDF.exe' -Recurse | Where-Object { $_.FullName -match 'publish' } | Select-Object -First 1
+          if (-not $exe) { throw '找不到发布后的 exe' }
+          $out = Join-Path $env:RUNNER_TEMP 'selftest'
+          & $exe.FullName '--self-test' "$env:RUNNER_TEMP\sample.pdf" $out
+          $code = $LASTEXITCODE
+          if (Test-Path (Join-Path $out 'self-test.log')) { Get-Content (Join-Path $out 'self-test.log') }
+          if ($code -ne 0) { throw "自检失败：$code" }
+
+      - name: Upload self-test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-test-log
+          path: ${{ runner.temp }}/selftest
+          if-no-files-found: warn
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
