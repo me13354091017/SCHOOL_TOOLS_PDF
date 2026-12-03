@@ -1,0 +1,94 @@
+name: 1.1.0 Test Build v3
+# 一次性测试构建：从补丁构建 1.1.0 安装包，不创建 Release、不打标签、不改母站公告。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/1.1.0-test-build-v3.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply 1.1.0 patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $patch = Join-Path $env:RUNNER_TEMP '1.1.0-test.patch'
+          Invoke-WebRequest -Uri 'https://aka.doubaocdn.com/s/tVAlNwTyLR' -OutFile $patch -UseBasicParsing
+          $hash = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '57c3c48ca1a718cb8fa9b3510dfbc1ea222497d2d57e526e584c0d2bd349a164') { throw "补丁哈希不匹配：$hash" }
+          git apply --ignore-whitespace --whitespace=nowarn $patch
+          if ($LASTEXITCODE -ne 0) { throw 'git apply 1.1.0 失败' }
+          if (-not (Test-Path 'SCHOOL_PDF/Features/Conversion/ConvertExportWindow.xaml')) { throw '转换导出窗口缺失' }
+
+      - name: Download OCR font and models
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Fonts' | Out-Null
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Ocr' | Out-Null
+          $font = 'SCHOOL_PDF/Resources/Fonts/NotoSansCJKsc-Regular.otf'
+          Invoke-WebRequest -Uri 'https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf' -OutFile $font -UseBasicParsing
+          if ((Get-FileHash $font -Algorithm SHA256).Hash.ToLower() -ne '2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b') { throw '字体哈希不匹配' }
+          $models = @{
+            'eng.traineddata' = '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
+            'chi_sim.traineddata' = 'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730'
+          }
+          foreach ($name in $models.Keys) {
+            $dest = "SCHOOL_PDF/Resources/Ocr/$name"
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/$name" -OutFile $dest -UseBasicParsing
+            if ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -ne $models[$name]) { throw "$name 哈希不匹配" }
+          }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish win-x64 (self-contained)
+        run: dotnet publish SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj -c Release -r win-x64 --self-contained
+
+      - name: Download OCR sample
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf' -OutFile "$env:RUNNER_TEMP\sample.pdf" -UseBasicParsing
+
+      - name: Run self-test
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $exe = Get-ChildItem -Path 'SCHOOL_PDF/bin/Release' -Filter 'SCHOOL_TOOLS_PDF.exe' -Recurse | Where-Object { $_.FullName -match 'publish' } | Select-Object -First 1
+          if (-not $exe) { throw '找不到发布后的 exe' }
+          $out = Join-Path $env:RUNNER_TEMP 'selftest'
+          & $exe.FullName '--self-test' "$env:RUNNER_TEMP\sample.pdf" $out
+          $code = $LASTEXITCODE
+          if (Test-Path (Join-Path $out 'self-test.log')) { Get-Content (Join-Path $out 'self-test.log') }
+          if ($code -ne 0) { throw "自检失败：$code" }
+
+      - name: Upload self-test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-test-log-v3
+          path: ${{ runner.temp }}/selftest
+          if-no-files-found: warn
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Compile installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DArch=x64 /DUseEnglishOnly=1 SCHOOL_PDF\installer.iss'
+
+      - name: Upload test installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: SCHOOL_TOOLS_PDF_1.1.0_test_v3
+          path: SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe
+          if-no-files-found: error
