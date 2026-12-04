@@ -133,10 +133,12 @@ dotnet run --project SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj
 从 v1.1.0 起，STP 的测试版与正式版分开发布：
 
 1. 测试版发布到独立测试仓库 [SCHOOL_TOOLS_PDF_TEST](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST)，只创建 Pre-release，不打主仓库标签。
-2. 测试版保持目标版本号，用 `-beta.1`、`-beta.2` 区分同一版本的多次构建；应用「设置 → 应用更新 → 测试通道」读取测试仓库。
-3. 更新包优先下载到当前用户安装目录 `%LOCALAPPDATA%\Programs\SCHOOL_TOOLS_PDF\Updates`；目录不可写时依次回退到应用目录和用户数据目录。
-4. 用户验收通过后，才在主仓库用同一个目标版本号构建并发布正式 Release。
-5. 发布后同步更新母站 `school_tools` 公告栏与应用内更新说明。
+2. 测试版版本号 = 当前正式版 + 0.0.1：正式版 1.1.0 时，测试版是 `1.1.1-beta.1`；同一版本多次构建用 `-beta.2`、`-beta.3` 递增。验收通过后直接把 `1.1.1` 发成正式版，下一轮测试从 `1.1.2-beta.1` 起。
+3. 安装器版本号支持命令行覆盖：`ISCC.exe /DMyAppVersion=1.1.1 /DMyBuildLabel=-beta.1`，安装包与“应用和功能”里显示 `1.1.1`。
+4. 更新包优先下载到当前用户安装目录 `%LOCALAPPDATA%\Programs\SCHOOL_TOOLS_PDF\Updates`；目录不可写时依次回退到应用目录和用户数据目录。
+5. 安装器固定安装到 `%LOCALAPPDATA%\Programs\SCHOOL_TOOLS_PDF`，并关闭 Inno 的“沿用上次安装目录”，不再沿用旧测试版留下的 `C:\Users\<用户>\Doubao\stp-test-*`。
+6. 用户验收通过后，才在主仓库用同一个版本号构建并发布正式 Release。
+7. 发布后同步更新母站 `school_tools` 公告栏与应用内更新说明。
 
 测试期间主仓库不创建测试 Release；正式版发布后，测试通道仍可继续读取测试仓库的后续预发布版。
 
