@@ -1,0 +1,33 @@
+name: Apply 1.1.0 docs
+# 一次性：写入 1.1.0 README 与发布说明，然后删除本工作流。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-1.1.0-docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replace docs
+        run: |
+          set -e
+          curl -L --fail --silent --show-error 'https://aka.doubaocdn.com/s/Z8aEk6BSEv' -o README.md
+          curl -L --fail --silent --show-error 'https://aka.doubaocdn.com/s/VxKgdeXibL' -o .github/release-notes-1.1.0.md
+          grep -q 'v1.1.0' README.md
+          grep -q '【可搜索 PDF】' .github/release-notes-1.1.0.md
+      - name: Commit and remove workflow
+        run: |
+          set -e
+          git config user.name 'school-tools-bot'
+          git config user.email 'bot@users.noreply.github.com'
+          git rm .github/workflows/apply-1.1.0-docs.yml
+          git add README.md .github/release-notes-1.1.0.md
+          git commit -m 'docs: 1.1.0 应用介绍与发布说明'
+          git push
