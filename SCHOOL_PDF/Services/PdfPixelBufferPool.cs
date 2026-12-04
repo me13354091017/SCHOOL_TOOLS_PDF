@@ -69,4 +69,12 @@ internal static class PdfPixelBufferPool
                 Spares[smallest] = buffer;
         }
     }
+
+    /// <summary>释放全部备用块（关闭文档 / 回主页时调用）：池里两块 20~60MB 的数组只为下次滚动复用，
+    /// 文档关掉后没人再用，留着就是纯占用。下次需要时按需重新分配即可。</summary>
+    internal static void Trim()
+    {
+        lock (Sync)
+            Spares.Clear();
+    }
 }

@@ -159,7 +159,7 @@ public class AppSettings
     [JsonPropertyName("accentColor")]
     public string AccentColor { get; set; } = "#005FB0";
 
-    /// <summary>PDF 墨迹栏缩放（0.5~1.5，应用到 ViewboxFloatingBarScaleTransform）。</summary>
+    /// <summary>PDF 墨迹栏缩放（0.4~2.0，设置页滑杆 40%~200%，应用到 ViewboxFloatingBarScaleTransform）。</summary>
     [JsonPropertyName("viewboxFloatingBarScale")]
     public double FloatingBarScale { get; set; } = 1.0;
 

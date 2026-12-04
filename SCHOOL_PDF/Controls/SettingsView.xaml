@@ -383,7 +383,7 @@
                                                  Toggled="FloatBarTextToggle_Toggled"/>
                             </ui:SettingsCard>
 
-                            <ui:SettingsCard Header="缩放大小">
+                            <ui:SettingsCard Header="浮动栏大小">
                                 <ui:SettingsCard.HeaderIcon>
                                     <ic:FluentIcon Icon="ZoomIn" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
                                 </ui:SettingsCard.HeaderIcon>
@@ -395,7 +395,7 @@
                                     </TextBlock>
                                     <Slider x:Name="FloatingBarScaleSlider"
                                             IsMoveToPointEnabled="True"
-                                            Minimum="50" Maximum="150" TickFrequency="1" IsSnapToTickEnabled="True"
+                                            Minimum="40" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True"
                                             Width="220"
                                             ValueChanged="FloatingBarScaleSlider_ValueChanged"/>
                                 </DockPanel>

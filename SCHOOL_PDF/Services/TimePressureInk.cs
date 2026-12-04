@@ -222,6 +222,7 @@ public sealed class TimePressureController
         public int CommittedBoundary;   // 已提交（冻结进 committed 层）的采样下标（不含）
         public TimePressureOverlay.SessionLayer? Layer;
         public readonly HashSet<(double X, double Y, float P)> Received = new();   // 已接受的输入点（判重用）
+        public readonly List<(double X, double Y, float P)> CleanBuffer = new();   // 去重后的本批点（每批复用，写字时每秒几十次分配）
         public double LastSampleElapsedMs;   // 最近一次收点时刻（僵死判定用：有它才说明会话仍在收点）
         public bool InProgress;
         public bool Frozen;             // 停止收点（保留已采样本）：双指手势保留墨迹时由宿主置位
@@ -428,7 +429,8 @@ public sealed class TimePressureController
                 reverse = dFirst > dLast;
             }
 
-            var clean = new List<(double X, double Y, float P)>(points.Count);
+            var clean = session.CleanBuffer;
+            clean.Clear();
             for (int bi = 0; bi < points.Count; bi++)
             {
                 var point = points[reverse ? points.Count - 1 - bi : bi];
