@@ -2823,7 +2823,7 @@ public partial class MainWindow : Window
             bool pending = UpdateService.HasPendingInstall(s);
             ConsoleLog.Write("应用更新", $"退出安装判定: 自动更新={autoCheck}, 已启动安装={launched}, 他方接管={claimedOther}, 待装={pending}");
             if (autoCheck && !launched && !claimedOther && pending)
-                UpdateService.StartInstall(UpdateService.GetSetupPath(), restart: false);
+                UpdateService.StartInstall(UpdateService.GetExistingSetupPath() ?? UpdateService.GetSetupPath(), restart: false);
         }
         catch (Exception ex)
         {

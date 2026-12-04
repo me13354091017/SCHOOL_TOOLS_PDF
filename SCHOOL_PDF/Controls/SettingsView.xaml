@@ -1082,7 +1082,7 @@
                             </ui:SettingsCard>
 
                             <ui:SettingsCard Header="选择更新通道"
-                                             Description="稳定通道读主仓库正式版；测试通道读独立测试仓库 SCHOOL_TOOLS_PDF_TEST 的预发布版">
+                                             Description="稳定通道读主仓库正式版；测试通道读独立测试仓库 SCHOOL_TOOLS_PDF_TEST 的 beta 预发布版（如 1.1.0-beta.1）">
                                 <ui:SettingsCard.HeaderIcon>
                                     <ic:FluentIcon Icon="Channel" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
                                 </ui:SettingsCard.HeaderIcon>

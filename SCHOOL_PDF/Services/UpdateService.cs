@@ -83,9 +83,66 @@ public static class UpdateService
     /// <summary>本机架构对应的安装包资产名（SCHOOL_PDF_x64_setup.exe 等）。</summary>
     public static string SetupFileName => $"SCHOOL_TOOLS_PDF_{GetArchitecture()}_setup.exe";
 
-    /// <summary>下载的安装包路径（用户数据目录 Updates\）。</summary>
-    public static string GetSetupPath() =>
-        Path.Combine(AppDataPaths.DataDirectory, "Updates", SetupFileName);
+    /// <summary>更新包目录：优先应用目录下的 Updates，目录不可写时回退到用户数据目录 Updates。</summary>
+    private static readonly Lazy<string> UpdateDirectory = new(ResolveUpdateDirectory);
+
+    /// <summary>下载的安装包路径（默认应用目录\Updates，目录不可写时用用户数据目录\Updates）。</summary>
+    public static string GetSetupPath() => Path.Combine(UpdateDirectory.Value, SetupFileName);
+
+    /// <summary>已存在的待装包路径：优先应用目录，兼容旧版本留在用户数据目录的包。</summary>
+    public static string? GetExistingSetupPath()
+    {
+        var primary = GetSetupPath();
+        if (File.Exists(primary))
+            return primary;
+
+        var legacy = Path.Combine(AppDataPaths.DataDirectory, "Updates", SetupFileName);
+        return File.Exists(legacy) ? legacy : null;
+    }
+
+    private static string ResolveUpdateDirectory()
+    {
+        var appUpdates = Path.Combine(AppContext.BaseDirectory, "Updates");
+        if (TryPrepareDirectory(appUpdates, out _))
+        {
+            ConsoleLog.Write("应用更新", $"更新包目录: {appUpdates}");
+            return appUpdates;
+        }
+
+        var dataUpdates = Path.Combine(AppDataPaths.DataDirectory, "Updates");
+        if (TryPrepareDirectory(dataUpdates, out var dataError))
+        {
+            ConsoleLog.Write("应用更新", $"应用目录不可写，更新包改存: {dataUpdates}");
+            return dataUpdates;
+        }
+
+        var tempUpdates = Path.Combine(Path.GetTempPath(), "SCHOOL_TOOLS_PDF", "Updates");
+        Directory.CreateDirectory(tempUpdates);
+        ConsoleLog.Write("应用更新",
+            $"更新包目录均不可写，改用临时目录: {tempUpdates}，原因={dataError}");
+        return tempUpdates;
+    }
+
+    private static bool TryPrepareDirectory(string directory, out string? error)
+    {
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var probe = Path.Combine(directory, ".write-test-" + Guid.NewGuid().ToString("N"));
+            using (var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write,
+                       FileShare.None, 1, FileOptions.DeleteOnClose))
+            {
+                stream.WriteByte(0);
+            }
+            error = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
 
     private static string GetArchitecture() => RuntimeInformation.ProcessArchitecture switch
     {
@@ -146,8 +203,8 @@ public static class UpdateService
     private static Version NormalizeVersion(Version v) =>
         new(v.Major, v.Minor, Math.Max(v.Build, 0), Math.Max(v.Revision, 0));
 
-    /// <summary>解析 Release tag（去 v/V 前缀），同时取出 -test.N 这类测试构建标签。</summary>
-    private static bool TryParseTag(string tag, out Version version, out string? testLabel)
+    /// <summary>解析 Release tag（去 v/V 前缀），同时取出 -beta.N 这类测试构建标签。</summary>
+    private static bool TryParseTag(string tag, out Version version, out string? prereleaseLabel)
     {
         var raw = tag.Trim(' ');
         if (raw.StartsWith('v') || raw.StartsWith('V'))
@@ -155,19 +212,19 @@ public static class UpdateService
         var plus = raw.IndexOf('+');
         if (plus >= 0) raw = raw[..plus];
         var dash = raw.IndexOf('-');
-        testLabel = dash >= 0 ? raw[(dash + 1)..] : null;
+        prereleaseLabel = dash >= 0 ? raw[(dash + 1)..] : null;
         if (Version.TryParse(dash >= 0 ? raw[..dash] : raw, out var parsed))
         {
             version = parsed;
             return true;
         }
         version = new Version(0, 0);
-        testLabel = null;
+        prereleaseLabel = null;
         return false;
     }
 
     /// <summary>本地版本里的测试构建标签（稳定版为 null）。</summary>
-    private static string? LocalTestLabel
+    private static string? LocalPrereleaseLabel
     {
         get
         {
@@ -177,8 +234,8 @@ public static class UpdateService
         }
     }
 
-    /// <summary>测试通道内比较同一数字版本的构建序号：test.2 比 test.1 新；稳定版本视为无标签。</summary>
-    private static bool IsNewerTestBuild(string? remoteLabel, string? localLabel)
+    /// <summary>测试通道内比较同一数字版本的构建序号：beta.2 比 beta.1 新；稳定版本视为无标签。</summary>
+    private static bool IsNewerPrereleaseBuild(string? remoteLabel, string? localLabel)
     {
         if (string.IsNullOrWhiteSpace(remoteLabel))
             return false;
@@ -204,7 +261,7 @@ public static class UpdateService
     /// 自动检查开关的影响由设置页渲染时映射，服务不感知）。</summary>
     public static void Initialize(AppSettings s)
     {
-        if (!string.IsNullOrEmpty(s.DownloadedUpdateVersion) && File.Exists(GetSetupPath()))
+        if (!string.IsNullOrEmpty(s.DownloadedUpdateVersion) && GetExistingSetupPath() is not null)
         {
             PendingVersion = s.DownloadedUpdateVersion;
             State = UpdateState.ReadyToInstall;
@@ -225,7 +282,7 @@ public static class UpdateService
 
     /// <summary>是否存在已下载待安装的更新包（退出自动安装的触发条件）。</summary>
     public static bool HasPendingInstall(AppSettings s) =>
-        !string.IsNullOrEmpty(s.DownloadedUpdateVersion) && File.Exists(GetSetupPath());
+        !string.IsNullOrEmpty(s.DownloadedUpdateVersion) && GetExistingSetupPath() is not null;
 
     /// <summary>启动自清理：待装版本不高于当前版本（说明已装完）时清空标记并存盘，避免重复安装。</summary>
     public static void CleanupInstalledMarker(AppSettings s)
@@ -236,7 +293,7 @@ public static class UpdateService
             return;
 
         var compare = NormalizeVersion(pending).CompareTo(NormalizeVersion(LocalVersion));
-        if (compare < 0 || (compare == 0 && !IsNewerTestBuild(pendingLabel, LocalTestLabel)))
+        if (compare < 0 || (compare == 0 && !IsNewerPrereleaseBuild(pendingLabel, LocalPrereleaseLabel)))
         {
             ConsoleLog.Write("应用更新", $"清理已装标记: 版本={s.DownloadedUpdateVersion} ≤ 当前={CurrentVersion}");
             s.DownloadedUpdateVersion = "";
@@ -294,14 +351,14 @@ public static class UpdateService
                 continue;
 
             var tag = GetString(item, "tag_name");
-            if (!TryParseTag(tag, out var remote, out var testLabel))
+            if (!TryParseTag(tag, out var remote, out var prereleaseLabel))
                 continue;                               // 列表按发布时间倒序，第一个可解析的即通道最新版
 
             var compare = NormalizeVersion(remote).CompareTo(NormalizeVersion(LocalVersion));
             if (compare < 0)
                 return null;                            // 已是最新
             if (compare == 0
-                && (s.UpdateChannel == 0 || !IsNewerTestBuild(testLabel, LocalTestLabel)))
+                && (s.UpdateChannel == 0 || !IsNewerPrereleaseBuild(prereleaseLabel, LocalPrereleaseLabel)))
                 return null;                            // 稳定通道同版本不更新；测试通道同构建也不重复更新
 
             var assetUrl = FindAsset(item, SetupFileName)
@@ -457,7 +514,7 @@ public static class UpdateService
             ConsoleLog.Write("应用更新", $"检查结果: 发现新版本={result.Version}, 预发布={result.IsPrerelease}");
 
             // 包已在（同版本）：不重复下载，直接进入待安装态。
-            if (s.DownloadedUpdateVersion == result.Version && File.Exists(GetSetupPath()))
+            if (s.DownloadedUpdateVersion == result.Version && GetExistingSetupPath() is not null)
             {
                 ConsoleLog.Write("应用更新", $"跳过下载: 包已存在, 版本={result.Version}");
                 SetState(UpdateState.ReadyToInstall);
