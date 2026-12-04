@@ -5,6 +5,10 @@
 
 #define MyAppName "SCHOOL_TOOLS_PDF"
 #define MyAppVersion "1.1.0"
+#ifndef MyBuildLabel
+  ; 测试构建显示后缀（如 -beta.3）；应用版本号仍保持 1.1.0
+  #define MyBuildLabel ""
+#endif
 #define MyAppPublisher "SCHOOL Tools"
 #define MyAppURL "https://github.com/me13354091017/SCHOOL_TOOLS_PDF"
 #define MyAppExeName "SCHOOL_TOOLS_PDF.exe"
@@ -25,7 +29,10 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-DefaultDirName={autopf}\{#MyAppName}
+AppVerName={#MyAppName} {#MyAppVersion}{#MyBuildLabel}
+; 固定安装到当前用户 Programs 目录；UsePreviousAppDir=no 防止覆盖安装时沿用旧的 \Doubao\stp-test-* 目录
+DefaultDirName={localappdata}\Programs\{#MyAppName}
+UsePreviousAppDir=no
 UninstallDisplayIcon={app}\{#MyAppExeName}
 #if Arch == "x64"
 ArchitecturesAllowed=x64compatible
@@ -79,7 +86,7 @@ Root: HKA; Subkey: "Software\Classes\{#MyAppAssocKey}"; ValueType: string; Value
 Root: HKA; Subkey: "Software\Classes\{#MyAppAssocKey}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Resources\pdf.ico,0"
 Root: HKA; Subkey: "Software\Classes\{#MyAppAssocKey}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocExt}\OpenWithProgids"; ValueType: string; ValueName: "{#MyAppUInkAssocKey}"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocExt}"; ValueType: string; ValueName: ""; ValueData: "{#MyAppUInkAssocKey}"; Flags: uninsclearvalue
+Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocExt}"; ValueType: string; ValueName: "{#MyAppUInkAssocKey}"; ValueData: ""; Flags: uninsclearvalue
 Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocKey}"; ValueType: string; ValueName: ""; ValueData: "{#MyAppUInkAssocName}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocKey}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Resources\uink.ico,0"
 Root: HKA; Subkey: "Software\Classes\{#MyAppUInkAssocKey}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
