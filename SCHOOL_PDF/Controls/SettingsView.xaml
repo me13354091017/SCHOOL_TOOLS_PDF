@@ -1071,7 +1071,7 @@
                             </Border>
 
                             <ui:SettingsCard Header="启用自动检查更新"
-                                             Description="开启后，应用将在启动时自动检查并下载更新，退出应用时自动安装更新；更新包默认存到用户数据目录 Updates">
+                                             Description="开启后，应用将在启动时自动检查并下载更新，退出应用时自动安装更新；更新包优先存到当前用户安装目录 Updates">
                                 <ui:SettingsCard.HeaderIcon>
                                     <ic:FluentIcon Icon="ArrowSyncCircle" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
                                 </ui:SettingsCard.HeaderIcon>
