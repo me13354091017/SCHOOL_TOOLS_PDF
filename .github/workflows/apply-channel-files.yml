@@ -1,0 +1,37 @@
+name: Apply update channel files
+# 一次性：把已编译验证过的更新通道文件写入 main，然后删除本工作流。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-channel-files.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Replace files
+        run: |
+          set -e
+          curl -L --fail --silent --show-error 'https://aka.doubaocdn.com/s/lYHN9ElVek' -o SCHOOL_PDF/Services/UpdateService.cs
+          curl -L --fail --silent --show-error 'https://aka.doubaocdn.com/s/1YACcVCiA9' -o SCHOOL_PDF/Controls/SettingsView.xaml
+          test -s SCHOOL_PDF/Services/UpdateService.cs
+          test -s SCHOOL_PDF/Controls/SettingsView.xaml
+          grep -q 'SCHOOL_TOOLS_PDF_TEST' SCHOOL_PDF/Services/UpdateService.cs
+          grep -q '测试通道（测试仓库）' SCHOOL_PDF/Controls/SettingsView.xaml
+
+      - name: Commit and remove this workflow
+        run: |
+          set -e
+          git config user.name 'school-tools-bot'
+          git config user.email 'bot@users.noreply.github.com'
+          git rm .github/workflows/apply-channel-files.yml
+          git add SCHOOL_PDF/Services/UpdateService.cs SCHOOL_PDF/Controls/SettingsView.xaml
+          git commit -m 'feat: 测试通道改读独立测试仓库'
+          git push
