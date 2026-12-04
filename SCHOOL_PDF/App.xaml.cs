@@ -29,6 +29,26 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // 构建机自检：不创建主窗口，跑完 OCR/导出/Office 回转后按结果退出。
+        if (e.Args.Length >= 3 && string.Equals(e.Args[0], "--self-test", StringComparison.OrdinalIgnoreCase))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            StartupUri = null;
+            MainWindow = null;
+            int code;
+            try
+            {
+                code = Features.Conversion.SelfTest.Run(e.Args[1], e.Args[2]);
+            }
+            catch (Exception ex)
+            {
+                Log("SelfTest", ex);
+                code = 2;
+            }
+            Shutdown(code);
+            return;
+        }
+
         // 触摸屏：设置界面里的滚动容器开启手指平移（WPF 默认只能拖滚动条）。
         RegisterSettingsTouchPanning();
 

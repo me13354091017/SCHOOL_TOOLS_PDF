@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Windows;
 using Microsoft.Win32;
+using SchoolPdf.Features.Conversion;
 using SchoolPdf.Services;
 using SchoolPdf.ViewModels;
 
@@ -70,6 +71,13 @@ public partial class MainWindow
             App.Log("另存为 Word", ex);
             ShowFloatingTip("另存失败：" + ex.Message, iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Error);
         }
+    }
+
+    private void ConvertExport_Click(object sender, RoutedEventArgs e)
+    {
+        if (!HasOpenDocument("转换与导出"))
+            return;
+        new ConvertExportWindow(_viewModel) { Owner = this }.ShowDialog();
     }
 
     private void SaveAsUInk_Click(object sender, RoutedEventArgs e) => SaveAsUInkFlow(null);
