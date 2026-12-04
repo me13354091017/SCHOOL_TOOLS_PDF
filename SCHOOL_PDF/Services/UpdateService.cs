@@ -35,7 +35,14 @@ public sealed record UpdateCheckResult(string Version, string AssetUrl, string R
 /// 状态与进度为进程内静态共享，供设置页与 MainWindow 共同订阅。</summary>
 public static class UpdateService
 {
-    private const string ReleasesApiUrl = "https://api.github.com/repos/me13354091017/SCHOOL_TOOLS_PDF/releases";
+    /// <summary>稳定通道：主仓库正式 Release。</summary>
+    private const string StableReleasesApiUrl =
+        "https://api.github.com/repos/me13354091017/SCHOOL_TOOLS_PDF/releases";
+
+    /// <summary>测试通道：独立测试仓库，只放未发布的 Pre-release。</summary>
+    private const string TestReleasesApiUrl =
+        "https://api.github.com/repos/me13354091017/SCHOOL_TOOLS_PDF_TEST/releases";
+
     private static readonly TimeSpan DownloadIdleTimeout = TimeSpan.FromSeconds(60);
 
     /// <summary>共享 HttpClient（超时关闭，各请求自行用 CancellationToken 限时）。</summary>
@@ -139,16 +146,56 @@ public static class UpdateService
     private static Version NormalizeVersion(Version v) =>
         new(v.Major, v.Minor, Math.Max(v.Build, 0), Math.Max(v.Revision, 0));
 
-    /// <summary>解析 Release tag（去 v/V 前缀与后缀，兼容三段/四段）。</summary>
-    private static bool TryParseTagVersion(string tag, out Version version)
+    /// <summary>解析 Release tag（去 v/V 前缀），同时取出 -test.N 这类测试构建标签。</summary>
+    private static bool TryParseTag(string tag, out Version version, out string? testLabel)
     {
-        if (Version.TryParse(StripSuffix(tag.TrimStart('v', 'V')), out var parsed))
+        var raw = tag.Trim(' ');
+        if (raw.StartsWith('v') || raw.StartsWith('V'))
+            raw = raw[1..];
+        var plus = raw.IndexOf('+');
+        if (plus >= 0) raw = raw[..plus];
+        var dash = raw.IndexOf('-');
+        testLabel = dash >= 0 ? raw[(dash + 1)..] : null;
+        if (Version.TryParse(dash >= 0 ? raw[..dash] : raw, out var parsed))
         {
             version = parsed;
             return true;
         }
         version = new Version(0, 0);
+        testLabel = null;
         return false;
+    }
+
+    /// <summary>本地版本里的测试构建标签（稳定版为 null）。</summary>
+    private static string? LocalTestLabel
+    {
+        get
+        {
+            var v = CurrentVersion;
+            var dash = v.IndexOf('-');
+            return dash >= 0 ? v[(dash + 1)..] : null;
+        }
+    }
+
+    /// <summary>测试通道内比较同一数字版本的构建序号：test.2 比 test.1 新；稳定版本视为无标签。</summary>
+    private static bool IsNewerTestBuild(string? remoteLabel, string? localLabel)
+    {
+        if (string.IsNullOrWhiteSpace(remoteLabel))
+            return false;
+        if (string.IsNullOrWhiteSpace(localLabel))
+            return true;
+
+        static int TailNumber(string label)
+        {
+            var dot = label.LastIndexOf('.');
+            return dot >= 0 && int.TryParse(label[(dot + 1)..], out var n) ? n : 0;
+        }
+
+        var remoteNumber = TailNumber(remoteLabel);
+        var localNumber = TailNumber(localLabel);
+        if (remoteNumber != 0 || localNumber != 0)
+            return remoteNumber > localNumber;
+        return string.Compare(remoteLabel, localLabel, StringComparison.OrdinalIgnoreCase) > 0;
     }
 
     // ══════════ 状态机 ══════════
@@ -207,16 +254,24 @@ public static class UpdateService
 
     // ══════════ 检查 ══════════
 
-    /// <summary>拉取 Releases 列表（带代理前缀）。</summary>
-    private static async Task<JsonArray> FetchReleasesAsync(AppSettings s, CancellationToken ct)
+    /// <summary>按更新通道取 Release 源：稳定通道读主仓库，测试通道读独立测试仓库。</summary>
+    private static string ReleasesApiUrl(AppSettings s) =>
+        s.UpdateChannel == 1 ? TestReleasesApiUrl : StableReleasesApiUrl;
+
+    /// <summary>拉取指定 Releases API（带代理前缀）。</summary>
+    private static async Task<JsonArray> FetchReleasesAsync(string apiUrl, AppSettings s, CancellationToken ct)
     {
-        var url = (s.UpdateProxy ?? "") + ReleasesApiUrl;
+        var url = (s.UpdateProxy ?? "") + apiUrl;
         using var response = await Client.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
 
         var json = await response.Content.ReadAsStringAsync(ct);
         return JsonNode.Parse(json) as JsonArray ?? new JsonArray();
     }
+
+    /// <summary>拉取当前通道对应的 Releases 列表。</summary>
+    private static Task<JsonArray> FetchReleasesAsync(AppSettings s, CancellationToken ct) =>
+        FetchReleasesAsync(ReleasesApiUrl(s), s, ct);
 
     /// <summary>取 JSON 字符串字段（缺失/JSON null/非字符串返回空串）。</summary>
     private static string GetString(JsonObject o, string key) =>
@@ -235,11 +290,15 @@ public static class UpdateService
                 continue;
 
             var tag = GetString(item, "tag_name");
-            if (!TryParseTagVersion(tag, out var remote))
+            if (!TryParseTag(tag, out var remote, out var testLabel))
                 continue;                               // 列表按发布时间倒序，第一个可解析的即通道最新版
 
-            if (NormalizeVersion(remote) <= NormalizeVersion(LocalVersion))
+            var compare = NormalizeVersion(remote).CompareTo(NormalizeVersion(LocalVersion));
+            if (compare < 0)
                 return null;                            // 已是最新
+            if (compare == 0
+                && (s.UpdateChannel == 0 || !IsNewerTestBuild(testLabel, LocalTestLabel)))
+                return null;                            // 稳定通道同版本不更新；测试通道同构建也不重复更新
 
             var assetUrl = FindAsset(item, SetupFileName)
                 ?? throw new InvalidOperationException($"版本 {tag} 未提供 {SetupFileName} 安装包");
@@ -261,15 +320,26 @@ public static class UpdateService
         return null;
     }
 
-    /// <summary>取指定版本 Release 的更新日志正文（供更新日志弹窗）；无匹配返回 null。</summary>
+    /// <summary>取指定版本 Release 的更新日志正文（供更新日志弹窗）；测试通道找不到时回退主仓库稳定版。</summary>
     public static async Task<string?> GetReleaseNotesAsync(AppSettings s, string version, CancellationToken ct = default)
     {
         var releases = await FetchReleasesAsync(s, ct);
+        var notes = FindReleaseNotes(releases, version);
+        if (notes != null || s.UpdateChannel == 0)
+            return notes;
+
+        // 测试仓库只放预发布版；已装稳定版的更新日志仍在主仓库。
+        var stable = await FetchReleasesAsync(StableReleasesApiUrl, s, ct);
+        return FindReleaseNotes(stable, version);
+    }
+
+    private static string? FindReleaseNotes(JsonArray releases, string version)
+    {
         foreach (var item in releases.OfType<JsonObject>())
         {
             var tag = GetString(item, "tag_name");
             if (string.Equals(tag.TrimStart('v', 'V'), version, StringComparison.OrdinalIgnoreCase)
-                || (TryParseTagVersion(tag, out var tagVer)
+                || (TryParseTag(tag, out var tagVer, out _)
                     && Version.TryParse(StripSuffix(version), out var localVer)
                     && NormalizeVersion(tagVer) == NormalizeVersion(localVer)))
                 return GetString(item, "body");
@@ -349,7 +419,7 @@ public static class UpdateService
         _busy = true;
         try
         {
-            ConsoleLog.Write("应用更新", $"检查开始: 手动={manual}, 通道={(s.UpdateChannel == 0 ? "稳定" : "预发布")}, 代理={(string.IsNullOrEmpty(s.UpdateProxy) ? "无" : s.UpdateProxy)}");
+            ConsoleLog.Write("应用更新", $"检查开始: 手动={manual}, 通道={(s.UpdateChannel == 0 ? "稳定" : "测试仓库")}, 代理={(string.IsNullOrEmpty(s.UpdateProxy) ? "无" : s.UpdateProxy)}");
             SetState(UpdateState.Checking);
 
             UpdateCheckResult? result;
