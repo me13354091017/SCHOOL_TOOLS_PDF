@@ -297,6 +297,11 @@
                                     <ic:FluentIcon Icon="Document" IconVariant="Regular" FontSize="24"/>
                                 </MenuItem.Icon>
                             </MenuItem>
+                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="转换与导出（OCR / 表格 / Office）" Click="ConvertExport_Click">
+                                <MenuItem.Icon>
+                                    <ic:FluentIcon Icon="Document" IconVariant="Regular" FontSize="24"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
                             <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="打印（Ctrl+P）" Click="PrintPdf_Click">
                                 <MenuItem.Icon>
                                     <ic:FluentIcon Icon="Print" IconVariant="Regular" FontSize="24"/>
