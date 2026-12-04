@@ -1463,7 +1463,7 @@ public partial class MainWindow : Window
             }
         }));
 
-        SaveViewStateNow();   // 旋转态立即写入侧车 db（关闭时 FlushInkStore 会再全量写一次）
+        SaveViewStateNow();   // 旋转态立即记入侧车（关闭时 FlushInkStore 会再全量写一次）
     }
 
     /// <summary>视口宽度变化时按新宽度重新渲染页面。</summary>
@@ -2573,7 +2573,7 @@ public partial class MainWindow : Window
 
     // ══ 墨迹持久化：标脏去抖 / 恢复 / 关闭 flush ══
 
-    /// <summary>标脏一页 PDF 墨迹（300ms 去抖后写库；无库不标）。</summary>
+    /// <summary>标脏一页 PDF 墨迹（300ms 去抖后写侧车；无侧车不标）。</summary>
     private void MarkPdfDirty(int page)
     {
         if (_viewModel.InkStore == null || page < 0 || page >= _viewModel.Pages.Count)
@@ -2592,7 +2592,7 @@ public partial class MainWindow : Window
         _inkSaveTimer.Start();
     }
 
-    /// <summary>去抖到点：UI 线程同步序列化脏页/画板当前槽位并入队（SQL 后台任务链执行）。</summary>
+    /// <summary>去抖到点：UI 线程编码脏页/画板当前槽位（后台合并写 .uink 由 InkStoreService 自己节流）。</summary>
     private void OnInkSaveTick(object? sender, EventArgs e)
     {
         _inkSaveTimer!.Stop();
@@ -2761,7 +2761,7 @@ public partial class MainWindow : Window
         return values;
     }
 
-    /// <summary>立即把视图状态写入侧车 db（旋转按钮需要即时持久化；无库时不写）。</summary>
+    /// <summary>立即把视图状态记入侧车（旋转按钮需要即时持久化；无侧车时不写；落盘由后台合并）。</summary>
     private void SaveViewStateNow()
     {
         var store = _viewModel.InkStore;
@@ -2805,7 +2805,7 @@ public partial class MainWindow : Window
         _dirtyBoardInk = false;
         Board.PersistCurrentSlot();   // 画板模式中直接关闭窗口的兜底（内部判 currentMode==1）
 
-        // ③ 排空 + WAL checkpoint + 关库
+        // ③ 停后台写入 + 最后一版强制落盘（.uink 整份原子替换）
         store.Flush();
         store.Dispose();
     }

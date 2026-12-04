@@ -14,6 +14,9 @@ public partial class App : Application
     /// <summary>启动参数带入的 PDF 路径（MainWindow 首次 Loaded 消费一次后置空）。</summary>
     internal static string? StartupFilePath;
 
+    /// <summary>--smoke-ui 的报告路径：窗口显示成功后写结果并退出（构建机验证 UI 能否正常起来）。</summary>
+    private string? _smokeUiReport;
+
     private static readonly object LogLock = new();
 
     /// <summary>日志路径：保存在用户数据目录下（error.log）。</summary>
@@ -33,7 +36,6 @@ public partial class App : Application
         if (e.Args.Length >= 3 && string.Equals(e.Args[0], "--self-test", StringComparison.OrdinalIgnoreCase))
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            StartupUri = null;
             MainWindow = null;
             int code;
             try
@@ -47,6 +49,32 @@ public partial class App : Application
             }
             Shutdown(code);
             return;
+        }
+
+        // 构建机自检（侧车）：--self-test-store <报告路径>，跑完持久化往返用例后按结果退出。
+        if (e.Args.Length >= 2 && string.Equals(e.Args[0], "--self-test-store", StringComparison.OrdinalIgnoreCase))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            MainWindow = null;
+            int code;
+            try
+            {
+                code = Features.Diagnostics.InkStoreSelfTest.Run(e.Args[1]);
+            }
+            catch (Exception ex)
+            {
+                Log("InkStoreSelfTest", ex);
+                code = 2;
+            }
+            Shutdown(code);
+            return;
+        }
+
+        // 构建机自检（界面冒烟）：--smoke-ui <报告路径>，正常建窗、显示 3 秒后写结果退出。
+        if (e.Args.Length >= 2 && string.Equals(e.Args[0], "--smoke-ui", StringComparison.OrdinalIgnoreCase))
+        {
+            _smokeUiReport = e.Args[1];
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
         }
 
         // 触摸屏：设置界面里的滚动容器开启手指平移（WPF 默认只能拖滚动条）。
@@ -143,9 +171,53 @@ public partial class App : Application
         //ErrorWindow.ShowError("调试示例",
         //    new InvalidOperationException("这是启动时弹出的示例错误窗口（仅 DEBUG 编译生效）。"));
 #endif
+
+        // 手动建主窗口（App.xaml 里不再声明 StartupUri：自检模式取值时 WPF 会把 null 直接抛异常，
+        // 且自检必须不拉起任何窗口。这里显式创建，顺序与原来"OnStartup 之后建窗口"一致）。
+        if (_smokeUiReport is { } stagePath0)
+            Stage(stagePath0, "before-create");
+        var shell = new MainWindow();
+        if (_smokeUiReport is { } stagePath1)
+            Stage(stagePath1, "after-create");
+        MainWindow = shell;
+        shell.Show();
+        if (_smokeUiReport is { } stagePath2)
+            Stage(stagePath2, "after-show");
+
+        if (_smokeUiReport is { } reportPath)
+        {
+            Stage(reportPath, "timer-start");
+            var report = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            report.Tick += (_, _) =>
+            {
+                report.Stop();
+                Stage(reportPath, "timer-tick");
+                try
+                {
+                    File.WriteAllText(reportPath,
+                        $"OK\nIsLoaded={shell.IsLoaded}\nWidth={shell.ActualWidth:F0}\nHeight={shell.ActualHeight:F0}\nTitle={shell.Title}\nPages={(shell.DataContext is ViewModels.MainViewModel vm ? vm.Pages.Count : -1)}");
+                }
+                catch (Exception ex)
+                {
+                    Log("SmokeUi", ex);
+                }
+                Shutdown(0);
+            };
+            report.Start();
+        }
     }
 
-    /// <summary>窗口首次激活时给主窗口挂墨迹自愈入口（StartupUri 在建 OnStartup 之后创建，这里等 Activated）。</summary>
+    /// <summary>--smoke-ui 阶段心跳：把当前阶段追加到报告旁的 .stage 文件，用于定位启动卡在哪一步。</summary>
+    private static void Stage(string reportPath, string stage)
+    {
+        try
+        {
+            File.AppendAllText(reportPath + ".stage", $"{DateTime.Now:HH:mm:ss.fff} {stage}{Environment.NewLine}");
+        }
+        catch { /* 心跳失败不影响主流程 */ }
+    }
+
+    /// <summary>窗口首次激活时给主窗口挂墨迹自愈入口（窗口在 OnStartup 末尾创建，这里等 Activated）。</summary>
     private void RegisterInkRecoveryOnActivated()
     {
         void OnActivatedOnce(object? sender, EventArgs e)
