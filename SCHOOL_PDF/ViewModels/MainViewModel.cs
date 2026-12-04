@@ -706,12 +706,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             bool autoSave = Settings.IsAutoSaveInk;   // 关闭"自动保存"= 完全停用：不建库不恢复（E1）
 
             // 后台：打开文档 + 页面/缩略图尺寸循环（均持 PdfiumLock，线程安全）
-            // + 墨迹库（算文件内容哈希、列目录判别、读三份数据——均非 UI 线程）
+            // + 墨迹侧车 .uink（算文件内容哈希、定位/迁移、读三份数据——均非 UI 线程）
             var sizes = await Task.Run(() =>
             {
                 _pdf.OpenDocument(path, password);
-                // 墨迹库是磁盘 + SQLite 的活，与 PDFium 取尺寸互不相干：先甩出去并行跑，
-                // 几百页文档 + 大墨迹库时这一截能省掉上百毫秒（原实现是串着等）。
+                // 侧车是磁盘读写的活（哈希 + 整份 .uink 解析），与 PDFium 取尺寸互不相干：先甩出去并行跑，
+                // 几百页文档 + 大侧车时这一截能省掉上百毫秒（原实现是串着等）。
                 var storeTask = Task.Run(() => autoSave ? InkStoreService.TryOpen(inkStorePath ?? path) : null);
 
                 // 一次持锁走完所有页：原实现每页各拿一次 PdfiumLock、且分两圈算两种宽度，
@@ -751,7 +751,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 _pageRotations[index] = rotation;
             await ReloadPages(sizes.pageSizes, sizes.thumbSizes);
 
-            // 恢复墨迹（订阅方分帧执行：PDF 页墨迹 + 画板槽位/页签；无库时以空数据触发，把画板重置为 1/1 防上一文档残留）
+            // 侧车头的画布尺寸/页数要跟文档对齐（新库第一次写时是全零，靠这里补齐；
+            // 文档换页数也靠这里修正，避免外部 UInk 读取器按旧页数截断）
+            if (sizes.store != null && sizes.pageSizes.Length > 0)
+            {
+                int maxW = 1, maxH = 1;
+                foreach (var size in sizes.pageSizes)
+                {
+                    maxW = Math.Max(maxW, size.Width);
+                    maxH = Math.Max(maxH, size.Height);
+                }
+                sizes.store.SetDocumentInfo(sizes.pageSizes.Length, maxW, maxH);
+            }
+
+            // 恢复墨迹（订阅方分帧执行：PDF 页墨迹 + 画板槽位/页签；无侧车时以空数据触发，把画板重置为 1/1 防上一文档残留）
             if (DocumentOpened != null)
                 await DocumentOpened(new InkRestoreData(sizes.store, sizes.pageInks,
                     sizes.boardSlots, sizes.viewState));
