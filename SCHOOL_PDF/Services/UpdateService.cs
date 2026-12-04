@@ -83,43 +83,44 @@ public static class UpdateService
     /// <summary>本机架构对应的安装包资产名（SCHOOL_PDF_x64_setup.exe 等）。</summary>
     public static string SetupFileName => $"SCHOOL_TOOLS_PDF_{GetArchitecture()}_setup.exe";
 
-    /// <summary>更新包目录：优先应用目录下的 Updates，目录不可写时回退到用户数据目录 Updates。</summary>
+    /// <summary>更新包目录：优先用户数据目录 Updates（%LOCALAPPDATA%\SCHOOL_TOOLS_PDF\Data\Updates），
+    /// 目录不可写时回退到应用目录 Updates。</summary>
     private static readonly Lazy<string> UpdateDirectory = new(ResolveUpdateDirectory);
 
-    /// <summary>下载的安装包路径（默认应用目录\Updates，目录不可写时用用户数据目录\Updates）。</summary>
+    /// <summary>下载的安装包路径（默认用户数据目录\Updates，目录不可写时用应用目录\Updates）。</summary>
     public static string GetSetupPath() => Path.Combine(UpdateDirectory.Value, SetupFileName);
 
-    /// <summary>已存在的待装包路径：优先应用目录，兼容旧版本留在用户数据目录的包。</summary>
+    /// <summary>已存在的待装包路径：优先用户数据目录，兼容旧版本留在应用目录的包。</summary>
     public static string? GetExistingSetupPath()
     {
         var primary = GetSetupPath();
         if (File.Exists(primary))
             return primary;
 
-        var legacy = Path.Combine(AppDataPaths.DataDirectory, "Updates", SetupFileName);
-        return File.Exists(legacy) ? legacy : null;
+        var appPath = Path.Combine(AppContext.BaseDirectory, "Updates", SetupFileName);
+        return File.Exists(appPath) ? appPath : null;
     }
 
     private static string ResolveUpdateDirectory()
     {
-        var appUpdates = Path.Combine(AppContext.BaseDirectory, "Updates");
-        if (TryPrepareDirectory(appUpdates, out _))
+        var dataUpdates = Path.Combine(AppDataPaths.DataDirectory, "Updates");
+        if (TryPrepareDirectory(dataUpdates, out _))
         {
-            ConsoleLog.Write("应用更新", $"更新包目录: {appUpdates}");
-            return appUpdates;
+            ConsoleLog.Write("应用更新", $"更新包目录: {dataUpdates}");
+            return dataUpdates;
         }
 
-        var dataUpdates = Path.Combine(AppDataPaths.DataDirectory, "Updates");
-        if (TryPrepareDirectory(dataUpdates, out var dataError))
+        var appUpdates = Path.Combine(AppContext.BaseDirectory, "Updates");
+        if (TryPrepareDirectory(appUpdates, out var appError))
         {
-            ConsoleLog.Write("应用更新", $"应用目录不可写，更新包改存: {dataUpdates}");
-            return dataUpdates;
+            ConsoleLog.Write("应用更新", $"用户数据目录不可写，更新包改存: {appUpdates}");
+            return appUpdates;
         }
 
         var tempUpdates = Path.Combine(Path.GetTempPath(), "SCHOOL_TOOLS_PDF", "Updates");
         Directory.CreateDirectory(tempUpdates);
         ConsoleLog.Write("应用更新",
-            $"更新包目录均不可写，改用临时目录: {tempUpdates}，原因={dataError}");
+            $"更新包目录均不可写，改用临时目录: {tempUpdates}，原因={appError}");
         return tempUpdates;
     }
 

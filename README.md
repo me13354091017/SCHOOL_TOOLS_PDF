@@ -134,7 +134,7 @@ dotnet run --project SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj
 
 1. 测试版发布到独立测试仓库 [SCHOOL_TOOLS_PDF_TEST](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST)，只创建 Pre-release，不打主仓库标签。
 2. 测试版保持目标版本号，用 `-beta.1`、`-beta.2` 区分同一版本的多次构建；应用「设置 → 应用更新 → 测试通道」读取测试仓库。
-3. 更新包优先下载到应用目录的 `Updates` 文件夹，便于和安装目录放在一起；应用目录不可写时自动回退到用户数据目录 `Updates`。
+3. 更新包优先下载到 `%LOCALAPPDATA%\SCHOOL_TOOLS_PDF\Data\Updates`；该目录不可写时自动回退到应用目录 `Updates`。
 4. 用户验收通过后，才在主仓库用同一个目标版本号构建并发布正式 Release。
 5. 发布后同步更新母站 `school_tools` 公告栏与应用内更新说明。
 
