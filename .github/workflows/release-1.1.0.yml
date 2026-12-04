@@ -1,0 +1,86 @@
+name: Release 1.1.0
+# 一次性正式版发布：应用 1.1.0 源码补丁，构建安装包，提交源码并发布 v1.1.0。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-1.1.0.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply 1.1.0 source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $patch = Join-Path $env:RUNNER_TEMP '1.1.0.patch'
+          Invoke-WebRequest -Uri 'https://aka.doubaocdn.com/s/tVAlNwTyLR' -OutFile $patch -UseBasicParsing
+          $hash = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '57c3c48ca1a718cb8fa9b3510dfbc1ea222497d2d57e526e584c0d2bd349a164') { throw "补丁哈希不匹配：$hash" }
+          git apply --ignore-whitespace --whitespace=nowarn $patch
+          if ($LASTEXITCODE -ne 0) { throw 'git apply 1.1.0 失败' }
+          if (-not (Select-String -Path SCHOOL_PDF/installer.iss -Pattern 'MyAppVersion "1.1.0"' -Quiet)) { throw '1.1.0 安装器版本号没生效' }
+          if (-not (Test-Path 'SCHOOL_PDF/Features/Conversion/ConvertExportWindow.xaml')) { throw '转换导出窗口缺失' }
+          if (-not (Test-Path '.github/release-notes-1.1.0.md')) { throw '1.1.0 发布说明缺失' }
+
+      - name: Download OCR font and models
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Fonts' | Out-Null
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Ocr' | Out-Null
+          $font = 'SCHOOL_PDF/Resources/Fonts/NotoSansCJKsc-Regular.otf'
+          Invoke-WebRequest -Uri 'https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf' -OutFile $font -UseBasicParsing
+          if ((Get-FileHash $font -Algorithm SHA256).Hash.ToLower() -ne '2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b') { throw '字体哈希不匹配' }
+          $models = @{
+            'eng.traineddata' = '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
+            'chi_sim.traineddata' = 'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730'
+          }
+          foreach ($name in $models.Keys) {
+            $dest = "SCHOOL_PDF/Resources/Ocr/$name"
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/$name" -OutFile $dest -UseBasicParsing
+            if ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -ne $models[$name]) { throw "$name 哈希不匹配" }
+          }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish win-x64 (self-contained)
+        run: dotnet publish SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj -c Release -r win-x64 --self-contained
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Compile installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DArch=x64 /DUseEnglishOnly=1 SCHOOL_PDF\installer.iss'
+
+      - name: Commit 1.1.0 source to main
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config user.name 'school-tools-bot'
+          git config user.email 'bot@users.noreply.github.com'
+          git add -A -- . ':(exclude)SCHOOL_PDF/dist' ':(exclude)SCHOOL_PDF/Resources/Fonts' ':(exclude)SCHOOL_PDF/Resources/Ocr'
+          git commit -m 'feat: 1.1.0 OCR 与转换导出正式版'
+          if ($LASTEXITCODE -eq 0) { git push }
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v1.1.0 --yes --cleanup-tag 2>$null
+          git push origin :refs/tags/v1.1.0 2>$null
+          gh release create v1.1.0 "SCHOOL_PDF/dist/SCHOOL_TOOLS_PDF_x64_setup.exe" `
+            --title "v1.1.0 正式版：OCR 与转换导出" `
+            --notes-file ".github/release-notes-1.1.0.md" `
+            --latest
