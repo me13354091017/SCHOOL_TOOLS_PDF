@@ -4,15 +4,16 @@
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D4)
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4)
-![Version](https://img.shields.io/badge/version-v1.0.0-2ea44f)
+![Version](https://img.shields.io/badge/version-v1.1.0-2ea44f)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
-SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 PDF 课堂工具。它把 PDF 阅读器和手写批注层放在同一个窗口里：讲课时可以直接在讲义上圈重点、写推导、画示意图，也可以用激光笔指着屏幕讲；下课后把批注保存回原 PDF，或者直接打印出来。
+SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 PDF 课堂工具。它把 PDF 阅读器和手写批注层放在同一个窗口里：讲课时可以直接在讲义上圈重点、写推导、画示意图，也可以用激光笔指着屏幕讲；下课后把批注保存回原 PDF，或者直接打印出来。1.1.0 起还内置了 OCR 与文档转换：扫描件可以识别、校对并保存成可搜索 PDF，也能导出 Word、Excel、PPT、HTML、Markdown、EPUB 等格式，Word / Excel 也能反向转回 PDF。
 
 ## 为什么是 STP
 
 - **讲课时不用换工具**：翻页、缩放、手写、激光笔、橡皮都在一个界面里，不需要在 PDF 阅读器和白板软件之间来回切。
 - **批注真的存得住**：笔迹按页持久化，保存时写回原 PDF；关掉再打开、换一台电脑打开，批注都还在。
+- **扫描件也能变成可编辑资料**：OCR 识别后逐行校对，能保存成可搜索 PDF，也能导出 Word、Excel、PPT、HTML、Markdown、EPUB 等格式。
 - **打印带批注**：打印预览里看到什么，纸上就是什么，PDF 原页和手写墨迹一起输出。
 - **为课堂细节做过优化**：浮动栏防误触、多指书写、手掌抑制、激光只指不写、长文档懒加载，都是上课时会遇到的真实问题。
 
@@ -52,6 +53,17 @@ SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 PDF 课堂工具。�
 
 > KillerPDF 的完整打印面板还包含 N-up、双面、纸盒 / 纸张源、驱动颜色管理等高级项；STP 1.0.0 先落地课堂最常用的打印预览与核心设置，后续版本继续补齐。
 
+### OCR 与转换导出（v1.1.0 新增）
+
+- 扫描件 OCR：中文、英文与中英混合识别，按行列出结果，可在表格里直接校对
+- 保存为可搜索 PDF：把识别出的文字写成不可见文字层，原页面不变，搜索和复制可用
+- 文档导出：Word、Excel、PowerPoint、HTML、Markdown、纯文本、JSON、EPUB
+- 页面图片导出：按页输出 PNG
+- 表格检查：导出 XLSX / CSV 前先看识别出的表格，改完再导出
+- 反向转换：Word (.docx)、Excel (.xlsx) 转 PDF；旧版 .doc/.xls 在装有 Microsoft Office 的电脑上也可转换
+- 离线可用：内置中文字体与中英文 OCR 模型，不联网也能识别和生成中文可搜索 PDF
+- 统一入口：文件菜单 →「转换与导出（OCR / 表格 / Office）」
+
 ### 保存与导出
 
 - 批注直接保存回原 PDF，交付时不需要额外文件
@@ -79,7 +91,7 @@ SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 PDF 课堂工具。�
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases) 下载最新安装包。
+1. 从 [v1.1.0 安装包](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v1.1.0/SCHOOL_TOOLS_PDF_x64_setup.exe) 下载。
 2. 安装后双击任意 PDF，或从开始菜单打开 SCHOOL_TOOLS_PDF。
 3. 用顶部工具栏选择笔型、颜色和粗细，直接在页面上书写。
 4. 按 `Ctrl+P` 打开打印预览，确认页码、份数、方向和颜色后打印。
@@ -89,7 +101,8 @@ SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 PDF 课堂工具。�
 
 | 版本 | 内容 |
 | --- | --- |
-| **v1.0.0** | 【打印】新增打印预览与打印设置：打印机、页码范围、份数、方向、彩色 / 黑白、适合页面 / 实际大小、200 / 300 DPI，打印包含 PDF 原页与手写批注；文件菜单、工具栏、`Ctrl+P` 三个入口；【应用】进入 1.0.0 正式版基线，整合 0.1.37–0.1.47 的激光笔、性能、批注保存与浮动栏防穿透改动 |
+| **v1.1.0** | 【OCR】扫描件中文 / 英文 / 中英混合识别与逐行校对，可保存为可搜索 PDF；【转换导出】Word、Excel、PowerPoint、HTML、Markdown、纯文本、JSON、EPUB、页面 PNG 导出；【表格】XLSX / CSV 导出前表格检查；【Office】Word / Excel 反向转 PDF；【应用更新】测试通道改读独立测试仓库 |
+| **v1.0.0** | 【打印】新增打印预览与打印设置：打印机、页码范围、份数、方向、彩色 / 黑白、适合页面 / 实际大小、200 / 300 DPI，预览支持按钮、鼠标滚轮、PageUp / PageDown / 方向键翻页，打印包含 PDF 原页与手写批注；文件菜单、工具栏、`Ctrl+P` 三个入口；【应用】进入 1.0.0 正式版基线，整合 0.1.37–0.1.47 的激光笔、性能、批注保存与浮动栏防穿透改动 |
 | **v0.1.47** | 【浮动栏】拖动浮动栏时激光笔同时命中页面、边拖边出光；拖动块纳入栏体输入区，拖动期间整笔丢弃页面墨迹与激光输入 |
 | **v0.1.46** | 【批注】修复页面墨迹层 `ContentControl` 未绑定 `Content` 导致模板内 `DataContext` 为空、笔迹保存为 0 的根因 |
 | **v0.1.45** | 【批注】保存/关闭前补登记页面画布、强制收笔，修复“刚写的墨迹保存却说没有”；【画板】保存前提示画板笔数；【橡皮擦】PDF 与画板共用档位与形状 |
@@ -117,14 +130,14 @@ dotnet run --project SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj
 
 ## 发版流程
 
-从 v1.0.0 起，STP 采用“先测试、再发布”的流程：
+从 v1.1.0 起，STP 的测试版与正式版分开发布：
 
-1. 版本号先定为目标版本，例如准备发布 v1.0.1，所有测试包都使用 `1.0.1`。
-2. 测试包只在本机 / 测试渠道安装验证，不创建 GitHub Release、不推标签、不更新母站公告。
-3. 用户明确验收通过后，才用同一个版本号正式构建并发布 Release。
+1. 测试版发布到独立测试仓库 [SCHOOL_TOOLS_PDF_TEST](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST)，只创建 Pre-release，不打主仓库标签。
+2. 测试版保持目标版本号，用 `-test.1`、`-test.2` 区分同一版本的多次构建；应用「设置 → 应用更新 → 测试通道」读取测试仓库。
+3. 用户验收通过后，才在主仓库用同一个目标版本号构建并发布正式 Release。
 4. 发布后同步更新母站 `school_tools` 公告栏与应用内更新说明。
 
-测试期间版本号保持不变，避免“测试包一个号、正式包另一个号”导致反馈和安装包对不上。
+测试期间主仓库不创建测试 Release；正式版发布后，测试通道仍可继续读取测试仓库的后续预发布版。
 
 ## 仓库结构
 
