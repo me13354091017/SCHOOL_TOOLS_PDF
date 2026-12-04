@@ -672,8 +672,11 @@ public partial class MainWindow : Window
     private void ApplyBarLayouts()
     {
         var s = _viewModel.Settings;
-        InkBar.ViewboxFloatingBarScaleTransform.ScaleX = s.FloatingBarScale;
-        InkBar.ViewboxFloatingBarScaleTransform.ScaleY = s.FloatingBarScale;
+        // 设置页量程 40%~200%，这里再夹一次：旧配置文件里可能留着更极端的值，
+        // 直接拿去缩放会让墨迹栏盖住半屏或缩成一条线。
+        double barScale = Math.Clamp(s.FloatingBarScale, 0.4, 2.0);
+        InkBar.ViewboxFloatingBarScaleTransform.ScaleX = barScale;
+        InkBar.ViewboxFloatingBarScaleTransform.ScaleY = barScale;
         InkBar.ApplyPlacement(s.FloatingBarRightMargin, s.FloatingBarBottomMargin);
         InkBar.ApplyBarBackground(s.IsColorfulViewboxFloatingBar, s.FloatingBarOpacity);
         Board.ApplyBoardBarLayout(s.BlackboardBarScale, s.BlackboardBarBottomMargin, s.BlackboardBarOpacity);

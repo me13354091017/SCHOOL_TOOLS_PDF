@@ -927,6 +927,7 @@ public sealed class PdfRenderService : IDisposable
     public void CloseDocument()
     {
         ClearCache();
+        PdfPixelBufferPool.Trim();   // 文档关掉后备用像素块没人再用，立刻还给 GC
         lock (_pageSizeLock)
             _pageSizeCache.Clear();   // 页尺寸与文档绑定，换文档必须失效
         // 丢弃排队中的缩略图请求（换文档后旧请求不得混入），worker 无需停止：空队列时挂起。

@@ -533,22 +533,38 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         string path = _pdf.DocumentPath ?? throw new InvalidOperationException("没有打开的 PDF 文件。");
         string? password = _pdf.DocumentPassword;
-        var overlays = new List<PdfInkOverlay>();
-        foreach (var page in Pages)
-        {
-            if (page.Strokes.Count == 0)
-                continue;
-            if (page.ContentWidth <= 0 || page.ContentHeight <= 0)
-                throw new InvalidOperationException($"第 {page.PageIndex + 1} 页尚未准备好，暂时无法保存。");
-            overlays.Add(PdfRenderService.RenderInkOverlay(page));
-        }
 
-        if (overlays.Count == 0)
-            return 0;
-
+        // 先把"正在保存"的加载页顶起来再开始栅格化墨迹：之前是先整份渲染完才置位，
+        // 几百页讲义时用户看着界面卡住、不知道在干嘛。置位后让出一帧，转圈先画出来。
+        bool wasOpening = IsOpeningPdf;
         IsOpeningPdf = true;
+        await Dispatcher.Yield(DispatcherPriority.Render);
+
+        var overlays = new List<PdfInkOverlay>();
         try
         {
+            int renderedSinceYield = 0;
+            foreach (var page in Pages)
+            {
+                if (page.Strokes.Count == 0)
+                    continue;
+                if (page.ContentWidth <= 0 || page.ContentHeight <= 0)
+                    throw new InvalidOperationException($"第 {page.PageIndex + 1} 页尚未准备好，暂时无法保存。");
+                overlays.Add(PdfRenderService.RenderInkOverlay(page));
+                // 每 4 页让出一帧：整份渲染仍在 UI 线程，但加载页动画和"正在保存"文案不会僵住
+                if (++renderedSinceYield >= 4)
+                {
+                    renderedSinceYield = 0;
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                }
+            }
+
+            if (overlays.Count == 0)
+            {
+                IsOpeningPdf = wasOpening;
+                return 0;
+            }
+
             await Task.Run(() => _pdf.SaveDocumentWithInk(overlays));
             await OpenPdfFile(path, password);
             if (!HasPdf || _pdf.PageCount == 0)

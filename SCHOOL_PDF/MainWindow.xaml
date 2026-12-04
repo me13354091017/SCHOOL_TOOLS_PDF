@@ -107,9 +107,10 @@
             </Setter>
         </Style>
 
-        <!-- 子菜单项：wpfui SubmenuItem 风格（圆角高亮小块 + 图标/文字靠左） -->
+        <!-- 子菜单项：wpfui SubmenuItem 风格（圆角高亮小块 + 图标/文字靠左）
+             字号 14：文件菜单项多、留白大，16 号在 1080p 上显得笨重，缩到 14 更紧凑 -->
         <Style x:Key="SubMenuItemStyle" TargetType="MenuItem">
-            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontSize" Value="14"/>
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -133,6 +134,58 @@
                         </Trigger>
                             <Trigger Property="Icon" Value="{x:Null}">
                                 <Setter TargetName="Icon" Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 二级菜单父项（"另存为 ▸"）：与 SubMenuItemStyle 同样式，但带右侧弹出层和箭头。
+             WPF 的 MenuItem 只有在模板里放 PART_Popup 才能展开下一级，SubMenuItemStyle 没有 popup，
+             所以另存为这类"分组入口"必须单独一套模板。 -->
+        <Style x:Key="SubMenuGroupStyle" TargetType="MenuItem">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Grid>
+                            <Border x:Name="Bd" Margin="4,1,4,1" Background="Transparent" CornerRadius="4">
+                                <Grid Margin="8,6,8,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ContentPresenter x:Name="Icon" Grid.Column="0" Margin="0,0,6,0"
+                                                      VerticalAlignment="Center" ContentSource="Icon"/>
+                                    <ContentPresenter Grid.Column="1" ContentSource="Header"
+                                                      RecognizesAccessKey="True"
+                                                      HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                    <ic:FluentIcon Grid.Column="2" Icon="ChevronRight" IconVariant="Regular"
+                                                   FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource ToolbarForegroundBrush}"/>
+                                </Grid>
+                            </Border>
+                            <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Right"
+                                   HorizontalOffset="2" VerticalOffset="-6" PopupAnimation="None"
+                                   IsOpen="{TemplateBinding IsSubmenuOpen}" Focusable="False">
+                                <Border MinWidth="200" Padding="0,3"
+                                        Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
+                                        CornerRadius="8" SnapsToDevicePixels="True">
+                                    <ScrollViewer Margin="4">
+                                        <ItemsPresenter/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBackgroundBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSubmenuOpen" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBackgroundBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -287,34 +340,41 @@
                                     <ic:FluentIcon Icon="Save" IconVariant="Regular" FontSize="24"/>
                                 </MenuItem.Icon>
                             </MenuItem>
-                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 PDF（含批注）" Click="SaveAsPdf_Click">
+                            <!-- 另存为：把所有"另存为…"入口和转换导出收进二级菜单，一级菜单保持短 -->
+                            <MenuItem Style="{StaticResource SubMenuGroupStyle}" Header="另存为">
                                 <MenuItem.Icon>
-                                    <ic:FluentIcon Icon="Save" IconVariant="Regular" FontSize="24"/>
+                                    <ic:FluentIcon Icon="SaveAs" IconVariant="Regular" FontSize="20"/>
                                 </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 Word" Click="SaveAsWord_Click">
-                                <MenuItem.Icon>
-                                    <ic:FluentIcon Icon="Document" IconVariant="Regular" FontSize="24"/>
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="转换与导出（OCR / 表格 / Office）" Click="ConvertExport_Click">
-                                <MenuItem.Icon>
-                                    <ic:FluentIcon Icon="Document" IconVariant="Regular" FontSize="24"/>
-                                </MenuItem.Icon>
+                                <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="PDF（含批注）" Click="SaveAsPdf_Click">
+                                    <MenuItem.Icon>
+                                        <ic:FluentIcon Icon="Save" IconVariant="Regular" FontSize="20"/>
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="Word（每页图片）" Click="SaveAsWord_Click">
+                                    <MenuItem.Icon>
+                                        <ic:FluentIcon Icon="Document" IconVariant="Regular" FontSize="20"/>
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="UInk 墨迹（1.0 / 1.1）" Click="SaveAsUInk_Click">
+                                    <MenuItem.Icon>
+                                        <ic:FluentIcon Icon="DocumentAdd" IconVariant="Regular" FontSize="20"/>
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="UInk 1.1（新标准）" Click="SaveAsUInk11_Click">
+                                    <MenuItem.Icon>
+                                        <ic:FluentIcon Icon="DocumentAdd" IconVariant="Regular" FontSize="20"/>
+                                    </MenuItem.Icon>
+                                </MenuItem>
+                                <Separator Margin="8,3"/>
+                                <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="转换与导出（OCR / 表格 / Office）" Click="ConvertExport_Click">
+                                    <MenuItem.Icon>
+                                        <ic:FluentIcon Icon="ArrowExport" IconVariant="Regular" FontSize="20"/>
+                                    </MenuItem.Icon>
+                                </MenuItem>
                             </MenuItem>
                             <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="打印（Ctrl+P）" Click="PrintPdf_Click">
                                 <MenuItem.Icon>
                                     <ic:FluentIcon Icon="Print" IconVariant="Regular" FontSize="24"/>
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 UInk 墨迹（1.0 / 1.1）" Click="SaveAsUInk_Click">
-                                <MenuItem.Icon>
-                                    <ic:FluentIcon Icon="DocumentAdd" IconVariant="Regular" FontSize="24"/>
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="另存为 UInk 1.1（新标准）" Click="SaveAsUInk11_Click">
-                                <MenuItem.Icon>
-                                    <ic:FluentIcon Icon="DocumentAdd" IconVariant="Regular" FontSize="24"/>
                                 </MenuItem.Icon>
                             </MenuItem>
                             <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="打开 UInk（白板）" Click="OpenUInk_Click">

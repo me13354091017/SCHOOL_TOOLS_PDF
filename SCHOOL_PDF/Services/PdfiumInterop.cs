@@ -100,7 +100,7 @@ internal static class PdfiumInterop
 
             // 上游是 WPF 的预乘 alpha 像素（Pbgra32），PDF 图像要的是直通 alpha。直接写入时
             // 半透明像素的通道值比实际偏小，落到页面上就是笔画边缘发黑、整片墨迹偏暗发虚。
-            pixels = Unpremultiply(pixels);
+            UnpremultiplyInPlace(pixels);
 
             IntPtr page = FPDF_LoadPageRaw(document, pageIndex);
             if (page == IntPtr.Zero)
@@ -239,29 +239,28 @@ internal static class PdfiumInterop
         }
     }
 
-    /// <summary>预乘 alpha（Pbgra32）→ 直通 alpha（BGRA）：c = c*255/a，a=0 时三通道归零。</summary>
-    private static byte[] Unpremultiply(byte[] pixels)
+    /// <summary>预乘 alpha（Pbgra32）→ 直通 alpha（BGRA）：c = c*255/a，a=0 时三通道归零。
+    /// 原地改写：批注位图（一页最多 4096×4096×4 ≈ 64MB）写 PDF 前只属于本次保存，
+    /// 不再复制一份，省掉每页一次的整块分配与拷贝（保存更快、峰值内存少一整页）。</summary>
+    private static void UnpremultiplyInPlace(byte[] pixels)
     {
-        var result = new byte[pixels.Length];
-        Buffer.BlockCopy(pixels, 0, result, 0, pixels.Length);
-        for (int i = 0; i + 3 < result.Length; i += 4)
+        for (int i = 0; i + 3 < pixels.Length; i += 4)
         {
-            int a = result[i + 3];
+            int a = pixels[i + 3];
             if (a == 255)
                 continue;
             if (a == 0)
             {
-                result[i] = 0;
-                result[i + 1] = 0;
-                result[i + 2] = 0;
+                pixels[i] = 0;
+                pixels[i + 1] = 0;
+                pixels[i + 2] = 0;
                 continue;
             }
             int rounding = a >> 1;
-            result[i] = (byte)Math.Min(255, (result[i] * 255 + rounding) / a);
-            result[i + 1] = (byte)Math.Min(255, (result[i + 1] * 255 + rounding) / a);
-            result[i + 2] = (byte)Math.Min(255, (result[i + 2] * 255 + rounding) / a);
+            pixels[i] = (byte)Math.Min(255, (pixels[i] * 255 + rounding) / a);
+            pixels[i + 1] = (byte)Math.Min(255, (pixels[i + 1] * 255 + rounding) / a);
+            pixels[i + 2] = (byte)Math.Min(255, (pixels[i + 2] * 255 + rounding) / a);
         }
-        return result;
     }
 
     internal static bool SaveAsCopy(IntPtr document, Stream output)

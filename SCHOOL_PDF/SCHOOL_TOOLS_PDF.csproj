@@ -21,6 +21,9 @@
   <FileVersion>1.1.0.0</FileVersion>
   <InformationalVersion>1.1.0</InformationalVersion>
   <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  <!-- 发表时预编译（跨平台 R2R）：WPF 冷启动大量时间花在框架代码 JIT 上，
+       预编译后首次窗口出现、首次打开 PDF 都能快一截；代价是安装包略大（约 +15~25MB）。 -->
+  <PublishReadyToRun>true</PublishReadyToRun>
 	<ApplicationIcon>Resources\app.ico</ApplicationIcon>
 	</PropertyGroup>
   <ItemGroup>
