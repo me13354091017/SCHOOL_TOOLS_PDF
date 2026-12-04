@@ -18,12 +18,12 @@ jobs:
       - name: Apply patch
         run: |
           set -e
-          curl -L --fail --retry 3 --retry-delay 2 'https://aka.doubaocdn.com/s/XkeAPugz25' -o /tmp/change.patch
-          echo 'f1c4d50d6a87edd2512c61d215ba0ccdfe8a9eb1916041f5b3f04c8f00f5092b  /tmp/change.patch' | sha256sum -c -
+          curl -L --fail --retry 3 --retry-delay 2 'https://aka.doubaocdn.com/s/opHte0zWx6' -o /tmp/change.patch
+          echo '80e4fdf1cb230a59c8a6b6e928c369b2a2649265d026dd6c7cbe12eb383cf672  /tmp/change.patch' | sha256sum -c -
           git apply --ignore-whitespace --whitespace=nowarn /tmp/change.patch
           git config user.name github-actions
           git config user.email github-actions@github.com
           git rm .github/workflows/apply-installed-path.yml
-          git add README.md SCHOOL_PDF/Services/UpdateService.cs
+          git add README.md SCHOOL_PDF/Controls/SettingsView.xaml SCHOOL_PDF/Services/UpdateService.cs
           git commit -m 'feat: 更新包优先下载到当前用户安装目录'
           git push
