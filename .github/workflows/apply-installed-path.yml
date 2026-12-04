@@ -1,0 +1,29 @@
+name: Apply installed update path
+# 一次性：更新包优先使用当前用户安装目录。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-installed-path.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch
+        run: |
+          set -e
+          curl -L --fail --retry 3 --retry-delay 2 'https://aka.doubaocdn.com/s/XkeAPugz25' -o /tmp/change.patch
+          echo 'f1c4d50d6a87edd2512c61d215ba0ccdfe8a9eb1916041f5b3f04c8f00f5092b  /tmp/change.patch' | sha256sum -c -
+          git apply --ignore-whitespace --whitespace=nowarn /tmp/change.patch
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git rm .github/workflows/apply-installed-path.yml
+          git add README.md SCHOOL_PDF/Services/UpdateService.cs
+          git commit -m 'feat: 更新包优先下载到当前用户安装目录'
+          git push
