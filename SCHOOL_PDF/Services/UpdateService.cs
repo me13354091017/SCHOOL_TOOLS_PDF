@@ -227,14 +227,18 @@ public static class UpdateService
     public static bool HasPendingInstall(AppSettings s) =>
         !string.IsNullOrEmpty(s.DownloadedUpdateVersion) && File.Exists(GetSetupPath());
 
-    /// <summary>启动自清理：待装版本 ≤ 当前版本（说明已装完）时清空标记并存盘，避免重复安装。</summary>
+    /// <summary>启动自清理：待装版本不高于当前版本（说明已装完）时清空标记并存盘，避免重复安装。</summary>
     public static void CleanupInstalledMarker(AppSettings s)
     {
         if (string.IsNullOrEmpty(s.DownloadedUpdateVersion))
             return;
-        if (Version.TryParse(s.DownloadedUpdateVersion, out var v) && NormalizeVersion(v) <= NormalizeVersion(LocalVersion))
+        if (!TryParseTag(s.DownloadedUpdateVersion, out var pending, out var pendingLabel))
+            return;
+
+        var compare = NormalizeVersion(pending).CompareTo(NormalizeVersion(LocalVersion));
+        if (compare < 0 || (compare == 0 && !IsNewerTestBuild(pendingLabel, LocalTestLabel)))
         {
-            ConsoleLog.Write("应用更新", $"清理已装标记: 版本={v} ≤ 当前={CurrentVersion}");
+            ConsoleLog.Write("应用更新", $"清理已装标记: 版本={s.DownloadedUpdateVersion} ≤ 当前={CurrentVersion}");
             s.DownloadedUpdateVersion = "";
             SettingsService.Save(s);
         }
@@ -303,7 +307,7 @@ public static class UpdateService
             var assetUrl = FindAsset(item, SetupFileName)
                 ?? throw new InvalidOperationException($"版本 {tag} 未提供 {SetupFileName} 安装包");
             var body = GetString(item, "body");
-            return new UpdateCheckResult(remote.ToString(), assetUrl, body, isPrerelease);
+            return new UpdateCheckResult(tag.TrimStart('v', 'V'), assetUrl, body, isPrerelease);
         }
 
         return null;
