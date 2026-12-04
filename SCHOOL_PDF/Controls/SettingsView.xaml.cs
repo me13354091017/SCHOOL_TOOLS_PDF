@@ -916,7 +916,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
                 ConsoleLog.Write("应用更新", "立即更新: 已接管安装");
                 await UpdateService.CloseOtherInstancesAsync(); // ② 优雅关闭全部其他实例并等待退出
                 ConsoleLog.Write("应用更新", "立即更新: 实例已退出");
-                UpdateService.StartInstall(UpdateService.GetSetupPath(), restart: true); // ③ 启动安装器
+                UpdateService.StartInstall(UpdateService.GetExistingSetupPath() ?? UpdateService.GetSetupPath(), restart: true); // ③ 启动安装器
                 Application.Current.Shutdown();                 // ④ 退出本实例
             }
             catch (Exception ex)
