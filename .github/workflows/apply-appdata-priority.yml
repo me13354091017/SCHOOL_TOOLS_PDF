@@ -1,0 +1,29 @@
+name: Apply AppData update path
+# 一次性：更新包恢复优先下载到用户数据目录。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-appdata-priority.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch
+        run: |
+          set -e
+          curl -L --fail --retry 3 --retry-delay 2 'https://aka.doubaocdn.com/s/9zaxPbfRbU' -o /tmp/change.patch
+          echo '9d4502e0d29088d5a10eeb0a8ecb733c2baaa235e1c8458c8bfd9edb67a0ae58  /tmp/change.patch' | sha256sum -c -
+          git apply --ignore-whitespace --whitespace=nowarn /tmp/change.patch
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git rm .github/workflows/apply-appdata-priority.yml
+          git add README.md SCHOOL_PDF/Controls/SettingsView.xaml SCHOOL_PDF/Services/UpdateService.cs
+          git commit -m 'fix: 更新包优先下载到用户数据目录'
+          git push
