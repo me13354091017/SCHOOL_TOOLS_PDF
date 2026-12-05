@@ -19,27 +19,54 @@ namespace SchoolPdf;
 public partial class MainWindow
 {
     private bool _inkRecoveryWired;
+    private bool _inkRecoveryDeferred;                                        // 已排到窗口 Loaded 再挂
     private readonly Dictionary<int, TouchDevice> _recoveryDevices = new();   // 触摸 id → 设备对象（校验是否仍活跃）
 
-    /// <summary>挂自愈入口（幂等；App 在首次 Activated 时调用一次）。</summary>
+    /// <summary>挂自愈入口（幂等；窗口构造完成后调用）。</summary>
     public void EnableInkRecovery()
     {
         if (_inkRecoveryWired)
             return;
-        _inkRecoveryWired = true;
 
-        // 新手指落下：顺手清理抬指丢失留下的僵尸触点
-        PagesScrollViewer.AddHandler(UIElement.PreviewTouchDownEvent,
-            new EventHandler<TouchEventArgs>(InkRecovery_PreviewTouchDown), true);
-        PagesScrollViewer.AddHandler(UIElement.PreviewTouchUpEvent,
-            new EventHandler<TouchEventArgs>(InkRecovery_PreviewTouchUp), true);
+        // 命名元素由 InitializeComponent 赋值。应用级 Activated（WM_ACTIVATEAPP）可能在本窗口
+        // 构造途中就被派发——消息进队列后在嵌套消息泵里执行，此时 PagesScrollViewer 还是 null，
+        // 直接 AddHandler 会 NullReferenceException（1.1.1-beta.3 启动即崩就是这个）。
+        // 这里不硬挂：先记下意图，等窗口 Loaded（构造与布局都完了）再补。
+        if (PagesScrollViewer is null)
+        {
+            if (_inkRecoveryDeferred)
+                return;
+            _inkRecoveryDeferred = true;
+            Loaded += (_, _) =>
+            {
+                _inkRecoveryDeferred = false;
+                EnableInkRecovery();
+            };
+            return;
+        }
 
-        // 触控笔落下：双指手势不可能与笔同时进行，说明抑制态已过期
-        AddHandler(UIElement.PreviewStylusDownEvent,
-            new StylusDownEventHandler(InkRecovery_PreviewStylusDown), true);
+        try
+        {
+            // 新手指落下：顺手清理抬指丢失留下的僵尸触点
+            PagesScrollViewer.AddHandler(UIElement.PreviewTouchDownEvent,
+                new EventHandler<TouchEventArgs>(InkRecovery_PreviewTouchDown), true);
+            PagesScrollViewer.AddHandler(UIElement.PreviewTouchUpEvent,
+                new EventHandler<TouchEventArgs>(InkRecovery_PreviewTouchUp), true);
 
-        // 窗口失焦：手指抬起时事件常落到别的窗口，是抬指丢失最常见的场景
-        Deactivated += (_, _) => ForceRecoverInkLock();
+            // 触控笔落下：双指手势不可能与笔同时进行，说明抑制态已过期
+            AddHandler(UIElement.PreviewStylusDownEvent,
+                new StylusDownEventHandler(InkRecovery_PreviewStylusDown), true);
+
+            // 窗口失焦：手指抬起时事件常落到别的窗口，是抬指丢失最常见的场景
+            Deactivated += (_, _) => ForceRecoverInkLock();
+
+            _inkRecoveryWired = true;   // 全部挂完才置位：挂到一半出问题，下次调用还能重来
+        }
+        catch (Exception ex)
+        {
+            // 自愈是附加能力：挂不上只记日志，不能让它把启动流程顶出错误弹窗
+            App.Log("EnableInkRecovery", ex);
+        }
     }
 
     private void InkRecovery_PreviewTouchDown(object? sender, TouchEventArgs e)
