@@ -17,9 +17,9 @@
   <Product>SCHOOL_TOOLS_PDF</Product>
   <Authors>周之尧</Authors>
   <Company>SCHOOL Tools</Company>
-  <AssemblyVersion>1.1.0.0</AssemblyVersion>
-  <FileVersion>1.1.0.0</FileVersion>
-  <InformationalVersion>1.1.0</InformationalVersion>
+  <AssemblyVersion>1.1.1.0</AssemblyVersion>
+  <FileVersion>1.1.1.0</FileVersion>
+  <InformationalVersion>1.1.1</InformationalVersion>
   <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   <!-- 发表时预编译（跨平台 R2R）：WPF 冷启动大量时间花在框架代码 JIT 上，
        预编译后首次窗口出现、首次打开 PDF 都能快一截；代价是安装包略大（约 +15~25MB）。 -->
