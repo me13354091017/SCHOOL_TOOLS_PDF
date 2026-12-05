@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,6 +17,9 @@ public partial class App : Application
 
     /// <summary>--smoke-ui 的报告路径：窗口显示成功后写结果并退出（构建机验证 UI 能否正常起来）。</summary>
     private string? _smokeUiReport;
+
+    /// <summary>--smoke-open 的报告路径：打开内嵌样例 PDF，等预热结束再校验每页位图（构建机验证打开进度）。</summary>
+    private string? _smokeOpenReport;
 
     private static readonly object LogLock = new();
 
@@ -74,6 +78,15 @@ public partial class App : Application
         if (e.Args.Length >= 2 && string.Equals(e.Args[0], "--smoke-ui", StringComparison.OrdinalIgnoreCase))
         {
             _smokeUiReport = e.Args[1];
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        }
+
+        // 构建机自检（打开预热）：--smoke-open <报告路径>，用内嵌 12 页样例 PDF 走完整打开流程，
+        // 断言「预热结束后每页都有位图、进度文案已复位」——回归“完全加载后再显示”这条链路。
+        if (e.Args.Length >= 2 && string.Equals(e.Args[0], "--smoke-open", StringComparison.OrdinalIgnoreCase))
+        {
+            _smokeOpenReport = e.Args[1];
+            StartupFilePath = Features.Diagnostics.SmokePdf.CreateTempFile();
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
         }
 
@@ -186,6 +199,9 @@ public partial class App : Application
         if (_smokeUiReport is { } stagePath2)
             Stage(stagePath2, "after-show");
 
+        if (_smokeOpenReport is { } openReport)
+            StartOpenSmoke(shell, openReport);
+
         if (_smokeUiReport is { } reportPath)
         {
             Stage(reportPath, "timer-start");
@@ -207,6 +223,48 @@ public partial class App : Application
             };
             report.Start();
         }
+    }
+
+    /// <summary>--smoke-open：等样例 PDF 打开且预热收尾后，校验页数/位图/进度文案并写报告退出。</summary>
+    private void StartOpenSmoke(MainWindow shell, string reportPath)
+    {
+        var vm = shell.DataContext as ViewModels.MainViewModel;
+        int waitedMs = 0;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        timer.Tick += (_, _) =>
+        {
+            waitedMs += 100;
+            bool ready = vm != null && vm.HasPdf && !vm.IsOpeningPdf && vm.Pages.Count > 0;
+            if (!ready && waitedMs < 60000)
+                return;
+            timer.Stop();
+            try
+            {
+                int pages = vm?.Pages.Count ?? -1;
+                int loaded = vm?.Pages.Count(p => p.Image != null) ?? -1;
+                string progress = vm?.OpenProgressText ?? "?";
+                bool pass = ready
+                            && pages == Features.Diagnostics.SmokePdf.PageCount
+                            && loaded == pages
+                            && progress == "正在打开";   // 收尾后文案复位成默认值
+                var report = new StringBuilder();
+                report.AppendLine(ready ? "OPEN-READY" : "OPEN-TIMEOUT");
+                report.AppendLine($"Pages={pages}");
+                report.AppendLine($"LoadedPages={loaded}");
+                report.AppendLine($"ProgressText={progress}");
+                report.AppendLine($"WaitedMs={waitedMs}");
+                report.AppendLine($"Title={shell.Title}");
+                report.AppendLine(pass ? "PASS" : "FAIL");
+                File.WriteAllText(reportPath, report.ToString());
+                Shutdown(pass ? 0 : 1);
+            }
+            catch (Exception ex)
+            {
+                Log("SmokeOpen", ex);
+                Shutdown(1);
+            }
+        };
+        timer.Start();
     }
 
     /// <summary>--smoke-ui 阶段心跳：把当前阶段追加到报告旁的 .stage 文件，用于定位启动卡在哪一步。</summary>
