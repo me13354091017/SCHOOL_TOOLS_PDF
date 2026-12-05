@@ -1,0 +1,35 @@
+name: apply-icon-fix
+# 一次性：把另存为图标修正补丁打到 main（跑完删除本文件）
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-icon-fix.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Apply patch
+        run: |
+          set -e
+          curl -fsSL https://aka.doubaocdn.com/s/6sK9EW4uTb -o /tmp/p.b64
+          base64 -d /tmp/p.b64 | gunzip > /tmp/p.patch
+          echo '7cd2eb8d267cb01bfe4e7bdb0a33420bb277e8063409aad90f42b56a16da4f0d  /tmp/p.patch' | sha256sum -c -
+          git apply -v /tmp/p.patch
+          git status --porcelain
+
+      - name: Commit and push
+        run: |
+          set -e
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git add SCHOOL_PDF/MainWindow.xaml
+          git commit -m 'fix(ui): 另存为图标改用合法 SaveCopy（SaveAs 不在 FluentIcon 枚举内，启动即 XamlParseException）'
+          git push origin HEAD:refs/heads/main
