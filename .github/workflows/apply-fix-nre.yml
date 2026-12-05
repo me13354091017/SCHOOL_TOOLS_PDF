@@ -1,0 +1,35 @@
+name: apply-fix-nre
+# 一次性：把墨迹自愈 NRE 修复补丁打到 main（跑完删除本文件）
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-fix-nre.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Apply patch
+        run: |
+          set -e
+          curl -fsSL https://aka.doubaocdn.com/s/Dhq6jst4Vs -o /tmp/p.b64
+          base64 -d /tmp/p.b64 | gunzip > /tmp/p.patch
+          echo '48ec242a5383b29011133a9fdfbd36592083c3fd5ae790d26d40ab5499cde327  /tmp/p.patch' | sha256sum -c -
+          git apply -v /tmp/p.patch
+          git status --porcelain
+
+      - name: Commit and push
+        run: |
+          set -e
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git add SCHOOL_PDF/App.xaml.cs SCHOOL_PDF/MainWindow_InkRecovery.cs
+          git commit -m 'fix(ink): 墨迹自愈避开窗口构造期空引用（启动即崩）'
+          git push origin HEAD:refs/heads/main
