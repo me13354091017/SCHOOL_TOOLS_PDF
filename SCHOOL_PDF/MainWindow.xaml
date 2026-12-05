@@ -343,7 +343,7 @@
                             <!-- 另存为：把所有"另存为…"入口和转换导出收进二级菜单，一级菜单保持短 -->
                             <MenuItem Style="{StaticResource SubMenuGroupStyle}" Header="另存为">
                                 <MenuItem.Icon>
-                                    <ic:FluentIcon Icon="SaveAs" IconVariant="Regular" FontSize="20"/>
+                                    <ic:FluentIcon Icon="SaveCopy" IconVariant="Regular" FontSize="20"/>
                                 </MenuItem.Icon>
                                 <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="PDF（含批注）" Click="SaveAsPdf_Click">
                                     <MenuItem.Icon>
