@@ -154,15 +154,10 @@ public partial class MainWindow
         };
     }
 
-    /// <summary>触摸写字用的单点集合：一次触摸 Move 会触发几十次，每次 new 一个集合等于凭空制造垃圾。
-    /// AppendSamples 内部会把点拷走，所以这里可以复用同一块，只在写入前清空。</summary>
-    private StylusPointCollection? _touchPointBuffer;
-
-    private StylusPointCollection BuildTouchPoints(Point point)
+    private static StylusPointCollection BuildTouchPoints(Point point)
     {
         // 触摸没有真实压力：固定 0.5，笔迹等宽（与画板多指书写一致）
-        var points = _touchPointBuffer ??= new StylusPointCollection(1);
-        points.Clear();
+        var points = new StylusPointCollection(1);
         points.Add(new StylusPoint(point.X, point.Y, 0.5f));
         return points;
     }
