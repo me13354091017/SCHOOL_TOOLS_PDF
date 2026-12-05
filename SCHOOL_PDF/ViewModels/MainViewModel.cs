@@ -79,6 +79,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private int _preloadPinnedCount;                 // 预算内整份留存的页数：这些页滚出缓冲区也不释放
     private string _openProgressText = string.Empty; // 加载页文案（“已加载 12 / 30 页”）
     private bool _isPreloadingOpen;                  // 打开预热进行中：渲染完成直接落位，不受滚动窗口记账约束
+    private readonly Dictionary<int, int> _preloadAttempts = new();   // 预热重试计数：坏页最多试 3 次，别刷屏也别卡住
     private bool _isRebuildingPages;                 // ReloadPages 进行中：Pages 与 _pageTopDips 处于不一致中间态，抑制滚动驱动处理
     private double _widthFit = 1.0;                  // 宽度适配系数：页面槽位固定，宽度变化只更新此系数（整层等比缩放）
     private readonly Dictionary<int, int> _pageRotations = new();   // 页索引 → 旋转角（0/90/180/270，仅非 0 记录；旋转只作用于当前页）
@@ -1002,6 +1003,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _openReadyElapsedMs = 0;
         _openPreloadIndex = 0;
         _openPreloadTotal = Pages.Count;
+        _preloadAttempts.Clear();
         PlanPreload();
 
         if (_openPreloadTotal == 0)
@@ -1071,12 +1073,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             int requestEnd = Math.Min(_openPreloadTotal, _openPreloadIndex + OpenPreloadAhead);
             for (int i = _openPreloadIndex; i < requestEnd; i++)
             {
-                if (Pages[i].Image == null && !_pendingPageRenders.Contains(i))
-                    StartPageRender(i, wantHi: false);
+                if (Pages[i].Image != null || _pendingPageRenders.Contains(i))
+                    continue;
+                _preloadAttempts.TryGetValue(i, out int tries);
+                if (tries >= 3)
+                    continue;   // 这一页连续渲染失败：不再白渲染，进度直接跳过（坏页不拖死整个打开）
+                _preloadAttempts[i] = tries + 1;
+                StartPageRender(i, wantHi: false);
             }
 
             bool advanced = false;
-            while (_openPreloadIndex < _openPreloadTotal && Pages[_openPreloadIndex].Image != null)
+            while (_openPreloadIndex < _openPreloadTotal
+                   && (Pages[_openPreloadIndex].Image != null || PreloadGaveUp(_openPreloadIndex)))
             {
                 int ready = _openPreloadIndex;
                 _openPreloadIndex++;
@@ -1109,6 +1117,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             FinishOpenPreload();   // 预热异常不卡加载页
         }
     }
+
+    /// <summary>该页预热已放弃（连续 3 次渲染失败）：按“已处理”跳过，不让故障页卡住打开进度。</summary>
+    private bool PreloadGaveUp(int index) =>
+        _preloadAttempts.TryGetValue(index, out int tries) && tries >= 3;
 
     /// <summary>收尾：停轮询、清文案、撤加载页，并把可见页交回常规渲染策略（放大补清晰位图）。</summary>
     private void FinishOpenPreload()
@@ -1178,6 +1190,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _pdf.ClearCache();
         _openReadyTimer?.Stop();   // 换文档：上一份的预热轮询作废
         _isPreloadingOpen = false;
+        _preloadAttempts.Clear();
         _preloadPinnedCount = 0;   // 上一份的留存策略作废
         _openPreloadIndex = 0;
         _openPreloadTotal = 0;
