@@ -1,0 +1,41 @@
+name: Apply preload patch
+# 一次性：拉取补丁直链，校验哈希后应用到 main 并推送。用完即删。
+on:
+  push:
+    paths:
+      - .github/workflows/apply-preload.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply patch
+        env:
+          PATCH_URL: https://aka.doubaocdn.com/s/tGAVyAZkVH
+          PATCH_SHA256: 8e1c8ddd82aaafa95ef262979dc7f3bfb0542325378d94d2947a33255ddcf01d
+        run: |
+          set -e
+          curl -fsSL "$PATCH_URL" -o /tmp/p.patch
+          echo "$PATCH_SHA256  /tmp/p.patch" | sha256sum -c -
+          if ! git apply --check /tmp/p.patch 2>/tmp/err.txt; then
+            git switch -c patchcheck
+            { echo 'APPLY FAILED'; echo; cat /tmp/err.txt; } > apply-error.txt
+            git add apply-error.txt
+            git -c user.name=stp-bot -c user.email=stp-bot@users.noreply.github.com commit -m 'chore: record patch apply failure'
+            git push origin HEAD:patchcheck
+            exit 1
+          fi
+          git apply /tmp/p.patch
+      - name: Commit and push
+        run: |
+          set -e
+          git config user.name stp-bot
+          git config user.email stp-bot@users.noreply.github.com
+          git add -A SCHOOL_PDF
+          git commit -m 'feat(open): 打开 PDF 逐页预热并显示已加载 k / N 页，全部就绪后再显示文档；新增 --smoke-open 自检'
+          git push origin HEAD:main
