@@ -703,7 +703,7 @@
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                 <ui:ProgressRing IsActive="True" IsIndeterminate="True"
                                  Width="64" Height="64" HorizontalAlignment="Center"/>
-                <TextBlock Text="正在打开" FontSize="18"
+                <TextBlock Text="{Binding OpenProgressText}" FontSize="18"
                            Foreground="{DynamicResource SecondaryForegroundBrush}"
                            Margin="0,16,0,0" HorizontalAlignment="Center"/>
             </StackPanel>

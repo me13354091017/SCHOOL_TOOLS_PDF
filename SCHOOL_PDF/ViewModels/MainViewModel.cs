@@ -43,6 +43,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private const int ReleaseIdleMs = 1000;    // 无缩放/滚动空闲多久释放内存
     private const int OpenReadyPollMs = 100;      // 首屏就绪轮询间隔
     private const int OpenReadyTimeoutMs = 15000; // 就绪兜底时限：超时强制撤加载页（渲染失败不卡死）
+    private const int OpenPreloadPollMs = 30;     // 打开预热轮询间隔（逐页推进进度）
+    private const int OpenPreloadAhead = 3;       // 预热提前请求的页数（后台并行渲染）
+    private const int OpenPreloadBudgetMs = 12000;        // 预热最多等多久：超大文档到点就放行，剩余页滚动时按需渲染
+    private const long OpenPreloadBudgetBytes = 512L * 1024 * 1024;   // 预算内整份留存页位图（滚动不再闪白）
     private const int RebuildPageSliceMs = 8;     // 页面容器拆除/填充时间片：每片让帧一次，圆圈动画不冻结
     /// <summary>缩放倍率：每档固定 ×1.1，保证各倍率下滚轮手感一致。</summary>
     public const double ZoomStepFactor = 1.1;
@@ -67,8 +71,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private DispatcherTimer? _scrollDebounceTimer;   // 滚动停止：只补 base，不清晰
     private DispatcherTimer? _sharpenTimer;          // 缩放停止：清晰当前页一次
     private DispatcherTimer? _releaseTimer;          // 空闲 1s：hi→base 释放内存
-    private DispatcherTimer? _openReadyTimer;        // 首屏就绪轮询：视口可见页位图齐了才撤加载页
+    private DispatcherTimer? _openReadyTimer;        // 打开预热轮询：逐页渲染并推进“已加载 k / N 页”
     private int _openReadyElapsedMs;                 // 已轮询时长（超时兜底）
+    private int _openPreloadIndex;                   // 预热进度：下一张待确认就绪的页
+    private int _openPreloadTotal;                   // 预热总页数（打开时的页数快照）
+    private int _openPreloadKeep;                    // 超预算时保留最近多少页位图（0 = 不留，按常规滚动策略释放）
+    private int _preloadPinnedCount;                 // 预算内整份留存的页数：这些页滚出缓冲区也不释放
+    private string _openProgressText = string.Empty; // 加载页文案（“已加载 12 / 30 页”）
+    private bool _isPreloadingOpen;                  // 打开预热进行中：渲染完成直接落位，不受滚动窗口记账约束
     private bool _isRebuildingPages;                 // ReloadPages 进行中：Pages 与 _pageTopDips 处于不一致中间态，抑制滚动驱动处理
     private double _widthFit = 1.0;                  // 宽度适配系数：页面槽位固定，宽度变化只更新此系数（整层等比缩放）
     private readonly Dictionary<int, int> _pageRotations = new();   // 页索引 → 旋转角（0/90/180/270，仅非 0 记录；旋转只作用于当前页）
@@ -156,6 +166,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(IsToolbarVisible));
             }
         }
+    }
+
+    /// <summary>加载页进度文案：为空时显示“正在打开”，预热阶段是“已加载 k / N 页”。</summary>
+    public string OpenProgressText
+    {
+        get => string.IsNullOrEmpty(_openProgressText) ? "正在打开" : _openProgressText;
+        private set => SetField(ref _openProgressText, value);
     }
 
     public int TotalPages => Pages.Count;
@@ -797,7 +814,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 stopwatch.Stop();
                 ConsoleLog.Write("PDF打开",
                     $"打开成功: 页数={_pdf.PageCount}, 恢复墨迹页={sizes.pageInks.Count}, 画板槽={sizes.boardSlots.Count}, 耗时={stopwatch.ElapsedMilliseconds}ms");
-                BeginWaitFirstScreenReady();
+                BeginOpenPreload();
             }));
         }
         catch (PdfRenderService.PasswordRequiredException)
@@ -978,49 +995,138 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         InkTool.LoadFromSettings(Settings);   // 装入各类型记忆并按记忆页签装入活动值
     }
 
-    /// <summary>启动首屏就绪轮询：恢复位置后视口内页面位图全部就位才撤加载页；超时兜底强制退出。</summary>
-    private void BeginWaitFirstScreenReady()
+    /// <summary>打开预热：逐页渲染 base 位图，加载页上实时显示“已加载 k / N 页”，全部页都就绪后才撤加载页。
+    /// 预算内（≤512MB 像素）整份留在内存，滚动时不再出现空白页；超预算只留最近若干页，超大文档最多等 12 秒。</summary>
+    private void BeginOpenPreload()
     {
         _openReadyElapsedMs = 0;
-        _openReadyTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(OpenReadyPollMs) };
-        _openReadyTimer.Tick -= OnOpenReadyTick;
-        _openReadyTimer.Tick += OnOpenReadyTick;
+        _openPreloadIndex = 0;
+        _openPreloadTotal = Pages.Count;
+        PlanPreload();
+
+        if (_openPreloadTotal == 0)
+        {
+            _isPreloadingOpen = false;
+            FinishOpenPreload();
+            return;
+        }
+
+        _isPreloadingOpen = true;
+        OpenProgressText = $"已加载 0 / {_openPreloadTotal} 页";
+        _openReadyTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(OpenPreloadPollMs) };
+        _openReadyTimer.Stop();
+        _openReadyTimer.Interval = TimeSpan.FromMilliseconds(OpenPreloadPollMs);
+        _openReadyTimer.Tick -= OnOpenPreloadTick;
+        _openReadyTimer.Tick += OnOpenPreloadTick;
         _openReadyTimer.Start();
     }
 
-    private void OnOpenReadyTick(object? sender, EventArgs e)
+    /// <summary>估算整份 base 位图的像素字节：预算内整份 pin 住，超预算按平均页大小换算可保留页数。</summary>
+    private void PlanPreload()
     {
-        bool done = false;
+        long estimate = 0;
+        for (int i = 0; i < Pages.Count; i++)
+        {
+            var page = Pages[i];
+            if (page.Width <= 0 || page.Height <= 0)
+                continue;
+            int w = GetBaseWidth(page.Width);
+            if (w <= 0)
+                continue;
+            long h = Math.Max(1, (long)Math.Round((double)w * page.Height / page.Width));
+            estimate += (long)w * h * 4;
+        }
+
+        if (estimate <= OpenPreloadBudgetBytes)
+        {
+            _preloadPinnedCount = Pages.Count;   // 预算内：整份留存
+            _openPreloadKeep = 0;
+        }
+        else
+        {
+            long average = Math.Max(1, estimate / Math.Max(1, Pages.Count));
+            _preloadPinnedCount = 0;
+            _openPreloadKeep = (int)Math.Clamp(OpenPreloadBudgetBytes / average, 4, Pages.Count);
+        }
+        ConsoleLog.Write("PDF打开",
+            $"预热计划: 页={Pages.Count}, 估算={estimate / 1024 / 1024}MB, 整份留存={_preloadPinnedCount}, 保留最近={_openPreloadKeep}");
+    }
+
+    private void OnOpenPreloadTick(object? sender, EventArgs e)
+    {
         try
         {
-            if (!HasPdf) done = true;   // 文档被关闭/回主页：直接放行
-            else if (_lastViewportHeight > 0 && Pages.Count > 0)
+            if (!IsOpeningPdf)
             {
-                var (first, last) = GetVisiblePageRange(_lastVerticalOffset, _lastViewportHeight);
-                done = true;
-                for (int i = first; i <= last; i++)
-                    if (Pages[i].Image == null) { done = false; break; }   // 可见页还有没位图的
+                _openReadyTimer?.Stop();   // 加载页已撤（被别的路径提前收尾）：停轮询即可
+                return;
             }
-            _openReadyElapsedMs += OpenReadyPollMs;
-            if (_openReadyElapsedMs >= OpenReadyTimeoutMs)
+            if (!HasPdf || Pages.Count == 0 || _openPreloadTotal != Pages.Count)
             {
-                App.LogText($"OpenReady: 首屏位图未在 {OpenReadyTimeoutMs}ms 内就绪，强制撤加载页");
-                done = true;
+                FinishOpenPreload();   // 文档被关掉/换掉：直接放行
+                return;
+            }
+
+            // 提前几页一起请求：渲染在后台线程，轮询只负责确认“已就绪”的连续页
+            int requestEnd = Math.Min(_openPreloadTotal, _openPreloadIndex + OpenPreloadAhead);
+            for (int i = _openPreloadIndex; i < requestEnd; i++)
+            {
+                if (Pages[i].Image == null && !_pendingPageRenders.Contains(i))
+                    StartPageRender(i, wantHi: false);
+            }
+
+            bool advanced = false;
+            while (_openPreloadIndex < _openPreloadTotal && Pages[_openPreloadIndex].Image != null)
+            {
+                int ready = _openPreloadIndex;
+                _openPreloadIndex++;
+                advanced = true;
+                // 超预算：只留最近 keep 页，滚太远的照旧释放
+                int release = ready - _openPreloadKeep;
+                if (_openPreloadKeep > 0 && release >= 0 && release < Pages.Count)
+                    Pages[release].Image = null;
+            }
+
+            if (advanced)
+                OpenProgressText = $"已加载 {_openPreloadIndex} / {_openPreloadTotal} 页";
+
+            if (_openPreloadIndex >= _openPreloadTotal)
+            {
+                FinishOpenPreload();
+                return;
+            }
+
+            _openReadyElapsedMs += OpenPreloadPollMs;
+            if (_openReadyElapsedMs >= OpenPreloadBudgetMs)
+            {
+                App.LogText($"OpenPreload: {OpenPreloadBudgetMs}ms 内只加载到 {_openPreloadIndex}/{_openPreloadTotal} 页，剩余页改滚动按需渲染");
+                FinishOpenPreload();
             }
         }
         catch (Exception ex)
         {
-            App.Log("OnOpenReadyTick", ex);
-            done = true;   // 就绪判断异常不卡加载页
+            App.Log("OnOpenPreloadTick", ex);
+            FinishOpenPreload();   // 预热异常不卡加载页
         }
-        finally
+    }
+
+    /// <summary>收尾：停轮询、清文案、撤加载页，并把可见页交回常规渲染策略（放大补清晰位图）。</summary>
+    private void FinishOpenPreload()
+    {
+        if (!_isPreloadingOpen && !IsOpeningPdf)
+            return;   // 已收尾：避免重复撤页/重复 UpdateVisiblePages
+        _openReadyTimer?.Stop();
+        if (_openReadyTimer != null)
+            _openReadyTimer.Tick -= OnOpenPreloadTick;
+        _isPreloadingOpen = false;
+        _openProgressText = string.Empty;
+        OnPropertyChanged(nameof(OpenProgressText));
+        IsOpeningPdf = false;
+
+        if (HasPdf && _lastViewportHeight > 0)
         {
-            if (done)
-            {
-                _openReadyTimer!.Stop();
-                _openReadyTimer.Tick -= OnOpenReadyTick;
-                IsOpeningPdf = false;
-            }
+            _loadedStartIndex = _loadedEndIndex = -1;   // 预热位图是直接塞进页模型的，不进滚动缓冲记账
+            UpdateVisiblePages(_lastVerticalOffset, _lastViewportHeight);
         }
     }
 
@@ -1039,6 +1145,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _pageTopDips = Array.Empty<double>();
         _thumbTopDips = Array.Empty<double>();
         _loadedStartIndex = _loadedEndIndex = -1;
+        _preloadPinnedCount = 0;
         _thumbLoadedStartIndex = _thumbLoadedEndIndex = -1;
         _firstVisiblePageIndex = 0;
         _pageRotations.Clear();   // 回到主页：逐页旋转态复位（下一文档按自身侧车 db 恢复）
@@ -1069,6 +1176,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _releaseTimer?.Stop();
 
         _pdf.ClearCache();
+        _openReadyTimer?.Stop();   // 换文档：上一份的预热轮询作废
+        _isPreloadingOpen = false;
+        _preloadPinnedCount = 0;   // 上一份的留存策略作废
+        _openPreloadIndex = 0;
+        _openPreloadTotal = 0;
         _loadedStartIndex = -1;
         _loadedEndIndex = -1;
         _thumbLoadedStartIndex = -1;
@@ -1573,6 +1685,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             for (int i = _loadedStartIndex; i <= _loadedEndIndex; i++)
             {
+                if (i < _preloadPinnedCount)
+                    continue;   // 预热后整份留存：预算内的页滚出缓冲区也不释放（回扫不再闪白）
                 if (i < startIndex || i > endIndex)
                 {
                     Pages[i].Image = null;
@@ -1662,6 +1776,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
         if (task.Result is not BitmapSource bmp)
             return;
+
+        if (_isPreloadingOpen && index < _openPreloadTotal)
+        {
+            page.Image = bmp;   // 打开预热：与滚动窗口记账无关，位图直接落位（进度由轮询推进）
+            return;
+        }
 
         // 已滚出缓冲区（LoadPageImages 已置 Image=null）：丢弃。
         if (index < _loadedStartIndex || index > _loadedEndIndex)
