@@ -92,10 +92,6 @@ public partial class App : Application
         // 启动后台预热：提前加载 pdfium / sqlite 原生库（首次打开文档、首次读写墨迹库少等一截）。
         StartupPrewarm.Run();
 
-        // PDF 页面墨迹自愈：双指手势的抬指事件丢失后 EditingMode 会永久停在 None（光标还在，但笔和手指都写不出墨迹）。
-        // 首次 Activated 时窗口已创建，交给它挂自愈入口。
-        RegisterInkRecoveryOnActivated();
-
         // 设置界面「墨迹保存清晰度上限」滑条：SettingsView.xaml 过大（80KB+），改由代码在
         // 「墨迹书写」页末尾追加一张 SettingsCard（1~4 倍，值写回 Settings.json）。
         RegisterInkQualityCard();
@@ -181,6 +177,12 @@ public partial class App : Application
             Stage(stagePath1, "after-create");
         MainWindow = shell;
         shell.Show();
+
+        // PDF 页面墨迹自愈：双指手势的抬指事件丢失后 EditingMode 会永久停在 None（光标还在，但笔和手指都写不出墨迹）。
+        // 在这里挂而不再等 Application.Activated：WM_ACTIVATEAPP 可能在窗口构造途中就派发，
+        // 那时命名元素（PagesScrollViewer）还没赋值。Show 之后构造一定完成，EnableInkRecovery 自身还有兜底。
+        shell.EnableInkRecovery();
+
         if (_smokeUiReport is { } stagePath2)
             Stage(stagePath2, "after-show");
 
@@ -215,18 +217,6 @@ public partial class App : Application
             File.AppendAllText(reportPath + ".stage", $"{DateTime.Now:HH:mm:ss.fff} {stage}{Environment.NewLine}");
         }
         catch { /* 心跳失败不影响主流程 */ }
-    }
-
-    /// <summary>窗口首次激活时给主窗口挂墨迹自愈入口（窗口在 OnStartup 末尾创建，这里等 Activated）。</summary>
-    private void RegisterInkRecoveryOnActivated()
-    {
-        void OnActivatedOnce(object? sender, EventArgs e)
-        {
-            Activated -= OnActivatedOnce;
-            if (MainWindow is SchoolPdf.MainWindow window)
-                window.EnableInkRecovery();
-        }
-        Activated += OnActivatedOnce;
     }
 
     /// <summary>设置界面追加「墨迹保存清晰度上限」滑条（见 <see cref="AttachInkQualityCard"/>）。</summary>
