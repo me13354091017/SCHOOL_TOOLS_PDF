@@ -1,0 +1,48 @@
+name: validate-xaml
+# XAML 静态体检：改动 XAML 就比对 FluentIcon 枚举，防止拼错图标名导致启动 XamlParseException
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'SCHOOL_PDF/**/*.xaml'
+      - '.github/workflows/validate-xaml.yml'
+  workflow_dispatch:
+
+jobs:
+  icon-names:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore（只为了让 FluentIcons 包落到本地缓存）
+        run: dotnet restore SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj
+
+      - name: 校验 XAML 里的 FluentIcon 名称
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dll = Get-ChildItem "$env:USERPROFILE\.nuget\packages\fluenticons.common" -Recurse -Filter 'FluentIcons.Common.dll' |
+                 Where-Object { $_.FullName -like '*netstandard2.0*' } | Select-Object -First 1
+          if (-not $dll) { throw 'FluentIcons.Common.dll 没找到' }
+          $asm = [System.Reflection.Assembly]::LoadFrom($dll.FullName)
+          $icon = [Enum]::GetNames($asm.GetType('FluentIcons.Common.Icon'))
+          $sym  = [Enum]::GetNames($asm.GetType('FluentIcons.Common.Symbol'))
+          $bad = New-Object System.Collections.Generic.List[string]
+          Get-ChildItem 'SCHOOL_PDF' -Recurse -Filter '*.xaml' | ForEach-Object {
+            $file = $_
+            $text = Get-Content $file.FullName -Raw
+            foreach ($m in [regex]::Matches($text, '<ic:FluentIcon[^>]*?Icon="([A-Za-z0-9_]+)"')) {
+              $name = $m.Groups[1].Value
+              if (($icon -notcontains $name) -or ($sym -notcontains $name)) {
+                $line = ($text.Substring(0, $m.Index) -split "`n").Count
+                $bad.Add("$($file.Name):$line  $name")
+              }
+            }
+          }
+          if ($bad.Count -gt 0) { throw "非法图标名: $($bad -join ', ')" }
+          Write-Output 'FluentIcon 名称全部合法'
