@@ -18,6 +18,49 @@ internal struct TimePressureSample
     public double Y;
     public double T;   // 相对落笔时刻的毫秒数
     public double P;   // 硬件压力（鼠标/触摸恒 0.5）
+    public double V;   // ICC CE 实时软笔压力（速度混合硬件压力，0.08~1）
+}
+
+/// <summary>一欧元滤波（One Euro Filter）：ICC CE 实时软笔用它平滑压力，低速时稳、快速时跟手不滞后。
+/// 参数与 ICC CE 一致（MinCutoff=1、Beta=0.02、DCutoff=1）。</summary>
+internal sealed class OneEuroFilter
+{
+    private readonly double _minCutoff;
+    private readonly double _beta;
+    private readonly double _dCutoff;
+    private double _xHat, _dxHat, _lastRaw;
+    private bool _hasLastRaw, _hasX, _hasDx;
+
+    public OneEuroFilter(double minCutoff, double beta, double dCutoff)
+    {
+        _minCutoff = minCutoff;
+        _beta = beta;
+        _dCutoff = dCutoff;
+    }
+
+    public double Filter(double value, double dtSeconds)
+    {
+        double dt = Math.Max(1e-4, dtSeconds);
+        double rawDx = _hasLastRaw ? (value - _lastRaw) / dt : 0.0;
+        _lastRaw = value;
+        _hasLastRaw = true;
+
+        double aD = Alpha(_dCutoff, dt);
+        _dxHat = _hasDx ? _dxHat + aD * (rawDx - _dxHat) : rawDx;
+        _hasDx = true;
+
+        double cutoff = _minCutoff + _beta * Math.Abs(_dxHat);
+        double a = Alpha(cutoff, dt);
+        _xHat = _hasX ? _xHat + a * (value - _xHat) : value;
+        _hasX = true;
+        return _xHat;
+    }
+
+    private static double Alpha(double cutoff, double dt)
+    {
+        double tau = 1.0 / (2.0 * Math.PI * Math.Max(1e-6, cutoff));
+        return 1.0 / (1.0 + tau / dt);
+    }
 }
 
 /// <summary>时间笔锋输入插件：在笔线程按包采集「坐标 + 时间戳 + 硬件压力」写入控制器带锁缓冲。
@@ -223,6 +266,9 @@ public sealed class TimePressureController
         public TimePressureOverlay.SessionLayer? Layer;
         public readonly HashSet<(double X, double Y, float P)> Received = new();   // 已接受的输入点（判重用）
         public double LastSampleElapsedMs;   // 最近一次收点时刻（僵死判定用：有它才说明会话仍在收点）
+        public double SmoothedRateHz = 90;   // 采样率指数平滑（ICC CE：0.85/0.15），用于速度归一分母
+        public bool SawPressureVariation;    // 本笔出现过真实硬件压感（否则纯速度软笔）
+        public readonly OneEuroFilter FilterPressure = new(1f, 0.02f, 1f);   // ICC CE 同款压力平滑
         public bool InProgress;
         public bool Frozen;             // 停止收点（保留已采样本）：双指手势保留墨迹时由宿主置位
         public bool Translucent;   // 半透明笔（荧光笔）：不做分批提交，避免接缝处重复绘制导致 alpha 叠加圆点
@@ -284,6 +330,10 @@ public sealed class TimePressureController
 
     /// <summary>「荧光笔启用压力感应」开关：关闭（默认）时荧光笔湿墨封顶压力恒 0.5（等粗），开启时吃硬件压力。</summary>
     public bool HighlighterPressureEnabled { get; set; }
+
+    /// <summary>ICC CE 实时软笔（速度笔锋）：湿墨与定格压力由「速度混合硬件压力」算出，不做时间生长。
+    /// 由宿主按「实时软笔笔锋 + 软笔（压感）+ 画笔模式 + 非荧光笔 + 非形状手绘」武装。</summary>
+    public bool SoftPenMode { get; set; }
 
     /// <summary>自绘笔画提交事件（UI 线程）：宿主 Add 到 Strokes 并走既有收笔处理（笔锋改写/墨迹纠正/撤销）。</summary>
     public event Action<Stroke, int>? StrokeReady;
@@ -465,7 +515,43 @@ public sealed class TimePressureController
                 if (t <= tPrev)
                     t = tPrev + 1e-3;   // 严格递增兜底（批内重合/等距点同刻）
                 tPrev = t;
-                session.Samples.Add(new TimePressureSample { X = clean[i].X, Y = clean[i].Y, T = t, P = clean[i].P });
+                double softPen = 0.5;
+                if (SoftPenMode)
+                {
+                    if (session.Samples.Count > 0)
+                    {
+                        // ICC CE 实时软笔：dist/dt（换算到屏幕 DIP/秒）→ 宽度缩放 → 压力，与硬件压力按 mix 混合
+                        var prev = session.Samples[^1];
+                        double dx = clean[i].X - prev.X;
+                        double dy = clean[i].Y - prev.Y;
+                        double distPage = Math.Sqrt(dx * dx + dy * dy);
+                        double dt = Math.Max(0.001, (t - prev.T) / 1000.0);
+                        double speedScreen = distPage * Math.Max(0.05, DisplayScale) / dt;
+                        session.SmoothedRateHz = session.SmoothedRateHz * 0.85 + (1.0 / dt) * 0.15;
+
+                        double hw = clean[i].P;
+                        if (double.IsNaN(hw) || hw <= 0)
+                            hw = 0.5;
+                        if (Math.Abs(hw - 0.5) > 0.02)
+                            session.SawPressureVariation = true;
+                        bool usePressure = PressureEnabled && session.SawPressureVariation;
+
+                        double widthScale = Math.Clamp(1.15 - speedScreen / (1800.0 + session.SmoothedRateHz * 3.5), 0.45, 1.25);
+                        double width = widthScale * (usePressure ? 0.25 + 0.75 * hw : 1.0);
+                        double speedPressure = Math.Clamp((width - 0.42) / 1.16, 0.08, 1.0);
+                        const double mix = 0.45;   // ICC CE 默认 VelocityBrushTipMix
+                        double pressure = usePressure ? (1.0 - mix) * hw + mix * speedPressure : speedPressure;
+                        pressure = Math.Clamp(pressure, 0.08, 1.0);
+                        pressure = session.FilterPressure.Filter(pressure, dt);
+                        softPen = Math.Clamp(pressure, 0.08, 1.0);
+                    }
+                    else
+                    {
+                        // 落笔第一点：速度视为 0，ICC CE 给「厚起笔」
+                        softPen = 0.63;
+                    }
+                }
+                session.Samples.Add(new TimePressureSample { X = clean[i].X, Y = clean[i].Y, T = t, P = clean[i].P, V = softPen });
             }
             // 记实际末点时刻（非 tEnd）：兜底超调时仍保证跨批严格单调；正常末点 frac=1 → tPrev==tEnd
             session.LastBatchEndMs = tPrev;
@@ -846,7 +932,7 @@ public sealed class TimePressureController
         if (to - from < 1)
             return;
         // 非时间笔锋（屏蔽模式/副设备自绘）：湿墨从落笔起即等宽封顶，无生长动画（生长是时间笔锋专属）
-        bool instant = !_collectArmed;
+        bool instant = !_collectArmed || SoftPenMode;   // ICC CE 实时软笔：湿墨宽度即最终宽度，无 250ms 生长
         double tip = TipPressure();
         var points = new StylusPointCollection();
         for (int i = from; i <= to; i++)
@@ -964,6 +1050,18 @@ public sealed class TimePressureController
                     hardware = 0.5;
                 }
 
+                if (SoftPenMode)
+                {
+                    // ICC CE 实时软笔：湿墨已经按 V 画过，定格原样写回，保证落笔即定、不随时间变粗
+                    double v = snapshot.Count == count
+                        ? snapshot[i].V
+                        : snapshot[(int)Math.Round((count == 1 ? 0.0 : (double)i / (count - 1)) * (snapshot.Count - 1))].V;
+                    if (double.IsNaN(v) || v <= 0)
+                        v = 0.63;
+                    rebuilt.Add(new StylusPoint(stylusPoints[i].X, stylusPoints[i].Y, (float)Math.Clamp(v, 0.08, 1.0)));
+                    continue;
+                }
+
                 double cap = pressureEnabled ? hardware : 0.5;
                 if (double.IsNaN(cap) || cap <= 0)
                     cap = 0.5;
@@ -1029,6 +1127,14 @@ public sealed class TimePressureController
     /// <summary>封顶压力 = 该点硬件压力（压感关闭、或荧光笔且压力感应开关关时统一 0.5），且不低于起始针尖。</summary>
     private double CapPressure(TimePressureSample sample)
     {
+        if (SoftPenMode)
+        {
+            double v = sample.V;
+            if (double.IsNaN(v) || v <= 0)
+                v = 0.63;
+            return Math.Clamp(v, 0.08, 1.0);
+        }
+
         double tip = TipPressure();
         // 荧光笔默认无笔锋：粗细恒定不吃硬件压力（与 IgnorePressure 一致）；开关开启时与软笔同权吃压
         double cap = (_canvas.DefaultDrawingAttributes.IsHighlighter && !HighlighterPressureEnabled) || !PressureEnabled
