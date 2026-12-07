@@ -21,6 +21,9 @@ public partial class App : Application
     /// <summary>--smoke-open 的报告路径：打开内嵌样例 PDF，等预热结束再校验每页位图（构建机验证打开进度）。</summary>
     private string? _smokeOpenReport;
 
+    /// <summary>--smoke-open 的页数：默认 12 页（整份预热）；传 300 这类大值验证窗口懒加载。</summary>
+    private int _smokeOpenPages = Features.Diagnostics.SmokePdf.PageCount;
+
     private static readonly object LogLock = new();
 
     /// <summary>日志路径：保存在用户数据目录下（error.log）。</summary>
@@ -86,7 +89,9 @@ public partial class App : Application
         if (e.Args.Length >= 2 && string.Equals(e.Args[0], "--smoke-open", StringComparison.OrdinalIgnoreCase))
         {
             _smokeOpenReport = e.Args[1];
-            StartupFilePath = Features.Diagnostics.SmokePdf.CreateTempFile();
+            if (e.Args.Length >= 3 && int.TryParse(e.Args[2], out int pages) && pages > 0)
+                _smokeOpenPages = pages;   // 大文档冒烟：300 页走窗口懒加载
+            StartupFilePath = Features.Diagnostics.SmokePdf.CreateTempFile(_smokeOpenPages);
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
         }
 
@@ -200,7 +205,7 @@ public partial class App : Application
             Stage(stagePath2, "after-show");
 
         if (_smokeOpenReport is { } openReport)
-            StartOpenSmoke(shell, openReport);
+            StartOpenSmoke(shell, openReport, _smokeOpenPages);
 
         if (_smokeUiReport is { } reportPath)
         {
@@ -226,7 +231,7 @@ public partial class App : Application
     }
 
     /// <summary>--smoke-open：等样例 PDF 打开且预热收尾后，校验页数/位图/进度文案并写报告退出。</summary>
-    private void StartOpenSmoke(MainWindow shell, string reportPath)
+    private void StartOpenSmoke(MainWindow shell, string reportPath, int expectedPages)
     {
         var vm = shell.DataContext as ViewModels.MainViewModel;
         int waitedMs = 0;
@@ -243,12 +248,18 @@ public partial class App : Application
                 int pages = vm?.Pages.Count ?? -1;
                 int loaded = vm?.Pages.Count(p => p.Image != null) ?? -1;
                 string progress = vm?.OpenProgressText ?? "?";
+                bool fullPreload = expectedPages <= Features.Diagnostics.SmokePdf.FullPreloadMaxPages;
+                // 整份预热：每页都要有位图；大文档：只预热首页窗口（预取半径 15，最多约 40 页），其余按需
+                bool pageCheck = fullPreload
+                    ? loaded == pages
+                    : loaded >= 1 && loaded <= 40 && loaded < pages;
                 bool pass = ready
-                            && pages == Features.Diagnostics.SmokePdf.PageCount
-                            && loaded == pages
+                            && pages == expectedPages
+                            && pageCheck
                             && progress == "正在打开";   // 收尾后文案复位成默认值
                 var report = new StringBuilder();
                 report.AppendLine(ready ? "OPEN-READY" : "OPEN-TIMEOUT");
+                report.AppendLine($"Mode={(fullPreload ? "full" : "window")}");
                 report.AppendLine($"Pages={pages}");
                 report.AppendLine($"LoadedPages={loaded}");
                 report.AppendLine($"ProgressText={progress}");

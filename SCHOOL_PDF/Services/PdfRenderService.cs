@@ -40,6 +40,7 @@ public sealed class PdfRenderService : IDisposable
     private const long MaxCachedBaseBytes = 160L << 20;
 
     private IntPtr _doc;   // FPDF 文档句柄：OpenDocument 打开，服务生命周期内复用；所有访问持 PdfiumLock
+    private PdfiumInterop.MappedDocument? _mappedDocument;   // 内存映射读取状态：与 _doc 同寿命
     private int _pageCount;
     private string? _documentPath;
     private string? _documentPassword;
@@ -110,19 +111,35 @@ public sealed class PdfRenderService : IDisposable
         CloseDocument();
         // 确保 PDFium 已初始化（Docnet 懒初始化原生库）。
         try { _ = Docnet.Core.DocLib.Instance; } catch { }
+        // 优先内存映射：PDFium 按块读取（只占系统页缓存），200MB+ 的文档不再整份进内存；
+        // 映射不可用（导出缺失 / 文件被占用）时自动回退整份加载，行为与旧版一致。
+        IntPtr doc = PdfiumInterop.FPDF_LoadMappedDocument(path, password, out var mapped);
+        string mode = "内存映射";
+        if (doc == IntPtr.Zero)
+        {
+            try { mapped?.Dispose(); } catch { /* 已释放 */ }
+            mapped = null;
+            mode = "整份加载";
+            doc = PdfiumInterop.FPDF_LoadDocument(path, password);
+        }
+
         lock (PdfiumInterop.PdfiumLock)
         {
-            _doc = PdfiumInterop.FPDF_LoadDocument(path, password);
-            if (_doc == IntPtr.Zero)
+            if (doc == IntPtr.Zero)
             {
-                if (PdfiumInterop.FPDF_GetLastError() == 4)   // FPDF_ERR_PASSWORD：需要密码或密码错误
+                int error = PdfiumInterop.FPDF_GetLastError();
+                try { mapped?.Dispose(); } catch { /* 已释放 */ }
+                if (error == 4)   // FPDF_ERR_PASSWORD：需要密码或密码错误
                     throw new PasswordRequiredException();
-                throw new InvalidOperationException("PDFium 无法打开文档（FPDF_LoadDocument 返回空句柄）");
+                throw new InvalidOperationException("PDFium 无法打开文档（返回空句柄）");
             }
-            _pageCount = PdfiumInterop.FPDF_GetPageCount(_doc);
+            _doc = doc;
+            _mappedDocument = mapped;
+            _pageCount = PdfiumInterop.FPDF_GetPageCount(doc);
             _documentPath = Path.GetFullPath(path);
             _documentPassword = password;
         }
+        ConsoleLog.Write("PDF打开", $"文档句柄已建立（{mode}）：页数={_pageCount}");
     }
 
     public static PdfInkOverlay RenderInkOverlay(PageModel page)
@@ -446,6 +463,26 @@ public sealed class PdfRenderService : IDisposable
         }
         return image;
     }
+
+    /// <summary>远景预取页的草稿渲染：低分辨率占位，不进 LRU 缓存
+    /// （同一页的 base 已占用缓存键，混用会拿回错尺寸的位图）。</summary>
+    public Task<ImageSource> RenderPageDraftAsync(int pageIndex, int renderWidth, int baseWidth, int baseHeight,
+        int rotation, CancellationToken token = default)
+        => Task.Run(async () =>
+        {
+            await _pageRenderSem.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                lock (PdfiumInterop.PdfiumLock)
+                {
+                    if (_doc == IntPtr.Zero)
+                        throw new InvalidOperationException("文档未打开");
+                }
+                return RenderAt(pageIndex, renderWidth, baseWidth, baseHeight, rotation);
+            }
+            finally { _pageRenderSem.Release(); }
+        }, token);
 
     /// <summary>后台渲染某一页的 hi-res 位图（并发上限 2；PdfiumLock 保证与缩略图互斥）。
     /// 位图在后台线程创建并冻结（BitmapSource.Create+Freeze），完成后由调用方 Dispatcher 回填 page.Image，
@@ -941,13 +978,17 @@ public sealed class PdfRenderService : IDisposable
             _thumbWantStart = _thumbWantEnd = -1;
             _thumbInkVersions.Clear();
         }
+        PdfiumInterop.MappedDocument? mapped;
         lock (PdfiumInterop.PdfiumLock)
         {
             var doc = _doc;
             _doc = IntPtr.Zero;
+            mapped = _mappedDocument;
+            _mappedDocument = null;
             if (doc != IntPtr.Zero)
-                PdfiumInterop.FPDF_CloseDocument(doc);
+                PdfiumInterop.FPDF_CloseDocument(doc);   // 先关文档，PDFium 才会停止回调
         }
+        mapped?.Dispose();   // 映射与回调委托等文档关闭后再释放
         _pageCount = 0;
         _documentPath = null;
         _documentPassword = null;

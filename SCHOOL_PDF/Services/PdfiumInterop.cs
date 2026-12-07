@@ -43,6 +43,114 @@ internal static class PdfiumInterop
     internal static IntPtr FPDF_LoadDocument(string filePath, string? password)
     { lock (PdfiumLock) return FPDF_LoadDocumentRaw(filePath, password); }
 
+    // ---- 内存映射文档：200MB+ 的大文件不让 PDFium 整份读进内存，按块回调读取（FPDF_LoadCustomDocument）----
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FpdfFileAccess
+    {
+        public uint FileLength;
+        public IntPtr GetBlock;
+        public IntPtr Param;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int GetBlockCallback(IntPtr param, uint position, IntPtr buffer, uint size);
+
+    [DllImport("pdfium.dll", EntryPoint = "FPDF_LoadCustomDocument", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr FPDF_LoadCustomDocumentRaw(
+        ref FpdfFileAccess access,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? password);
+
+    /// <summary>内存映射打开：PDFium 按块读取（只占页缓存，不整份入堆）。失败返回空句柄；
+    /// 成功时 <paramref name="mapped"/> 必须与文档句柄同寿命，关闭文档后再 Dispose。</summary>
+    internal static IntPtr FPDF_LoadMappedDocument(string filePath, string? password, out MappedDocument? mapped)
+    {
+        mapped = null;
+        FileStream? stream = null;
+        try
+        {
+            // FileShare.Delete：保存批注时要把新文件 Replace 回原路径，句柄不放开删除会共享冲突
+            stream = new FileStream(filePath, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.RandomAccess);
+            long length = stream.Length;
+            if (length <= 0 || length > uint.MaxValue)
+            {
+                stream.Dispose();
+                return IntPtr.Zero;
+            }
+            var state = new MappedDocument(stream, (uint)length);
+            var access = new FpdfFileAccess
+            {
+                FileLength = (uint)length,
+                GetBlock = state.GetBlockPointer,
+                Param = state.Param
+            };
+            IntPtr doc;
+            lock (PdfiumLock) doc = FPDF_LoadCustomDocumentRaw(ref access, password);
+            if (doc == IntPtr.Zero)
+            {
+                state.Dispose();
+                return IntPtr.Zero;
+            }
+            mapped = state;
+            return doc;
+        }
+        catch
+        {
+            try { stream?.Dispose(); } catch { }
+            return IntPtr.Zero;   // 映射不可用（不支持的导出/文件被占用）：调用方回退 FPDF_LoadDocument
+        }
+    }
+
+    /// <summary>内存映射文档的保活状态：流 + 回调委托 + 自身句柄，缺一不可，直到文档关闭。</summary>
+    internal sealed class MappedDocument : IDisposable
+    {
+        private readonly FileStream _stream;
+        private readonly uint _length;
+        private readonly GetBlockCallback _callback;   // 必须保活：委托被 GC 后原生回调会跳到已释放地址
+        private readonly GCHandle _self;
+
+        internal IntPtr GetBlockPointer { get; }
+        internal IntPtr Param => GCHandle.ToIntPtr(_self);
+
+        internal MappedDocument(FileStream stream, uint length)
+        {
+            _stream = stream;
+            _length = length;
+            _callback = ReadBlock;
+            GetBlockPointer = Marshal.GetFunctionPointerForDelegate(_callback);
+            _self = GCHandle.Alloc(this);   // PDFium 只拿到 param 指针，这里把 this 钉住
+        }
+
+        private int ReadBlock(IntPtr param, uint position, IntPtr buffer, uint size)
+        {
+            try
+            {
+                if (position >= _length || size == 0)
+                    return 0;
+                uint available = _length - position;
+                int toRead = (int)Math.Min(size, available);
+                unsafe
+                {
+                    var span = new Span<byte>((void*)buffer, toRead);
+                    int read = RandomAccess.Read(_stream.SafeFileHandle, span, position);
+                    return read == toRead ? 1 : 0;
+                }
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        public void Dispose()
+        {
+            try { _stream.Dispose(); } catch { /* 已释放 */ }
+            if (_self.IsAllocated)
+                _self.Free();
+        }
+    }
+
     [DllImport("pdfium.dll", EntryPoint = "FPDF_GetLastError", CallingConvention = CallingConvention.Cdecl)]
     private static extern int FPDF_GetLastErrorRaw();
 

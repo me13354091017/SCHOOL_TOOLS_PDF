@@ -77,11 +77,73 @@ IG4gCnRy
 YWlsZXIKPDwgL1NpemUgMjcgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjIwNTgKJSVFT0YK
 """;
 
-    /// <summary>把样例 PDF 写到临时目录并返回路径（文件名带 GUID，避免与旧文件/侧车互串）。</summary>
-    internal static string CreateTempFile()
+    /// <summary>与大文档策略对齐：超过这个页数走窗口懒加载（不整份预热）。</summary>
+    internal const int FullPreloadMaxPages = 100;
+
+    /// <summary>把样例 PDF 写到临时目录并返回路径（文件名带 GUID，避免与旧文件/侧车互串）。
+    /// pages 与默认值相同用内嵌字节；其它页数（大文档冒烟）现场生成空白页。</summary>
+    internal static string CreateTempFile(int pages = PageCount)
     {
         string path = Path.Combine(Path.GetTempPath(), $"stp-smoke-{Guid.NewGuid():N}.pdf");
-        File.WriteAllBytes(path, Convert.FromBase64String(SampleBase64));
+        byte[] bytes = pages == PageCount ? Convert.FromBase64String(SampleBase64) : BuildBlankPdf(pages);
+        File.WriteAllBytes(path, bytes);
         return path;
+    }
+
+    /// <summary>生成 N 页空白 A4 PDF（xref 偏移现算）：大文档冒烟用，避免把几百页 base64 塞进源码。</summary>
+    internal static byte[] BuildBlankPdf(int pageCount)
+    {
+        if (pageCount < 1)
+            pageCount = 1;
+
+        using var buffer = new MemoryStream(pageCount * 220 + 512);
+        void Ascii(string text)
+        {
+            byte[] bytes = System.Text.Encoding.Latin1.GetBytes(text);
+            buffer.Write(bytes, 0, bytes.Length);
+        }
+
+        ReadOnlySpan<byte> header = stackalloc byte[]
+        {
+            0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34, 0x0A,   // %PDF-1.4
+            0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A                        // %âãÏÓ 二进制标记
+        };
+        buffer.Write(header);
+
+        int maxObject = 2 + pageCount * 2;
+        var offsets = new long[maxObject + 1];
+
+        void BeginObject(int number, string body)
+        {
+            offsets[number] = buffer.Position;
+            Ascii($"{number} 0 obj\n{body}\nendobj\n");
+        }
+
+        var kids = new System.Text.StringBuilder();
+        for (int i = 0; i < pageCount; i++)
+        {
+            if (i > 0)
+                kids.Append(' ');
+            kids.Append(3 + i * 2).Append(" 0 R");
+        }
+
+        BeginObject(1, "<< /Type /Catalog /Pages 2 0 R >>");
+        BeginObject(2, $"<< /Type /Pages /Count {pageCount} /Kids [{kids}] >>");
+        for (int i = 0; i < pageCount; i++)
+        {
+            int pageObject = 3 + i * 2;
+            int contentObject = pageObject + 1;
+            BeginObject(pageObject,
+                $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << >> /Contents {contentObject} 0 R >>");
+            BeginObject(contentObject, "<< /Length 0 >>\nstream\n\nendstream");
+        }
+
+        long xrefOffset = buffer.Position;
+        Ascii($"xref\n0 {maxObject + 1}\n");
+        Ascii("0000000000 65535 f \n");
+        for (int n = 1; n <= maxObject; n++)
+            Ascii($"{offsets[n]:D10} 00000 n \n");
+        Ascii($"trailer\n<< /Size {maxObject + 1} /Root 1 0 R >>\nstartxref\n{xrefOffset}\n%%EOF\n");
+        return buffer.ToArray();
     }
 }
