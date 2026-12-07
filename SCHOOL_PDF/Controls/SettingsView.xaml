@@ -121,14 +121,14 @@
                                 <ComboBox x:Name="ComboBoxPenStyle"
                                           MinWidth="110"
                                           SelectionChanged="ComboBoxPenStyle_SelectionChanged">
-                                    <ComboBoxItem Content="时间笔锋"/>
+                                    <ComboBoxItem Content="实时软笔"/>
                                     <ComboBoxItem Content="点集笔锋"/>
                                     <ComboBoxItem Content="速率笔锋"/>
                                     <ComboBoxItem Content="关闭笔锋"/>
                                 </ComboBox>
                             </ui:SettingsCard>
 
-                            <ui:SettingsCard x:Name="TimePenGrowMsCard" Header="时间笔锋墨迹点长满时间" Description="该设置将在启用时间笔锋时生效，数字越大，笔锋越明显">
+                            <ui:SettingsCard x:Name="TimePenGrowMsCard" Header="时间笔锋墨迹点长满时间" Description="时间笔锋已由 ICC CE 实时软笔替代，此项不再生效" Visibility="Collapsed">
                                 <ui:SettingsCard.HeaderIcon>
                                     <ic:FluentIcon Icon="Timer" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
                                 </ui:SettingsCard.HeaderIcon>

@@ -42,7 +42,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     /// <summary>「选择笔锋样式」变更时触发（由 MainWindow 同步画板侧 InkStyle 并落盘）。</summary>
     public event Action<int>? PenStyleChanged;
 
-    /// <summary>"选择笔锋样式"下拉框索引 → InkStyle 内部值（时间笔锋显示在第一位，但内部值仍为 3，兼容已保存的设置）。</summary>
+    /// <summary>"选择笔锋样式"下拉框索引 → InkStyle 内部值（实时软笔=ICC CE 速度笔锋，显示在第一位，内部值仍为 3，兼容已保存的设置）。</summary>
     private static readonly int[] PenStyleMap = { 3, 0, 1, 2 };
 
     /// <summary>默认选项回填期间的重入守卫（程序化赋 SelectedIndex/Value 时不写回设置）。</summary>
@@ -520,9 +520,9 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SettingsService.Save(vm.Settings);
     }
 
-    /// <summary>时间笔锋长满时间卡片仅当笔锋样式 = 时间笔锋（3）时显示。</summary>
+    /// <summary>「时间笔锋长满时间」已随 ICC CE 实时软笔替代而停用：卡片始终隐藏，仅保留设置字段兼容旧配置。</summary>
     private void UpdateTimePenCardVisibility()
-        => TimePenGrowMsCard.Visibility = (Vm?.Settings.InkStyle == 3) ? Visibility.Visible : Visibility.Collapsed;
+        => TimePenGrowMsCard.Visibility = Visibility.Collapsed;
 
     /// <summary>时间笔锋长满时间输入：解析并钳制 10~1000ms 后写回设置、存盘并通知 MainWindow 同步控制器。</summary>
     private void TimePenGrowMsBox_TextChanged(object sender, TextChangedEventArgs e)

@@ -1835,6 +1835,7 @@ public partial class MainWindow : Window
         // 形状手绘模式下必须解除武装：形状模式 ActiveTool 仍是 Pen，插件会在笔线程继续采集并绘制湿墨叠加层，
         // 表现为"绘制几何时墨迹线与图形同时出现"，抬笔/下次输入才随 AbortStroke 清空（"墨迹线消失"）。
         bool armed = _viewModel.InkTool.InkStyle == 3
+                     && _viewModel.InkTool.PressureEnabled   // ICC CE 实时软笔只对软笔（压感笔）生效，硬笔保持等宽
                      && _viewModel.InkTool.ActiveTool == InkToolMode.Pen
                      && !_viewModel.InkTool.DrawingAttributes.IsHighlighter
                      && _viewModel.InkTool.ShapeDrawMode == 0;
@@ -1847,7 +1848,8 @@ public partial class MainWindow : Window
         // 等宽：默认（开关关）荧光笔忽略硬件压力，开关开时荧光笔与软笔同权吃压；关闭笔锋(2)+硬笔同样走 WPF 渲染层开关（不再抬笔归一）
         bool ignorePressure = (_viewModel.InkTool.DrawingAttributes.IsHighlighter
                                && !_viewModel.Settings.HighlighterPressureEnabled)
-                              || (_viewModel.InkTool.InkStyle == 2 && !_viewModel.InkTool.PressureEnabled);
+                              || (_viewModel.InkTool.InkStyle == 2 && !_viewModel.InkTool.PressureEnabled)
+                              || (_viewModel.InkTool.InkStyle == 3 && !_viewModel.InkTool.PressureEnabled);
         _viewModel.InkTool.DrawingAttributes.IgnorePressure = ignorePressure;   // 放循环前：ApplyCurrentColor 以 Clone 重建，克隆链继承
         EnsurePageCanvasRegistry();   // 列表可能被换文档 Reset 清空：先按视觉树补齐，避免新画布不参与武装/多指
         foreach (var canvas in _pageInkCanvases)
@@ -1858,6 +1860,7 @@ public partial class MainWindow : Window
             pageCanvas.Controller.PressureEnabled = _viewModel.InkTool.PressureEnabled;
             pageCanvas.Controller.GrowMs = _viewModel.Settings.TimePenGrowMs;
             pageCanvas.Controller.HighlighterPressureEnabled = _viewModel.Settings.HighlighterPressureEnabled;
+            pageCanvas.Controller.SoftPenMode = armed;   // ICC CE 实时软笔：速度混合压力，湿墨即最终宽度
             pageCanvas.Controller.SetCollectArmed(armed);
             pageCanvas.Controller.SetShieldArmed(shield);
             // 多指书写全自绘：画笔模式下关闭原生命中管线，全部设备由叠加层自绘并自提交。
@@ -2104,7 +2107,7 @@ public partial class MainWindow : Window
             if (sender is PageInkCanvas shapeCanvas && shapeCanvas.DataContext is PageModel shapePage)
                 _inkToShape.OnStrokeCollected(e.Stroke, shapePage.Strokes);
 
-            // 时间笔锋：湿墨阶段已由叠加层按时间生长实时呈现，此处只需把各点最终压力定格写回
+            // 实时软笔：湿墨阶段已由叠加层按速度笔锋实时呈现，此处只需把各点最终压力定格写回
             if (_viewModel.InkTool.InkStyle == 3)
             {
                 if (sender is PageInkCanvas timeCanvas)
