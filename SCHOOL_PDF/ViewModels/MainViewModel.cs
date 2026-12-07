@@ -24,7 +24,12 @@ public sealed record InkRestoreData(InkStoreService? Store, Dictionary<int, byte
 /// <summary>主视图模型：打开 PDF，按视口宽度渲染可见页（懒加载）。</summary>
 public sealed class MainViewModel : ViewModelBase, IDisposable
 {
-    private const int PageBufferSize = 2;
+    private const int PageBufferSize = 2;              // 视口两侧的清晰 base 缓冲（±2 页）
+    private const int PagePrefetchPages = 15;          // 视口前后预取页数（远景草稿精度）：文档内最多约 40 页位图
+    private const int PagePrefetchPagesBigFile = 8;    // ≥200MB 超大文件收窄预取，给文件本体的分块读取留内存
+    private const int DraftRenderWidth = 1024;         // 远景预取页草稿宽度：先占位不白屏，进入视口再升级
+    private const int FullPreloadMaxPages = 100;       // ≤100 页且预算内才整份预热，更大一律窗口懒加载
+    private const long LargeFileBytes = 200L * 1024 * 1024;   // 超过 200MB：分块读取 + 收窄预取 + 禁整份预热
 
     /// <summary>块级懒加载：视口外侧各预建几页的墨迹层（InkCanvas）。1 = 上下各一页，翻页不掉墨。</summary>
     private const int PageBlockPreload = 1;
@@ -77,6 +82,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private int _openPreloadTotal;                   // 预热总页数（打开时的页数快照）
     private int _openPreloadKeep;                    // 超预算时保留最近多少页位图（0 = 不留，按常规滚动策略释放）
     private int _preloadPinnedCount;                 // 预算内整份留存的页数：这些页滚出缓冲区也不释放
+    private int _openPreloadWindow;                  // 本次预热覆盖的页数（整份 = Pages.Count；大文档 = 首页窗口）
+    private int _prefetchPages = PagePrefetchPages;   // 当前预取半径（超大文件收窄）
+    private bool _isBigDocument;                      // ≥200MB：禁整份预热，走分块读取
+    private int _lastCoreFirst = -1;                  // 最近一次 LoadPageImages 的"清晰区"范围（视口 ±2）
+    private int _lastCoreLast = -1;
     private string _openProgressText = string.Empty; // 加载页文案（“已加载 12 / 30 页”）
     private bool _isPreloadingOpen;                  // 打开预热进行中：渲染完成直接落位，不受滚动窗口记账约束
     private readonly Dictionary<int, int> _preloadAttempts = new();   // 预热重试计数：坏页最多试 3 次，别刷屏也别卡住
@@ -721,6 +731,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // 目标宽度依赖视口，先在 UI 线程算好再进后台
             _targetPageWidth = Math.Max(400, _viewportWidth - 40);
             int targetWidth = _targetPageWidth;
+            // 文件体量决定打开策略：≥200MB 走分块读取（内存映射）+ 收窄预取 + 禁整份预热
+            _isBigDocument = false;
+            try { _isBigDocument = new FileInfo(path).Length >= LargeFileBytes; } catch { /* 取不到大小按普通文件处理 */ }
+            _prefetchPages = _isBigDocument ? PagePrefetchPagesBigFile : PagePrefetchPages;
             bool autoSave = Settings.IsAutoSaveInk;   // 关闭"自动保存"= 完全停用：不建库不恢复（E1）
 
             // 后台：打开文档 + 页面/缩略图尺寸循环（均持 PdfiumLock，线程安全）
@@ -1002,9 +1016,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         _openReadyElapsedMs = 0;
         _openPreloadIndex = 0;
-        _openPreloadTotal = Pages.Count;
         _preloadAttempts.Clear();
         PlanPreload();
+        _openPreloadTotal = _openPreloadWindow;
 
         if (_openPreloadTotal == 0)
         {
@@ -1014,7 +1028,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
 
         _isPreloadingOpen = true;
-        OpenProgressText = $"已加载 0 / {_openPreloadTotal} 页";
+        OpenProgressText = FormatPreloadProgress(0);
         _openReadyTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(OpenPreloadPollMs) };
         _openReadyTimer.Stop();
         _openReadyTimer.Interval = TimeSpan.FromMilliseconds(OpenPreloadPollMs);
@@ -1023,8 +1037,39 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _openReadyTimer.Start();
     }
 
-    /// <summary>估算整份 base 位图的像素字节：预算内整份 pin 住，超预算按平均页大小换算可保留页数。</summary>
+    /// <summary>预热策略：≤100 页且内存预算内整份预热（滚动不再闪白）；更大或 ≥200MB 只预热首页窗口，
+    /// 其余按视口 ±15 页懒加载，远景页降精度占位。</summary>
     private void PlanPreload()
+    {
+        long estimate = EstimatePreloadBytes();
+        bool full = Pages.Count <= FullPreloadMaxPages
+                    && estimate <= OpenPreloadBudgetBytes
+                    && !_isBigDocument;
+
+        if (full)
+        {
+            _preloadPinnedCount = Pages.Count;   // 预算内：整份留存
+            _openPreloadKeep = 0;
+            _openPreloadWindow = Pages.Count;
+            _lastCoreFirst = 0;
+            _lastCoreLast = Pages.Count - 1;
+        }
+        else
+        {
+            _preloadPinnedCount = 0;             // 大文档：滚出预取窗口就释放
+            _openPreloadKeep = 0;
+            _openPreloadWindow = Math.Min(Pages.Count, _prefetchPages + PageBufferSize + 1);
+            _lastCoreFirst = 0;                  // 预热只把首页 ±2 渲染成 base，其余先草稿占位
+            _lastCoreLast = Math.Min(Pages.Count - 1, PageBufferSize);
+        }
+
+        ConsoleLog.Write("PDF打开",
+            $"预热计划: 页={Pages.Count}, 估算={estimate / 1024 / 1024}MB, 整份预热={(full ? "是" : "否")}, " +
+            $"首页窗口={_openPreloadWindow}, 预取半径=±{_prefetchPages}, 大文件={_isBigDocument}");
+    }
+
+    /// <summary>整份 base 位图的像素字节估算（按各页真实宽高）。</summary>
+    private long EstimatePreloadBytes()
     {
         long estimate = 0;
         for (int i = 0; i < Pages.Count; i++)
@@ -1038,21 +1083,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             long h = Math.Max(1, (long)Math.Round((double)w * page.Height / page.Width));
             estimate += (long)w * h * 4;
         }
-
-        if (estimate <= OpenPreloadBudgetBytes)
-        {
-            _preloadPinnedCount = Pages.Count;   // 预算内：整份留存
-            _openPreloadKeep = 0;
-        }
-        else
-        {
-            long average = Math.Max(1, estimate / Math.Max(1, Pages.Count));
-            _preloadPinnedCount = 0;
-            _openPreloadKeep = (int)Math.Clamp(OpenPreloadBudgetBytes / average, 4, Pages.Count);
-        }
-        ConsoleLog.Write("PDF打开",
-            $"预热计划: 页={Pages.Count}, 估算={estimate / 1024 / 1024}MB, 整份留存={_preloadPinnedCount}, 保留最近={_openPreloadKeep}");
+        return estimate;
     }
+
+    /// <summary>加载页文案：整份预热报总数，大文档报首页窗口进度。</summary>
+    private string FormatPreloadProgress(int loaded) =>
+        _openPreloadWindow < Pages.Count
+            ? $"正在准备页面 {loaded} / {_openPreloadWindow}"
+            : $"已加载 {loaded} / {_openPreloadWindow} 页";
 
     private void OnOpenPreloadTick(object? sender, EventArgs e)
     {
@@ -1063,7 +1101,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 _openReadyTimer?.Stop();   // 加载页已撤（被别的路径提前收尾）：停轮询即可
                 return;
             }
-            if (!HasPdf || Pages.Count == 0 || _openPreloadTotal != Pages.Count)
+            if (!HasPdf || Pages.Count == 0 || _openPreloadTotal <= 0)
             {
                 FinishOpenPreload();   // 文档被关掉/换掉：直接放行
                 return;
@@ -1096,7 +1134,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
 
             if (advanced)
-                OpenProgressText = $"已加载 {_openPreloadIndex} / {_openPreloadTotal} 页";
+                OpenProgressText = FormatPreloadProgress(_openPreloadIndex);
 
             if (_openPreloadIndex >= _openPreloadTotal)
             {
@@ -1137,7 +1175,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         if (HasPdf && _lastViewportHeight > 0)
         {
-            _loadedStartIndex = _loadedEndIndex = -1;   // 预热位图是直接塞进页模型的，不进滚动缓冲记账
+            // 预热位图是直接塞进页模型的：把记账范围设成"刚预热的这一段"，
+            // 随后的常规加载只会释放预热窗口外多渲染的那几页（整份预热时全 pin，不会释放）。
+            _loadedStartIndex = 0;
+            _loadedEndIndex = Math.Max(0, _openPreloadTotal - 1);
             UpdateVisiblePages(_lastVerticalOffset, _lastViewportHeight);
         }
     }
@@ -1158,6 +1199,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _thumbTopDips = Array.Empty<double>();
         _loadedStartIndex = _loadedEndIndex = -1;
         _preloadPinnedCount = 0;
+        _lastCoreFirst = _lastCoreLast = -1;
         _thumbLoadedStartIndex = _thumbLoadedEndIndex = -1;
         _firstVisiblePageIndex = 0;
         _pageRotations.Clear();   // 回到主页：逐页旋转态复位（下一文档按自身侧车 db 恢复）
@@ -1190,6 +1232,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _pdf.ClearCache();
         _openReadyTimer?.Stop();   // 换文档：上一份的预热轮询作废
         _isPreloadingOpen = false;
+        _lastCoreFirst = _lastCoreLast = -1;
         _preloadAttempts.Clear();
         _preloadPinnedCount = 0;   // 上一份的留存策略作废
         _openPreloadIndex = 0;
@@ -1690,16 +1733,22 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _lastRequestLast = lastVisibleIndex;
         _lastRequestNeedHi = needHiInViewport;
 
-        var startIndex = Math.Max(0, firstVisibleIndex - PageBufferSize);
-        var endIndex = Math.Min(Pages.Count - 1, lastVisibleIndex + PageBufferSize);
+        // 两级窗口（借鉴 ViewPDF）：视口 ±2 页是"清晰区"（base，放大时 hi）；视口 ±15 页是"预取区"
+        // （草稿宽度占位，翻页/滚动不白屏），更远的页滚出即释放。整份预热的文档不受此限，整份留存。
+        int coreStart = Math.Max(0, firstVisibleIndex - PageBufferSize);
+        int coreEnd = Math.Min(Pages.Count - 1, lastVisibleIndex + PageBufferSize);
+        int startIndex = Math.Max(0, firstVisibleIndex - _prefetchPages);
+        int endIndex = Math.Min(Pages.Count - 1, lastVisibleIndex + _prefetchPages);
+        _lastCoreFirst = coreStart;
+        _lastCoreLast = coreEnd;
 
-        // 释放已滚出缓冲区的页面位图。
+        // 释放已滚出预取窗口的页面位图。
         if (_loadedStartIndex >= 0 && _loadedEndIndex >= _loadedStartIndex)
         {
             for (int i = _loadedStartIndex; i <= _loadedEndIndex; i++)
             {
                 if (i < _preloadPinnedCount)
-                    continue;   // 预热后整份留存：预算内的页滚出缓冲区也不释放（回扫不再闪白）
+                    continue;   // 整份预热：预算内的页滚出窗口也不释放（回扫不再闪白）
                 if (i < startIndex || i > endIndex)
                 {
                     Pages[i].Image = null;
@@ -1708,29 +1757,38 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
         }
 
-        // 渲染缺失页；放大超过 base 5% 时，视口内页面（含部分可见）都直接清晰——不再等成为"当前页"。
-        // 内存策略（借鉴 KillerPDF）：hi 不入缓存（滚出即释放），缓冲区±2 页与未放大状态一律用 base（≤2048 宽，LRU 复用）。
-        // 渲染全部在后台线程执行（单飞去重），完成回调校验期望宽度后回填——书写时不占用 UI 帧。
+        // 渲染缺失页：清晰区要 base（放大时 hi），预取区只要草稿；已有更清晰的位图不降级。
         for (int i = startIndex; i <= endIndex; i++)
         {
             var page = Pages[i];
-            int baseW = GetBaseWidth(page.Width);
-            int hiW = GetRenderWidth(page.Width);
-            // 视口内 && 放大 → 需要清晰位图；缓冲区页与未放大状态 base 即视觉最优。
-            bool wantHi = needHiInViewport && i >= firstVisibleIndex && i <= lastVisibleIndex && hiW > baseW * 1.05;
-            if (page.Image == null)
+            bool inCore = i >= coreStart && i <= coreEnd;
+            bool wantHi = needHiInViewport && inCore && i >= firstVisibleIndex && i <= lastVisibleIndex
+                          && GetRenderWidth(page.Width) > GetBaseWidth(page.Width) * 1.05;
+            int desired = ResolveRenderWidth(i, wantHi);
+            if (page.Image is not BitmapSource current)
             {
                 StartPageRender(i, wantHi);
             }
-            else if (wantHi && page.Image is BitmapSource bmp && bmp.PixelWidth != hiW)
+            else if (current.PixelWidth + 2 < desired)
             {
-                // 视口内已有 base 的页 → 补渲染 hi（"进入视口没有清晰的就清晰"）。
-                StartPageRender(i, wantHi: true);
+                // 远景草稿（1024）进入清晰区、或放大后需要更清晰：按当前期望重渲染
+                StartPageRender(i, wantHi);
             }
         }
 
         _loadedStartIndex = startIndex;
         _loadedEndIndex = endIndex;
+    }
+
+    /// <summary>该页当前应有的渲染宽度：清晰区（视口 ±2）用 base、放大时用清晰宽；预取区只用草稿宽。</summary>
+    private int ResolveRenderWidth(int index, bool wantHi)
+    {
+        var page = Pages[index];
+        int baseW = GetBaseWidth(page.Width);
+        bool inCore = _lastCoreFirst < 0 || (index >= _lastCoreFirst && index <= _lastCoreLast);
+        if (!inCore)
+            return Math.Min(baseW, DraftRenderWidth);   // 远景：降精度占位
+        return wantHi ? GetRenderWidth(page.Width) : baseW;
     }
 
     /// <summary>作废某页排队中的渲染（页面滚出缓冲区时调用）。取消源在完成回调里统一释放。</summary>
@@ -1752,15 +1810,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var page = Pages[index];
         _pendingPageRenders.Add(index);
         int rotation = page.Rotation;   // 位图按该页旋转角原生渲染；完成回调校验方向未变
+        int width = ResolveRenderWidth(index, wantHi);
+        int baseWidth = GetBaseWidth(page.Width);
         // 每页一个取消源：快速滚动时被跳过的页不再白渲染整张 ≈20MB 位图（PDFium 调用本身不可中断，
         // 取消点落在拿到并发名额之后、开跑之前）。
         var cts = new CancellationTokenSource();
         if (_pageRenderCancels.Remove(index, out var oldCts))
             oldCts.Dispose();
         _pageRenderCancels[index] = cts;
-        Task<ImageSource> task = wantHi
-            ? _pdf.RenderPageAsync(index, GetRenderWidth(page.Width), page.Width, page.Height, rotation, cts.Token)
-            : _pdf.RenderPageBaseAsync(index, GetBaseWidth(page.Width), page.Width, page.Height, rotation, cts.Token);
+        // hi（超采样）不进 LRU；草稿图不进 LRU（同一页的 base 已是 LRU 键，混用会拿错尺寸）；其余走 base 缓存
+        Task<ImageSource> task = wantHi && width >= GetRenderWidth(page.Width)
+            ? _pdf.RenderPageAsync(index, width, page.Width, page.Height, rotation, cts.Token)
+            : width < baseWidth
+                ? _pdf.RenderPageDraftAsync(index, width, page.Width, page.Height, rotation, cts.Token)
+                : _pdf.RenderPageBaseAsync(index, width, page.Width, page.Height, rotation, cts.Token);
         task.ContinueWith(t => Application.Current?.Dispatcher.BeginInvoke(
             DispatcherPriority.Background,
             new Action(() => CompletePageRender(index, page, rotation, t))));
@@ -1804,17 +1867,21 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         int hiW = GetRenderWidth(page.Width);
         bool wantHi = _lastRequestNeedHi && index >= _lastRequestFirst && index <= _lastRequestLast
                       && hiW > baseW * 1.05;
-        int desired = wantHi ? hiW : baseW;
+        int desired = ResolveRenderWidth(index, wantHi);
 
-        if (page.Image is BitmapSource current && current.PixelWidth == desired)
-            return;   // 已有正确尺寸位图，防乒乓
-        if (bmp.PixelWidth == desired)
+        if (page.Image is BitmapSource current && current.PixelWidth + 2 >= desired)
+            return;   // 已有够用的位图（含更清晰），不降级、防乒乓
+        if (bmp.PixelWidth + 2 >= desired)
         {
             page.Image = bmp;
             return;
         }
 
-        // 交付尺寸过期（缩放/可见范围在渲染期间变化）：按当前期望重新发起。
+        // 尺寸不够（远景草稿进入清晰区）：先顶上占位不白屏，再按当前期望升级。
+        if (page.Image is not BitmapSource)
+            page.Image = bmp;
+
+        // 交付尺寸过期（缩放/预热升级在渲染期间变化）：按当前期望重新发起。
         StartPageRender(index, wantHi);
     }
 
