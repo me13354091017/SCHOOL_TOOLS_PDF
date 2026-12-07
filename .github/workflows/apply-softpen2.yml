@@ -1,0 +1,42 @@
+name: Apply soft-pen (diagnostic)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-softpen2.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply with diagnostics
+        env:
+          PATCH_URL: https://aka.doubaocdn.com/s/TI2eplfJ7G
+          PATCH_SHA256: 4755a6596d38f83754d62900e087e3a6530bc45639aa21701adc1072944ec488
+        run: |
+          set +e
+          {
+            echo "== curl =="
+            curl -fsSL "$PATCH_URL" -o /tmp/b.patch; echo "curl_exit=$?"
+            ls -l /tmp/b.patch 2>&1
+            sha256sum /tmp/b.patch 2>&1
+            echo "expect=$PATCH_SHA256"
+            echo "== git describe =="
+            git log --oneline -2
+            echo "== apply check =="
+            git apply --check /tmp/b.patch 2>&1; echo "check_exit=$?"
+            echo "== apply =="
+            git apply /tmp/b.patch 2>&1; echo "apply_exit=$?"
+            echo "== status =="
+            git status --short | head -20
+          } > status.txt 2>&1
+          cat status.txt
+          git add -A SCHOOL_PDF status.txt
+          git -c user.name=stp-bot -c user.email=stp-bot@users.noreply.github.com commit -m "feat(ink): 软笔改用 ICC CE 实时软笔（速度混合压力 + 一欧元滤波）" 2>&1 | tee -a status.txt
+          git push origin HEAD:main 2>&1 | tee -a status.txt
+          cat status.txt
