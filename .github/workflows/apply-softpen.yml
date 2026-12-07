@@ -1,0 +1,35 @@
+name: Apply soft-pen patch
+# 一次性：软笔改为 ICC CE 实时软笔（速度笔锋）并推送。用完即删。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-softpen.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply patch
+        env:
+          PATCH_URL: https://aka.doubaocdn.com/s/TI2eplfJ7G
+          PATCH_SHA256: 4755a6596d38f83754d62900e087e3a6530bc45639aa21701adc1072944ec488
+        run: |
+          set -e
+          curl -fsSL "$PATCH_URL" -o /tmp/b.patch
+          echo "$PATCH_SHA256  /tmp/b.patch" | sha256sum -c -
+          git apply --check /tmp/b.patch
+          git apply /tmp/b.patch
+      - name: Commit and push
+        run: |
+          set -e
+          git config user.name stp-bot
+          git config user.email stp-bot@users.noreply.github.com
+          git add -A SCHOOL_PDF
+          git commit -m 'feat(ink): 软笔改用 ICC CE 实时软笔（速度混合压力 + 一欧元滤波）'
+          git push origin HEAD:main
