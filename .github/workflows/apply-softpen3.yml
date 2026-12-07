@@ -1,0 +1,27 @@
+name: Apply softpen from payload
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-softpen3.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply
+        run: |
+          set -e
+          base64 -d ci/p.b64 > /tmp/p.gz
+          gunzip -c /tmp/p.gz > /tmp/b.patch
+          echo "4755a6596d38f83754d62900e087e3a6530bc45639aa21701adc1072944ec488  /tmp/b.patch" | sha256sum -c -
+          git apply /tmp/b.patch
+          git rm -q ci/p.b64 status.txt
+          git add -A SCHOOL_PDF
+          git -c user.name=stp-bot -c user.email=stp-bot@users.noreply.github.com commit -m "feat(ink): 软笔改用 ICC CE 实时软笔（速度混合压力 + 一欧元滤波）"
+          git push origin HEAD:main
