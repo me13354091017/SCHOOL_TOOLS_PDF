@@ -1,0 +1,17 @@
+== curl ==
+curl: (35) Recv failure: Connection reset by peer
+curl_exit=35
+ls: cannot access '/tmp/b.patch': No such file or directory
+sha256sum: /tmp/b.patch: No such file or directory
+expect=4755a6596d38f83754d62900e087e3a6530bc45639aa21701adc1072944ec488
+== git describe ==
+bebc19b ci: 一次性应用软笔补丁（带诊断）
+d08e45d ci: 一次性应用软笔补丁
+== apply check ==
+error: can't open patch '/tmp/b.patch': No such file or directory
+check_exit=128
+== apply ==
+error: can't open patch '/tmp/b.patch': No such file or directory
+apply_exit=128
+== status ==
+?? status.txt
