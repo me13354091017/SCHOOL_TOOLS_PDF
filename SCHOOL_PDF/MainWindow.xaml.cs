@@ -369,6 +369,7 @@ public partial class MainWindow : Window
                 Board.ApplyEraserModeFromPdf(_viewModel.InkTool.IsStrokeEraser);
         };
         Board.ApplyEraserSettingsFromPdf(_viewModel.Settings.DefaultPdfEraserSize, _viewModel.InkTool.IsStrokeEraser);   // 启动即统一
+        Board.SpeedEraserEnabled = _viewModel.InkTool.IsSpeedEraser;   // 笔速橡皮开关同步到画板
         // 触摸手势（对齐 KillerPDF）：handledEventsToo=true——祖先/内建元素可能先标记 Manipulation
         // 事件已处理，普通订阅会被吞掉。ScrollViewer 内置触摸平移已关（PanningMode=None），
         // 平移/缩放/惯性全部在下面这套处理器里按手指数门控自行实现。
@@ -447,7 +448,10 @@ public partial class MainWindow : Window
             if (e.PropertyName == nameof(InkToolViewModel.ActiveTool))
             {
                 if (_viewModel.InkTool.ActiveTool == InkToolMode.Eraser)
+                {
+                    ResetSpeedEraserState();
                     UpdateEraserShapes();
+                }
                 // 选择工具手势守卫（ICA BtnSelect_Click 语义）：选择模式关闭页面画布 Manipulation，防双指手势打架；
                 // 切出时恢复 Manipulation 并清空选区/隐藏选择 UI（ICA 切工具即退出选择）
                 if (_viewModel.InkTool.ActiveTool == InkToolMode.Select)
@@ -488,6 +492,19 @@ public partial class MainWindow : Window
                      && _inkGestureSuppressed
                      && _pdfActiveTouchIds.Count == 0)
                 RestoreSuppressedInk();
+            // 笔速橡皮开关：持久化 + 重置速度状态 + 刷新擦除形状与光标
+            else if (e.PropertyName == nameof(InkToolViewModel.IsSpeedEraser))
+            {
+                _viewModel.Settings.SpeedEraserEnabled = _viewModel.InkTool.IsSpeedEraser;
+                SettingsService.Save(_viewModel.Settings);
+                ResetSpeedEraserState();
+                if (_viewModel.InkTool.IsSpeedEraser)
+                    _viewModel.InkTool.SpeedEraserScreenSize = _viewModel.InkTool.EraserSize;
+                ApplyEraserShapeForMode(_viewModel.InkTool.IsStrokeEraser);
+                Board.SpeedEraserEnabled = _viewModel.InkTool.IsSpeedEraser;
+                Board.ResetBoardSpeedEraser();
+                UpdateInkCursor();
+            }
             // 擦除模式变更（面积擦/墨迹擦）兜底同步 EraserShape：PDF Pivot 已"先形状后模式"预设（幂等）
             else if (e.PropertyName == nameof(InkToolViewModel.EditingMode))
             {
@@ -520,6 +537,8 @@ public partial class MainWindow : Window
         // 画板（移植 ICA）：入口在墨迹浮动栏最右侧，画板内"退出"按钮请求退出
         InkBar.BoardRequested += (_, _) => SetBoardMode(true);
         Board.ExitRequested += (_, _) => SetBoardMode(false);
+        // 画板「打开文件」：退出画板后按路径打开 PDF（与启动参数打开同一条链路）
+        Board.PdfOpenRequested += path => _ = OpenPdfFromBoardAsync(path);
         // 设置页首次布局预热（NavigationView 模板化代价大，避免第一次打开设置滑入动画被吃掉）
         Loaded += (_, _) => WarmUpSettingsView();
         // 关联双击启动：构造期（窗口显示前）先立起加载页，首帧直接呈现"正在打开"，
@@ -687,6 +706,19 @@ public partial class MainWindow : Window
         InkBar.ApplyPlacement(s.FloatingBarRightMargin, s.FloatingBarBottomMargin);
         InkBar.ApplyBarBackground(s.IsColorfulViewboxFloatingBar, s.FloatingBarOpacity);
         Board.ApplyBoardBarLayout(s.BlackboardBarScale, s.BlackboardBarBottomMargin, s.BlackboardBarOpacity);
+    }
+
+    private async System.Threading.Tasks.Task OpenPdfFromBoardAsync(string path)
+    {
+        try
+        {
+            SetBoardMode(false);
+            await _viewModel.OpenPdfFile(path);
+        }
+        catch (Exception ex)
+        {
+            App.Log("Board.OpenPdf", ex);
+        }
     }
 
     /// <summary>进入/退出画板：BoardView 顶到标题栏覆盖全窗口（墨迹栏被覆盖不可见），滑入/滑出动画。
@@ -1700,6 +1732,7 @@ public partial class MainWindow : Window
             if (canvas.DataContext is PageModel page)
                 TrackStrokeCollection(page);
             AttachSelfDrawHandler(canvas);
+            HookSpeedEraser(canvas);   // 笔速橡皮：按移动速度实时改擦除直径（Preview 先于 InkCanvas 命中）
         }
         if (added > 0)
         {
@@ -1855,7 +1888,17 @@ public partial class MainWindow : Window
         bool ignorePressure = (_viewModel.InkTool.DrawingAttributes.IsHighlighter
                                && !_viewModel.Settings.HighlighterPressureEnabled)
                               || (_viewModel.InkTool.InkStyle == 2 && !_viewModel.InkTool.PressureEnabled);
-        _viewModel.InkTool.DrawingAttributes.IgnorePressure = ignorePressure;   // 放循环前：ApplyCurrentColor 以 Clone 重建，克隆链继承
+        // Inkeys 软笔（用户指定）：软笔 = 等宽 + DrawCurve 式平滑 + 圆头，不再按压力变粗细。
+        // 时间笔锋（InkStyle 3）自己算逐点压力，必须保留压力通道，故排除。
+        bool inkeysSoftPen = _viewModel.InkTool.PressureEnabled
+                             && !_viewModel.InkTool.DrawingAttributes.IsHighlighter
+                             && _viewModel.InkTool.ActiveTool == InkToolMode.Pen
+                             && _viewModel.InkTool.ShapeDrawMode == 0
+                             && _viewModel.InkTool.InkStyle != 3;
+        _viewModel.InkTool.DrawingAttributes.IgnorePressure = ignorePressure || inkeysSoftPen;   // 放循环前：ApplyCurrentColor 以 Clone 重建，克隆链继承
+        _viewModel.InkTool.DrawingAttributes.FitToCurve = inkeysSoftPen || _viewModel.InkTool.FitToCurve;
+        if (inkeysSoftPen)
+            _viewModel.InkTool.DrawingAttributes.StylusTip = StylusTip.Ellipse;   // Inkeys 软笔圆头（荧光笔的竖直矩形笔尖不动）
         EnsurePageCanvasRegistry();   // 列表可能被换文档 Reset 清空：先按视觉树补齐，避免新画布不参与武装/多指
         foreach (var canvas in _pageInkCanvases)
         {
@@ -1863,6 +1906,7 @@ public partial class MainWindow : Window
                 continue;
             pageCanvas.Controller.DisplayScale = _viewModel.DisplayScale;
             pageCanvas.Controller.PressureEnabled = _viewModel.InkTool.PressureEnabled;
+            pageCanvas.Controller.InkeysSoftPen = inkeysSoftPen;
             pageCanvas.Controller.GrowMs = _viewModel.Settings.TimePenGrowMs;
             pageCanvas.Controller.HighlighterPressureEnabled = _viewModel.Settings.HighlighterPressureEnabled;
             pageCanvas.Controller.SetCollectArmed(armed);
@@ -1940,6 +1984,16 @@ public partial class MainWindow : Window
                 canvas.EraserShape = new EllipseStylusShape(5, 5);
             return;
         }
+        // 笔速橡皮：圆形擦头，直径由速度实时决定（屏幕 DIP → 页面坐标要除以整层缩放）
+        if (_viewModel.InkTool.IsSpeedEraser)
+        {
+            double d = (_viewModel.InkTool.SpeedEraserScreenSize > 0
+                ? _viewModel.InkTool.SpeedEraserScreenSize
+                : _viewModel.InkTool.EraserSize) / Math.Max(0.05, _viewModel.DisplayScale);
+            foreach (var canvas in _pageInkCanvases)
+                canvas.EraserShape = new EllipseStylusShape(d, d);
+            return;
+        }
         double size = _viewModel.InkTool.EraserSize / _viewModel.DisplayScale;
         foreach (var canvas in _pageInkCanvases)
             canvas.EraserShape = new RectangleStylusShape(size, InkCircleCursor.EraserBoardHeight(size));
@@ -1975,7 +2029,11 @@ public partial class MainWindow : Window
         if (customEraser)
         {
             // 屏幕擦除宽：面积擦恒为 EraserSize（EraserShape 已按 DisplayScale 反向补偿）；手掌擦除 = 手掌洞
-            double diameter = palmErasing && _palmEraseScreenSize > 0 ? _palmEraseScreenSize : _viewModel.InkTool.EraserSize;
+            double diameter = palmErasing && _palmEraseScreenSize > 0
+                ? _palmEraseScreenSize
+                : (_viewModel.InkTool.IsSpeedEraser && _viewModel.InkTool.SpeedEraserScreenSize > 0
+                    ? _viewModel.InkTool.SpeedEraserScreenSize
+                    : _viewModel.InkTool.EraserSize);
             w = h = diameter;   // 圆形/黑板擦的宽度都是擦除宽，黑板擦高度在光标里按 56:38 展开
         }
         else if (tool == InkToolMode.Pen && !_viewModel.InkTool.ShowPenCursor)

@@ -25,6 +25,9 @@ namespace SchoolPdf.Board
         /// <summary>请求退出画板（ImageBlackboard_Click 触发，由 MainWindow 订阅退出画板模式）。</summary>
         public event EventHandler? ExitRequested;
 
+        /// <summary>画板「打开文件」选好 PDF 后通知宿主：主窗口退出画板并打开该文档。</summary>
+        public event Action<string>? PdfOpenRequested;
+
         /// <summary>橡皮直径（DIP）：画板按自身 Canvas.EraserSizeSetting（15+3.5x 换算）维护，与 PDF 侧完全独立；
         /// 替代 ICA 的 EraserSize 0~4 档 × 90。</summary>
         public static double EraserDiameter { get; set; } = 50;
@@ -102,6 +105,7 @@ namespace SchoolPdf.Board
             CheckEnableTwoFingerGestureBtnColorPrompt();   // ICA MW_SettingsToLoad.cs:404 同款调用
 
             InitBoardCore();   // MW_BoardCore：撤销/重做状态订阅 + 笔画历史跟踪
+            HookBoardSpeedEraser();   // 笔速橡皮：Preview 阶段按速度改 EraserShape
             InitializePauseInkToShape();   // MW_InkToShape：停顿强制识别追踪器挂到 inkCanvas（配置由 MainWindow 推送）
         }
 
@@ -569,8 +573,14 @@ namespace SchoolPdf.Board
         }
 
         /// <summary>墨迹平滑（FitToCurve，主设置 isFitToCurve；由 MainWindow 注入，作用于新笔画）。</summary>
-        public void ApplyFitToCurve(bool fitToCurve) =>
+        public void ApplyFitToCurve(bool fitToCurve)
+        {
+            _fitToCurve = fitToCurve;
             inkCanvas.DefaultDrawingAttributes.FitToCurve = fitToCurve;
+        }
+
+        /// <summary>主设置「墨迹平滑」值：软笔走 Inkeys 等宽平滑时临时置 true，切回硬笔要还原成这个值。</summary>
+        private bool _fitToCurve;
 
         private bool _pressureEnabled = true;
 

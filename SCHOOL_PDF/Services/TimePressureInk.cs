@@ -282,6 +282,9 @@ public sealed class TimePressureController
     /// <summary>「启用压感」开关：关闭时时间笔锋的封顶压力统一为 0.5（与既有归一语义一致）。</summary>
     public bool PressureEnabled { get; set; } = true;
 
+    /// <summary>Inkeys 软笔：等宽 + 平滑，不吃压力。为 true 时自绘提交也不把 IgnorePressure 拉回 false。</summary>
+    public bool InkeysSoftPen { get; set; }
+
     /// <summary>「荧光笔启用压力感应」开关：关闭（默认）时荧光笔湿墨封顶压力恒 0.5（等粗），开启时吃硬件压力。</summary>
     public bool HighlighterPressureEnabled { get; set; }
 
@@ -692,7 +695,7 @@ public sealed class TimePressureController
                 // 自绘笔画按采样里的真实压力渲染：DA 是从画布克隆的，会继承宿主各处开关
                 // （荧光笔/关闭笔锋+硬笔时为 true），那会让整笔等宽、真实压力白采。
                 // 软笔（PressureEnabled）下显式关闭忽略压力；荧光笔的"等宽"语义仍由宿主开关决定。
-                if (PressureEnabled && !stroke.DrawingAttributes.IsHighlighter)
+                if (PressureEnabled && !stroke.DrawingAttributes.IsHighlighter && !InkeysSoftPen)
                     stroke.DrawingAttributes.IgnorePressure = false;
                 stroke.AddPropertyData(SelfDrawnDeviceGuid, deviceId);
             }

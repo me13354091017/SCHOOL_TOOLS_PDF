@@ -126,6 +126,31 @@ public sealed class InkToolViewModel : ViewModelBase
         }
     }
 
+    private bool _isSpeedEraser;
+
+    /// <summary>笔速橡皮（仿 Inkeys 笔速粗细）：擦除直径随移动速度变化，慢小快大、过程平滑。
+    /// 开启时强制走面积擦（墨迹擦没有直径概念）。</summary>
+    public bool IsSpeedEraser
+    {
+        get => _isSpeedEraser;
+        set
+        {
+            if (!SetField(ref _isSpeedEraser, value))
+                return;
+            if (value && IsStrokeEraser)
+                IsStrokeEraser = false;   // 切到面积擦（会触发 EditingMode 通知页面画布）
+        }
+    }
+
+    private double _speedEraserScreenSize;
+
+    /// <summary>笔速橡皮当前屏幕直径（DIP，过程量）：由 MainWindow 按速度每帧刷新，光标与 EraserShape 共用。</summary>
+    public double SpeedEraserScreenSize
+    {
+        get => _speedEraserScreenSize;
+        set => SetField(ref _speedEraserScreenSize, Math.Clamp(value, 16, 240));
+    }
+
     private bool _isLaserOn;
 
     /// <summary>激光笔是否激活（只做视觉轨迹，不落墨、不拦输入）。</summary>

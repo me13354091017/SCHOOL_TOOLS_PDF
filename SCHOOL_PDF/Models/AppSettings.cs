@@ -71,6 +71,10 @@ public class AppSettings
     [JsonIgnore]
     public bool EraserModeByStrokeSetting { get; set; } = false;
 
+    /// <summary>笔速橡皮（仿 Inkeys）：擦除直径随移动速度变化（慢小快大），默认关。</summary>
+    [JsonPropertyName("speedEraserEnabled")]
+    public bool SpeedEraserEnabled { get; set; }
+
     /// <summary>清空墨迹后自动切换模式（PDF 橡皮菜单滑动清空）：0=保持在橡皮，1=切换到鼠标，2=切换到墨迹，3=切换到选择。默认 2=墨迹。</summary>
     [JsonPropertyName("clearInkAutoSwitchMode")]
     public int ClearInkAutoSwitchMode { get; set; } = 2;

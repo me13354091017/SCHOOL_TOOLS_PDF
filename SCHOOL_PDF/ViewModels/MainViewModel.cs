@@ -496,6 +496,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Settings = SettingsService.Load();
         ApplyDefaultInkOptions();   // 「默认选项」作为启动初始值（打开文档后由 ApplyDocumentMenuState 按文档记忆覆盖）
         InkTool.IsStrokeEraser = Settings.EraserModeByStrokeSetting;   // 橡皮模式（面积擦/墨迹擦）恢复
+        InkTool.IsSpeedEraser = Settings.SpeedEraserEnabled;            // 笔速橡皮开关恢复
         // 恢复上次批注墨迹选项（LoadFromSettings：装入各类型记忆并按记忆页签类型装入活动值）
         InkTool.FitToCurve = Settings.IsFitToCurve;
         InkTool.IsUselightThemeColor = Settings.UseLightThemeColor;
