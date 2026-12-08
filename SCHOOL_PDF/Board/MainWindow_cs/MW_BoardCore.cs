@@ -107,10 +107,8 @@ namespace SchoolPdf.Board
             bool penMode = !forceEraser && drawingShapeMode == 0;
             bool inkMode = penMode && (isInMultiTouchMode || inkCanvas.EditingMode == InkCanvasEditingMode.Ink);
             bool armed = Settings.Canvas.InkStyle == 3
-                         && _pressureEnabled   // ICC CE 实时软笔只对软笔（压感笔）生效，硬笔保持等宽
                          && inkColor <= 100
                          && inkMode;
-            c.SoftPenMode = armed;   // ICC CE 实时软笔：速度混合压力，湿墨即最终宽度
             c.SetCollectArmed(armed);
             // 屏蔽模式（0/1 笔锋 + 硬笔）：屏蔽默认湿墨、叠加层等宽自绘（与时间笔锋互斥，依 InkStyle 分流）
             bool shield = Settings.Canvas.InkStyle is 0 or 1
@@ -123,9 +121,7 @@ namespace SchoolPdf.Board
             c.SelfDrawAllDevices = isInMultiTouchMode && penMode;
             // 等宽：默认（开关关）荧光笔忽略硬件压力，开关开时荧光笔同权吃压；关闭笔锋(2)+硬笔同样走 WPF 渲染层开关（不再抬笔归一）
             inkCanvas.DefaultDrawingAttributes.IgnorePressure =
-                (inkColor > 100 && !_highlighterPressureEnabled)
-                || (Settings.Canvas.InkStyle == 2 && !_pressureEnabled)
-                || (Settings.Canvas.InkStyle == 3 && !_pressureEnabled);
+                (inkColor > 100 && !_highlighterPressureEnabled) || (Settings.Canvas.InkStyle == 2 && !_pressureEnabled);
         }
 
         private void loadPenCanvas()

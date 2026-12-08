@@ -821,6 +821,11 @@ public partial class MainWindow
     /// 值不一致的画布按 CommitPendingPdfStroke 同款"清绑定→赋值→还原绑定"手法处理。</summary>
     private void SyncPageEditingModes()
     {
+        // 双指手势期间 EditingMode=None 是「停墨让位手势」的受控状态（绑定记在 _suppressedEditingBindings），
+        // 这里强制同步会把 None 拉回 Ink，InkCanvas 立刻把两指重新提升为笔迹、Manipulation 被取消 →
+        // 表现为「关闭多指书写后双指缩放/移动失效」。
+        if (_inkGestureSuppressed)
+            return;
         var desired = _viewModel.InkTool.EditingMode;
         var modeProperty = InkCanvas.EditingModeProperty;
         foreach (var canvas in _pageInkCanvases)

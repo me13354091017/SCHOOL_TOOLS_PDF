@@ -481,6 +481,13 @@ public partial class MainWindow : Window
             // 墨迹纠正全局开关：PDF 引擎 + 画板墨迹面板镜像（画板开关改动也经此路径回流）
             else if (e.PropertyName == nameof(InkToolViewModel.IsInkToShapeEnabled))
                 ApplyInkToShapeEnabled(_viewModel.InkTool.IsInkToShapeEnabled);
+            // 多指书写开关：关掉时立刻收掉残留的手势抑制（触点已全抬才会执行），
+            // 否则 EditingMode 可能停在 None，下一次双指缩放/平移起不来（本类手势依赖停墨让位）。
+            else if (e.PropertyName == nameof(InkToolViewModel.IsMultiFingerInk)
+                     && !_viewModel.InkTool.IsMultiFingerInk
+                     && _inkGestureSuppressed
+                     && _pdfActiveTouchIds.Count == 0)
+                RestoreSuppressedInk();
             // 擦除模式变更（面积擦/墨迹擦）兜底同步 EraserShape：PDF Pivot 已"先形状后模式"预设（幂等）
             else if (e.PropertyName == nameof(InkToolViewModel.EditingMode))
             {
@@ -1835,7 +1842,6 @@ public partial class MainWindow : Window
         // 形状手绘模式下必须解除武装：形状模式 ActiveTool 仍是 Pen，插件会在笔线程继续采集并绘制湿墨叠加层，
         // 表现为"绘制几何时墨迹线与图形同时出现"，抬笔/下次输入才随 AbortStroke 清空（"墨迹线消失"）。
         bool armed = _viewModel.InkTool.InkStyle == 3
-                     && _viewModel.InkTool.PressureEnabled   // ICC CE 实时软笔只对软笔（压感笔）生效，硬笔保持等宽
                      && _viewModel.InkTool.ActiveTool == InkToolMode.Pen
                      && !_viewModel.InkTool.DrawingAttributes.IsHighlighter
                      && _viewModel.InkTool.ShapeDrawMode == 0;
@@ -1848,8 +1854,7 @@ public partial class MainWindow : Window
         // 等宽：默认（开关关）荧光笔忽略硬件压力，开关开时荧光笔与软笔同权吃压；关闭笔锋(2)+硬笔同样走 WPF 渲染层开关（不再抬笔归一）
         bool ignorePressure = (_viewModel.InkTool.DrawingAttributes.IsHighlighter
                                && !_viewModel.Settings.HighlighterPressureEnabled)
-                              || (_viewModel.InkTool.InkStyle == 2 && !_viewModel.InkTool.PressureEnabled)
-                              || (_viewModel.InkTool.InkStyle == 3 && !_viewModel.InkTool.PressureEnabled);
+                              || (_viewModel.InkTool.InkStyle == 2 && !_viewModel.InkTool.PressureEnabled);
         _viewModel.InkTool.DrawingAttributes.IgnorePressure = ignorePressure;   // 放循环前：ApplyCurrentColor 以 Clone 重建，克隆链继承
         EnsurePageCanvasRegistry();   // 列表可能被换文档 Reset 清空：先按视觉树补齐，避免新画布不参与武装/多指
         foreach (var canvas in _pageInkCanvases)
@@ -1860,7 +1865,6 @@ public partial class MainWindow : Window
             pageCanvas.Controller.PressureEnabled = _viewModel.InkTool.PressureEnabled;
             pageCanvas.Controller.GrowMs = _viewModel.Settings.TimePenGrowMs;
             pageCanvas.Controller.HighlighterPressureEnabled = _viewModel.Settings.HighlighterPressureEnabled;
-            pageCanvas.Controller.SoftPenMode = armed;   // ICC CE 实时软笔：速度混合压力，湿墨即最终宽度
             pageCanvas.Controller.SetCollectArmed(armed);
             pageCanvas.Controller.SetShieldArmed(shield);
             // 多指书写全自绘：画笔模式下关闭原生命中管线，全部设备由叠加层自绘并自提交。
@@ -1908,12 +1912,18 @@ public partial class MainWindow : Window
         {
             BindingOperations.SetBinding(canvas, modeProperty, saved);
         }
-        else if (canvas.EditingMode == InkCanvasEditingMode.None
+        else if (!_inkGestureSuppressed
+                 && !_suppressedEditingBindings.ContainsKey(canvas)
+                 && canvas.EditingMode == InkCanvasEditingMode.None
                  && _viewModel.InkTool.ActiveTool == InkToolMode.Pen
                  && _viewModel.InkTool.ShapeDrawMode == 0)
         {
             // 兜底：曾经因为别的路径被置成 None（没留下可还原的绑定）时，回到画笔必须能落墨，
             // 否则输入只走叠加层预览、抬笔不产生 Stroke，保存时就是「没有待保存的批注」。
+            // 但双指手势期间 EditingMode=None 是「停墨让位手势」的正常状态（绑定记在 _suppressedEditingBindings），
+            // 此时绝不能拉回 Ink：手势中 DisplayScale 每帧都在变 → RefreshTimePressureArmed 会反复进来，
+            // 一拉回 Ink，InkCanvas 立刻把两根手指重新提升为笔迹、Manipulation 被取消，表现为
+            // 「关闭多指书写后双指缩放/移动完全不能用」。
             canvas.EditingMode = InkCanvasEditingMode.Ink;
         }
     }
@@ -2107,7 +2117,7 @@ public partial class MainWindow : Window
             if (sender is PageInkCanvas shapeCanvas && shapeCanvas.DataContext is PageModel shapePage)
                 _inkToShape.OnStrokeCollected(e.Stroke, shapePage.Strokes);
 
-            // 实时软笔：湿墨阶段已由叠加层按速度笔锋实时呈现，此处只需把各点最终压力定格写回
+            // 时间笔锋：湿墨阶段已由叠加层按时间生长实时呈现，此处只需把各点最终压力定格写回
             if (_viewModel.InkTool.InkStyle == 3)
             {
                 if (sender is PageInkCanvas timeCanvas)
