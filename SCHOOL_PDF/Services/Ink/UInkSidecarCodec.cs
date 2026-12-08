@@ -44,7 +44,7 @@ internal static class UInkSidecarCodec
         // Header：array(7)，位宽固定（HDR-1）
         writer.WriteArray(7);
         writer.WriteUInt16(0);                              // type
-        writer.WriteUInt16(10);                             // 1.0（ICC-CE 可读）
+        writer.WriteUInt16(11);                             // 1.1（默认；旧版 1.0 的侧车仍能读，见 UInkDocumentLoader）
         writer.WriteString(Guid.NewGuid().ToString());      // guid
         writer.WriteUInt32(1);                              // deviceNum
         writer.WriteUInt32(1);                              // workspaceNum

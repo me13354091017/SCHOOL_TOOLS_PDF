@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using Microsoft.Win32;
 using SchoolPdf.Services;
 
@@ -10,6 +11,25 @@ namespace SchoolPdf.Board
     /// 保存把当前白板页写成 UInk 1.1（.uink，外部 Inkeys 可直接打开），打开文件把 PDF 交回主窗口。</summary>
     public partial class BoardView
     {
+        private bool _boardWindowed;
+
+        /// <summary>退出/收起画板时还原铺满状态，下次进入不会残留浮窗尺寸。</summary>
+        internal void ResetBoardWindowMode()
+        {
+            if (!_boardWindowed)
+                return;
+            Width = double.NaN;
+            Height = double.NaN;
+            HorizontalAlignment = HorizontalAlignment.Stretch;
+            VerticalAlignment = VerticalAlignment.Stretch;
+            Margin = new Thickness(0);
+            Panel.SetZIndex(this, 50);
+            if (GridBackgroundCover != null)
+                GridBackgroundCover.Visibility = Visibility.Collapsed;
+            Effect = null;
+            _boardWindowed = false;
+        }
+
         /// <summary>保存当前白板页为 .uink（UInk 1.1）。</summary>
         private void BtnBoardSaveUInk_Click(object sender, RoutedEventArgs e)
         {
@@ -67,31 +87,58 @@ namespace SchoolPdf.Board
             }
         }
 
-        /// <summary>窗口化：在最大化与普通窗口之间切换（按钮只做切换，具体样式由主窗口管）。</summary>
+        /// <summary>窗口化：把画板本身缩成一块浮窗压在 PDF 上（希沃白板同款观感），再点还原铺满。
+        /// 不改变主窗口的 WindowState——讲课时 PDF 仍在下面，画板浮在上面。</summary>
         private void BtnBoardToggleWindow_Click(object sender, RoutedEventArgs e)
         {
-            var window = Window.GetWindow(this);
-            if (window == null)
+            var host = Parent as FrameworkElement;
+            if (host == null)
                 return;
-            bool toWindowed = window.WindowState == WindowState.Maximized;
-            if (toWindowed)
+
+            if (!_boardWindowed)
             {
-                // 从全屏还原时给一个不离谱的初始尺寸（用户手动调过的大小不覆盖）
-                var area = SystemParameters.WorkArea;
-                if (window.Width > area.Width * 0.98 || window.Width < 480)
-                    window.Width = Math.Min(1280, area.Width * 0.82);
-                if (window.Height > area.Height * 0.98 || window.Height < 360)
-                    window.Height = Math.Min(820, area.Height * 0.82);
-                window.WindowState = WindowState.Normal;
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.Left = Math.Max(0, (area.Width - window.Width) / 2);
-                window.Top = Math.Max(0, (area.Height - window.Height) / 2);
+                double hostW = host.ActualWidth > 0 ? host.ActualWidth : ActualWidth;
+                double hostH = host.ActualHeight > 0 ? host.ActualHeight : ActualHeight;
+                double targetW = Math.Max(720, Math.Min(1280, hostW * 0.86));
+                double targetH = Math.Max(480, Math.Min(860, hostH * 0.88));
+                Width = Math.Min(targetW, Math.Max(480, hostW - 24));
+                Height = Math.Min(targetH, Math.Max(320, hostH - 24));
+                HorizontalAlignment = HorizontalAlignment.Center;
+                VerticalAlignment = VerticalAlignment.Center;
+                Margin = new Thickness(0, 0, 0, 56);   // 给底部工具条让位
+                Panel.SetZIndex(this, 80);
+                if (GridBackgroundCoverHolder != null)
+                    GridBackgroundCoverHolder.Visibility = Visibility.Visible;
+                if (GridBackgroundCover != null)
+                {
+                    GridBackgroundCover.Opacity = 1;
+                    GridBackgroundCover.Visibility = Visibility.Visible;
+                }
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    BlurRadius = 28,
+                    ShadowDepth = 6,
+                    Direction = 270,
+                    Opacity = 0.45,
+                    Color = System.Windows.Media.Colors.Black
+                };
+                _boardWindowed = true;
+                ShowNotificationAsync("已切换到窗口化：画板浮在 PDF 上方");
             }
             else
             {
-                window.WindowState = WindowState.Maximized;
+                Width = double.NaN;
+                Height = double.NaN;
+                HorizontalAlignment = HorizontalAlignment.Stretch;
+                VerticalAlignment = VerticalAlignment.Stretch;
+                Margin = new Thickness(0);
+                Panel.SetZIndex(this, 50);
+                if (GridBackgroundCover != null)
+                    GridBackgroundCover.Visibility = Visibility.Collapsed;
+                Effect = null;
+                _boardWindowed = false;
+                ShowNotificationAsync("已还原全屏画板");
             }
-            ShowNotificationAsync(toWindowed ? "已切换到窗口化" : "已切换到最大化");
         }
     }
 }
