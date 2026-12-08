@@ -107,11 +107,11 @@ public class AppSettings
     [JsonPropertyName("floatBarTextRestored")]
     public bool FloatBarTextRestored { get; set; }
 
-    /// <summary>批注笔锋：0=点集笔锋，1=速率笔锋，2=关闭笔锋，3=实时软笔（ICC CE 速度笔锋，仅软笔生效；新装机默认；下拉框第一位显示映射见 SettingsView.PenStyleMap）。</summary>
+    /// <summary>批注笔锋：0=点集笔锋，1=速率笔锋，2=关闭笔锋，3=时间笔锋（新装机默认时间笔锋；下拉框第一位的显示映射见 SettingsView.PenStyleMap）。</summary>
     [JsonPropertyName("inkStyle")]
     public int InkStyle { get; set; } = 3;
 
-    /// <summary>旧「时间笔锋墨迹点长满时间」（ms，10~1000）：时间笔锋已被 ICC CE 实时软笔替代，字段仅保留兼容旧配置。</summary>
+    /// <summary>时间笔锋墨迹点长满时间（ms，10~1000）：数字越大笔锋越明显；仅时间笔锋模式生效。</summary>
     [JsonPropertyName("timePenGrowMs")]
     public int TimePenGrowMs { get; set; } = 50;
 
