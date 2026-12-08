@@ -269,7 +269,8 @@ namespace SchoolPdf.Board
 
             if (drawingAttributes != null && isLoaded)
             {
-                if (inkColor > 100)
+                if (_floatBarPenOverride) ApplyFloatBarPenCore();   // 浮动栏接管画板画笔（板中板上用浮动栏写字）
+                else if (inkColor > 100)
                 {
                     drawingAttributes.StylusTipTransform = Matrix.Identity;   // 荧光笔永不斜置（原地改 DA，必须显式复位）
                     drawingAttributes.Height = 30 + Settings.Canvas.InkWidth * 2;   // 对齐 ICA：实际宽 = 30 + 滑块值（滑块值 = InkWidth×2）

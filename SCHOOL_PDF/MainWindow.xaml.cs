@@ -367,7 +367,11 @@ public partial class MainWindow : Window
                 Board.ApplyEraserSizeFromPdf((int)Math.Round(InkToolViewModel.SliderFromEraserSize(_viewModel.InkTool.EraserSize)));
             else if (e.PropertyName == nameof(InkToolViewModel.IsStrokeEraser))
                 Board.ApplyEraserModeFromPdf(_viewModel.InkTool.IsStrokeEraser);
+            else if (e.PropertyName == nameof(InkToolViewModel.DrawingAttributes))
+                HookFloatBarPenSync();   // VM 换了 DrawingAttributes 对象：重新挂属性监听
         };
+        HookFloatBarPenSync();
+        InkBar.BoardUndoRequested += (_, _) => Board.UndoFromFloatBar();
         Board.ApplyEraserSettingsFromPdf(_viewModel.Settings.DefaultPdfEraserSize, _viewModel.InkTool.IsStrokeEraser);   // 启动即统一
         Board.SpeedEraserEnabled = _viewModel.InkTool.IsSpeedEraser;   // 笔速橡皮开关同步到画板
         // 触摸手势（对齐 KillerPDF）：handledEventsToo=true——祖先/内建元素可能先标记 Manipulation
@@ -447,6 +451,8 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(InkToolViewModel.ActiveTool))
             {
+                if (_isBoardMode)
+                    Board.ApplyFloatBarTool((int)_viewModel.InkTool.ActiveTool);   // 浮动栏工具 → 画板
                 if (_viewModel.InkTool.ActiveTool == InkToolMode.Eraser)
                 {
                     ResetSpeedEraserState();
@@ -708,6 +714,27 @@ public partial class MainWindow : Window
         Board.ApplyBoardBarLayout(s.BlackboardBarScale, s.BlackboardBarBottomMargin, s.BlackboardBarOpacity);
     }
 
+    /// <summary>浮动栏墨迹菜单改颜色/粗细/笔型时，画板画笔属性同步跟随（原地修改 DrawingAttributes 不走 PropertyChanged，
+    /// 只能监听 AttributeChanged；VM 整体替换对象时由上面的 PropertyChanged 分支重新挂）。</summary>
+    private void HookFloatBarPenSync()
+    {
+        var da = _viewModel.InkTool.DrawingAttributes;
+        if (ReferenceEquals(da, _hookedPenSource))
+            return;
+        if (_hookedPenSource != null)
+            _hookedPenSource.AttributeChanged -= FloatBarPen_AttributeChanged;
+        _hookedPenSource = da;
+        da.AttributeChanged += FloatBarPen_AttributeChanged;
+    }
+
+    private System.Windows.Ink.DrawingAttributes? _hookedPenSource;
+
+    private void FloatBarPen_AttributeChanged(object? sender, PropertyDataChangedEventArgs e)
+    {
+        if (_isBoardMode)
+            Board.ApplyFloatBarPen(_viewModel.InkTool.DrawingAttributes, _viewModel.InkTool.DisplayScale, true);
+    }
+
     private async System.Threading.Tasks.Task OpenPdfFromBoardAsync(string path)
     {
         try
@@ -727,10 +754,19 @@ public partial class MainWindow : Window
     {
         if (_isBoardMode == enter) return;
         _isBoardMode = enter;
+        // 板中板上用浮动栏写字：浮动栏压到画板之上（ZIndex 90 > 画板 50/浮窗 80），工具/画笔/撤销全部同步到画板
+        Panel.SetZIndex(InkBar, enter ? 90 : 10);
+        InkBar.IsBoardActive = enter;
+        Board.ApplyFloatBarPen(_viewModel.InkTool.DrawingAttributes, _viewModel.InkTool.DisplayScale, enter);
         if (enter)
         {
             Board.EnterBoard();
             SlideOverlay(Board, true);
+            // 进画板时浮动栏若停在浏览档，按画笔起手（板中板是用来写的），并把浮动栏高亮对齐
+            if (_viewModel.InkTool.ActiveTool == InkToolMode.None)
+                InkBar.SetToolExternal(InkToolMode.Pen);
+            else
+                Board.ApplyFloatBarTool((int)_viewModel.InkTool.ActiveTool);
         }
         else
         {

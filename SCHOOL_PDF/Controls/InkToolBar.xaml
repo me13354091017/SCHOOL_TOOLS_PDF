@@ -1391,7 +1391,7 @@
                                 Margin="2,0,0,0"
                                 Padding="0"
                                 BorderThickness="0"
-                                Command="{Binding InkTool.UndoCommand}">
+                                Click="UndoIcon_Click">
                                 <ikw:SimpleStackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Background="Transparent" Orientation="Vertical">
                                     <ui:FontIcon x:Name="Icon_Undo"
                                         Width="30"
