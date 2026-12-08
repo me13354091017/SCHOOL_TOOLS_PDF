@@ -76,16 +76,83 @@ namespace SchoolPdf.Board.Helpers
         }
 
         /// <summary>
-        ///     重新画出笔迹
+        ///     重新画出笔迹（按渲染帧合并：一次输入事件只排队一次重绘，同一帧内的多个点合并绘制）。
         /// </summary>
         public void Redraw()
         {
+            if (_redrawQueued)
+                return;
+            _redrawQueued = true;
+            var dispatcher = Dispatcher;
+            if (dispatcher is { HasShutdownStarted: false })
+            {
+                dispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.Render,
+                    new Action(() =>
+                    {
+                        _redrawQueued = false;
+                        RedrawCore();
+                    }));
+            }
+            else
+            {
+                _redrawQueued = false;
+                RedrawCore();
+            }
+        }
+
+        private bool _redrawQueued;
+        private int _drawnPoints;   // 增量绘制游标：Visual 里已经画到的点数
+
+        /// <summary>硬笔（无压感、不透明、圆头）可以只补画新增的线段：原本每来一个点就把整条笔迹从头重画，
+        /// 一笔写到几百点时每帧都是 O(n)，书写越久越卡；增量后每帧恒为 O(新增点数)。
+        /// 压感笔的宽度随点变化、半透明荧光笔叠加会变深，这两类仍整条重画（但已按帧合并）。</summary>
+        private bool CanDrawIncrementally()
+        {
+            var da = _drawingAttributes;
+            return da.IgnorePressure
+                   && !da.IsHighlighter
+                   && da.Color.A == 0xFF
+                   && da.StylusTip == StylusTip.Ellipse;
+        }
+
+        private void RedrawCore()
+        {
             try
             {
-                using (var dc = RenderOpen())
+                var stroke = Stroke;
+                var pts = stroke?.StylusPoints;
+                if (pts == null || pts.Count == 0)
+                    return;
+
+                if (_drawnPoints >= 1 && pts.Count > _drawnPoints && CanDrawIncrementally())
                 {
-                    Stroke.Draw(dc);
+                    var da = _drawingAttributes;
+                    var pen = new System.Windows.Media.Pen(new SolidColorBrush(da.Color), Math.Max(0.5, da.Width))
+                    {
+                        StartLineCap = PenLineCap.Round,
+                        EndLineCap = PenLineCap.Round,
+                        LineJoin = PenLineJoin.Round
+                    };
+                    pen.Freeze();
+                    using (var dc = RenderOpen())
+                    {
+                        for (int i = _drawnPoints; i < pts.Count; i++)
+                        {
+                            var a = pts[i - 1];
+                            var b = pts[i];
+                            dc.DrawLine(pen, new Point(a.X, a.Y), new Point(b.X, b.Y));
+                        }
+                    }
+                    _drawnPoints = pts.Count;
+                    return;
                 }
+
+                using (var dc2 = RenderOpen())
+                {
+                    stroke.Draw(dc2);
+                }
+                _drawnPoints = pts.Count;
             }
             catch { }
         }

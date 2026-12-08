@@ -50,7 +50,16 @@ namespace SchoolPdf.Board
             // 加载/呈现，若在 IsOpen=true 同帧启动 Storyboard，150ms 时钟已走，等首帧呈现动画已过半。
             // 初态（暗+偏下）在 PenIcon_Click / TwoFingerGestureBorder_Click 打开前预设。
             BoardPenPalettePopup.Opened += (_, _) =>
+            {
+                // 用户直接用画板自己的墨迹菜单：画笔改由画板色板/粗细接管，浮动栏的画笔覆盖暂停，
+                // 下次浮动栏墨迹菜单改动（MainWindow → ApplyFloatBarPen）会重新接管
+                if (_floatBarPenOverride)
+                {
+                    _floatBarPenOverride = false;
+                    CheckColorTheme();
+                }
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(FlyInBoardPalette));
+            };
             BoardGesturePopup.Opened += (_, _) =>
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(FlyInGesturePanel));
 

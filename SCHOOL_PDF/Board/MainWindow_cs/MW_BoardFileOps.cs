@@ -8,16 +8,22 @@ using SchoolPdf.Services;
 namespace SchoolPdf.Board
 {
     /// <summary>画板右下角三按钮（对齐希沃白板）：保存 / 打开文件 / 窗口化。
-    /// 保存把当前白板页写成 UInk 1.1（.uink，外部 Inkeys 可直接打开），打开文件把 PDF 交回主窗口。</summary>
+    /// 保存把当前白板页写成 UInk 1.1（.uink，外部 Inkeys 可直接打开），打开文件只做一件事——把图片（格式不限）插到黑板上（同步 ICA 的「插入图片到黑板」）。</summary>
     public partial class BoardView
     {
         private bool _boardWindowed;
+        private bool _miniToolBarOn;
+        private bool _perfHooked;
+        private VerticalAlignment _savedCenterAlign;
+        private Thickness _savedCenterMargin;
+        private System.Windows.Media.Effects.DropShadowEffect? _windowShadow;
 
         /// <summary>退出/收起画板时还原铺满状态，下次进入不会残留浮窗尺寸。</summary>
         internal void ResetBoardWindowMode()
         {
             if (!_boardWindowed)
                 return;
+            ApplyMiniToolBarMode(false);
             Width = double.NaN;
             Height = double.NaN;
             HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -66,24 +72,66 @@ namespace SchoolPdf.Board
             }
         }
 
-        /// <summary>打开文件：选 PDF 后交回主窗口（退出画板再打开）。</summary>
+        /// <summary>打开文件：只插入图片到黑板（png/jpg/bmp/gif/tiff/webp 等格式不限，解码不了的文件会提示）。</summary>
         private void BtnBoardOpenFile_Click(object sender, RoutedEventArgs e)
         {
             try
             {
                 var dialog = new OpenFileDialog
                 {
-                    Title = "打开文件",
-                    Filter = "PDF 文档 (*.pdf)|*.pdf|所有文件 (*.*)|*.*",
+                    Title = "插入图片到黑板",
+                    Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.ico;*.webp;*.heic)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.ico;*.webp;*.heic|所有文件 (*.*)|*.*",
                     CheckFileExists = true
                 };
                 if (dialog.ShowDialog() != true)
                     return;
-                PdfOpenRequested?.Invoke(dialog.FileName);
+                if (InsertImageIntoBoard(dialog.FileName))
+                    ShowNotificationAsync($"已插入图片 {Path.GetFileName(dialog.FileName)}（按住可拖动）");
+                else
+                    ShowNotificationAsync("无法识别的图片格式：" + Path.GetFileName(dialog.FileName));
             }
             catch (Exception ex)
             {
-                ShowNotificationAsync("打开失败：" + ex.Message);
+                ShowNotificationAsync("插入图片失败：" + ex.Message);
+            }
+        }
+
+        /// <summary>窗口化专属布局（希沃板中板同款）：工具条浮到画板上方，左下只留 收起/窗口化/保存，
+        /// 右上只留 上一页/页码/加页；退出时恢复原样。</summary>
+        private void ApplyMiniToolBarMode(bool on)
+        {
+            if (on == _miniToolBarOn)
+                return;
+            _miniToolBarOn = on;
+            ApplyWindowedBarStyle(on);   // 底栏只留图标 + 底部拖动条（希沃窗口化同款）
+
+            if (on)
+            {
+                _savedCenterAlign = ViewboxBlackboardCenterSide.VerticalAlignment;
+                _savedCenterMargin = ViewboxBlackboardCenterSide.Margin;
+                ViewboxBlackboardCenterSide.VerticalAlignment = VerticalAlignment.Top;
+                ViewboxBlackboardCenterSide.Margin = new Thickness(0, 10, 0, 0);
+                BtnBoardOpenFileHost.Visibility = Visibility.Collapsed;
+                BtnBoardAddPageHost.Visibility = Visibility.Collapsed;
+                BoardMiniTitle.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ViewboxBlackboardCenterSide.VerticalAlignment = _savedCenterAlign;
+                ViewboxBlackboardCenterSide.Margin = _savedCenterMargin;
+                BtnBoardOpenFileHost.Visibility = Visibility.Visible;
+                BtnBoardAddPageHost.Visibility = Visibility.Visible;
+                BoardMiniTitle.Visibility = Visibility.Collapsed;
+            }
+
+            if (!_perfHooked)
+            {
+                _perfHooked = true;
+                // 书写时摘掉整窗投影：DropShadowEffect 会让每帧墨迹都走离屏合成，小窗里尤其拖笔
+                inkCanvas.PreviewStylusDown += (_, __) => { if (_boardWindowed) Effect = null; };
+                inkCanvas.PreviewStylusUp += (_, __) => { if (_boardWindowed) Effect = _windowShadow; };
+                inkCanvas.PreviewMouseDown += (_, __) => { if (_boardWindowed) Effect = null; };
+                inkCanvas.PreviewMouseUp += (_, __) => { if (_boardWindowed) Effect = _windowShadow; };
             }
         }
 
@@ -114,7 +162,7 @@ namespace SchoolPdf.Board
                     GridBackgroundCover.Opacity = 1;
                     GridBackgroundCover.Visibility = Visibility.Visible;
                 }
-                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                _windowShadow = new System.Windows.Media.Effects.DropShadowEffect
                 {
                     BlurRadius = 28,
                     ShadowDepth = 6,
@@ -122,11 +170,14 @@ namespace SchoolPdf.Board
                     Opacity = 0.45,
                     Color = System.Windows.Media.Colors.Black
                 };
+                Effect = _windowShadow;
                 _boardWindowed = true;
-                ShowNotificationAsync("已切换到窗口化：画板浮在 PDF 上方");
+                ApplyMiniToolBarMode(true);
+                ShowNotificationAsync("已切换到窗口化：画板浮在 PDF 上方，按住底部灰条可拖动");
             }
             else
             {
+                ApplyMiniToolBarMode(false);
                 Width = double.NaN;
                 Height = double.NaN;
                 HorizontalAlignment = HorizontalAlignment.Stretch;

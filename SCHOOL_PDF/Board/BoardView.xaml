@@ -675,6 +675,17 @@
         </Grid>
         <!--  // 画板界面 //  -->
         <Grid Visibility="{Binding ElementName=GridBackgroundCoverHolder, Path=Visibility}">
+            <!--  窗口化时左上角的“板中板”标题（希沃同款）  -->
+            <TextBlock
+                x:Name="BoardMiniTitle"
+                Margin="14,10,0,0"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                FontSize="13"
+                FontWeight="SemiBold"
+                Foreground="#B3FFFFFF"
+                Text="板中板"
+                Visibility="Collapsed" />
             <!--  左下角  -->
             <Viewbox
                 x:Name="ViewboxBlackboardLeftSide"
@@ -821,6 +832,7 @@
                             </Border>
                         </Button>
                         <Button
+                            x:Name="BtnBoardOpenFileHost"
                             Width="70"
                             Height="55"
                             Margin="0,0,5,0"
@@ -2525,6 +2537,7 @@
                     </Grid.Resources>
                     <ikw:SimpleStackPanel x:Name="BlackboardRightBarPanel" Orientation="Horizontal">
                         <Button
+                            x:Name="BtnBoardAddPageHost"
                             Width="55"
                             Height="55"
                             Margin="0,0,5,0"
@@ -2672,6 +2685,32 @@
             IsOn="True"
             Visibility="Collapsed" />
         <Border x:Name="BtnPPTSlideShowEnd" Visibility="Collapsed" />
+        <!--  窗口化时底部的灰色拖动条（希沃板中板同款）：按住拖动移动浮窗  -->
+        <Border
+            x:Name="BoardWindowDragBar"
+            Height="20"
+            VerticalAlignment="Bottom"
+            Background="#FF4F4F4F"
+            CornerRadius="0,0,6,6"
+            Cursor="SizeAll"
+            Visibility="Collapsed"
+            MouseLeftButtonDown="BoardWindowDragBar_MouseLeftButtonDown"
+            MouseMove="BoardWindowDragBar_MouseMove"
+            MouseLeftButtonUp="BoardWindowDragBar_MouseLeftButtonUp">
+            <ikw:SimpleStackPanel
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Orientation="Horizontal">
+                        <Ellipse Width="4" Height="4" Margin="3,2" Fill="#FFBDBDBD" />
+                        <Ellipse Width="4" Height="4" Margin="3,2" Fill="#FFBDBDBD" />
+                        <Ellipse Width="4" Height="4" Margin="3,2" Fill="#FFBDBDBD" />
+                        <Ellipse Width="4" Height="4" Margin="3,2" Fill="#FFBDBDBD" />
+                        <Ellipse Width="4" Height="4" Margin="3,2" Fill="#FFBDBDBD" />
+                        <Ellipse Width="4" Height="4" Margin="3,2" Fill="#FFBDBDBD" />
+                        <Ellipse Width="4" Height="4" Margin="3,2" Fill="#FFBDBDBD" />
+                        <Ellipse Width="4" Height="4" Margin="3,2" Fill="#FFBDBDBD" />
+            </ikw:SimpleStackPanel>
+        </Border>
         <Grid x:Name="GridNotifications" Visibility="Collapsed" />
     </Grid>
 </UserControl>

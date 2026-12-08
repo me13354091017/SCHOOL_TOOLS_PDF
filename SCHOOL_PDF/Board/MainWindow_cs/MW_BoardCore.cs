@@ -204,6 +204,8 @@ namespace SchoolPdf.Board
                 GridInkCanvasSelectionCover.Visibility = Visibility.Collapsed;
                 inkCanvas.Select(new StrokeCollection());
             }
+            if (UndoInsertedImage())
+                return;
             var item = timeMachine.Undo();
             ApplyHistoryToCanvas(item);
         }
@@ -215,6 +217,8 @@ namespace SchoolPdf.Board
                 GridInkCanvasSelectionCover.Visibility = Visibility.Collapsed;
                 inkCanvas.Select(new StrokeCollection());
             }
+            if (RedoInsertedImage())
+                return;
             var item = timeMachine.Redo();
             ApplyHistoryToCanvas(item);
         }

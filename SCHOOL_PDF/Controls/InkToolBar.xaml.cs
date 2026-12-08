@@ -1757,6 +1757,35 @@ public void ApplyFloatBarText(bool show)
     /// <summary>点击"画板"：请求主窗口进入画板模式（画板由 MainWindow 承载，浮动栏自身不管画板）。</summary>
     public event EventHandler? BoardRequested;
 
+    /// <summary>板中板打开期间为 true：浮动栏的撤销改走画板历史（见 BoardUndoRequested）。</summary>
+    public bool IsBoardActive { get; set; }
+
+    /// <summary>板中板打开时点浮动栏撤销：由 MainWindow 转给画板。</summary>
+    public event EventHandler? BoardUndoRequested;
+
+    private void UndoIcon_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBoardActive && BoardUndoRequested != null)
+            BoardUndoRequested.Invoke(this, EventArgs.Empty);
+        else
+            Vm?.InkTool.UndoCommand.Execute(null);
+    }
+
+    /// <summary>外部（如进入板中板时）切换工具：与点击浮动栏按钮同一条路径，高亮同步。</summary>
+    public void SetToolExternal(InkToolMode tool)
+    {
+        if (Vm?.InkTool.ActiveTool != tool)
+            Vm?.InkTool.SetActiveTool(tool);
+        UpdateBoardToolState(tool switch
+        {
+            InkToolMode.Pen => "pen",
+            InkToolMode.Eraser => "eraser",
+            InkToolMode.Select => "select",
+            InkToolMode.Laser => "laser",
+            _ => "mouse"
+        });
+    }
+
     private void BoardIcon_Click(object sender, RoutedEventArgs e)
         => BoardRequested?.Invoke(this, EventArgs.Empty);
 }
