@@ -502,6 +502,14 @@ public partial class InkToolBar
         PageInkCanvas.SmartEraseEnabled = vm.InkTool.IsSmartEraser;
     }
 
+    /// <summary>笔速橡皮开关（面积擦页签）：写 VM（会持久化并强制面积擦）。</summary>
+    private void ToggleSwitchSpeedEraser_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm)
+            return;
+        vm.InkTool.IsSpeedEraser = ToggleSwitchSpeedEraser.IsOn;
+    }
+
     // ────────── 另存为（PDF / Word / UInk）──────────
 
     private async void MoreRowSavePdf_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)

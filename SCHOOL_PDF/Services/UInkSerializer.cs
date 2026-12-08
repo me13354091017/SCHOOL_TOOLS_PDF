@@ -29,12 +29,12 @@ public static class UInkSerializer
     public const string WriteLevelText11 = "UInk 1.1 基础级（新标准）";
     public const string ReadLevelText = "UInk 1.0/1.1 核心级";
 
-    /// <summary>另存为对话框的版本选项：第一项默认 1.0，第二项写 1.1。</summary>
+    /// <summary>另存为对话框的版本选项：默认写 1.1（新标准），第二项才回退 1.0（兼容 ICC-CE）。</summary>
     public const string SaveFilter =
-        "UInk 1.0（兼容 ICC-CE） (*.uink)|*.uink|UInk 1.1（新标准） (*.uink)|*.uink";
+        "UInk 1.1（新标准，默认） (*.uink)|*.uink|UInk 1.0（兼容 ICC-CE） (*.uink)|*.uink";
 
     public static int VersionFromFilterIndex(int filterIndex) =>
-        filterIndex == 2 ? Version11 : VersionIccCe;
+        filterIndex == 2 ? VersionIccCe : Version11;
 
     public static string VersionLabel(int formatVersion) =>
         formatVersion == Version11 ? "UInk 1.1" : "UInk 1.0（ICC-CE 可打开墨迹）";
@@ -334,6 +334,29 @@ public static class UInkSerializer
             }
         }
         return writer.ToArray();
+    }
+
+    /// <summary>把若干页墨迹（无 PDF 背景，例如画板白板页）写成 UInk 主文件字节。
+    /// 画板保存按钮走这里：默认 UInk 1.1，可直接被 Inkeys 等外部软件打开。</summary>
+    public static byte[] BuildFromStrokes(IList<StrokeCollection> pageStrokes, double pageWidth, double pageHeight,
+        string documentName, int formatVersion = Version11, double coordinateScale = 1.0)
+    {
+        var pages = new List<PageModel>();
+        int w = (int)Math.Max(1, Math.Round(pageWidth));
+        int h = (int)Math.Max(1, Math.Round(pageHeight));
+        for (int i = 0; i < pageStrokes.Count; i++)
+        {
+            var page = new PageModel { PageIndex = i, ContentWidth = w, ContentHeight = h };
+            foreach (var stroke in pageStrokes[i])
+                page.Strokes.Add(stroke.Clone());   // 复制一份：保存不改动画布上的原始笔画
+            pages.Add(page);
+        }
+        if (pages.Count == 0)
+        {
+            var blank = new PageModel { PageIndex = 0, ContentWidth = w, ContentHeight = h };
+            pages.Add(blank);
+        }
+        return Build(pages, documentName, null, null, null, formatVersion, coordinateScale);
     }
 
     public sealed class ImportResult

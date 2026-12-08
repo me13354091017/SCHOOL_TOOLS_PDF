@@ -2674,6 +2674,100 @@
                                 </Grid>
                             </Border>
                         </Button>
+                        <!--  希沃白板式三按钮：保存（UInk 1.1）/ 打开文件 / 窗口化  -->
+                        <Button
+                            Width="55"
+                            Height="55"
+                            Margin="5,0,0,0"
+                            Padding="0"
+                            BorderThickness="0"
+                            Click="BtnBoardSaveUInk_Click"
+                            ToolTip="把当前白板页保存为 .uink（UInk 1.1）">
+                            <Border
+                                Width="55"
+                                Height="55"
+                                Background="{DynamicResource BoardBarBackground}"
+                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3">
+                                <Grid Margin="5">
+                                    <ic:FluentIcon
+                                        Icon="Save"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Top"
+                                        FontSize="24"
+                                        Foreground="{DynamicResource BoardBarForeground}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="保存" />
+                                </Grid>
+                            </Border>
+                        </Button>
+                        <Button
+                            Width="55"
+                            Height="55"
+                            Margin="5,0,0,0"
+                            Padding="0"
+                            BorderThickness="0"
+                            Click="BtnBoardOpenFile_Click"
+                            ToolTip="打开 PDF 文件（离开画板，回到批注视图）">
+                            <Border
+                                Width="55"
+                                Height="55"
+                                Background="{DynamicResource BoardBarBackground}"
+                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3">
+                                <Grid Margin="5">
+                                    <ic:FluentIcon
+                                        Icon="Open"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Top"
+                                        FontSize="24"
+                                        Foreground="{DynamicResource BoardBarForeground}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="打开文件" />
+                                </Grid>
+                            </Border>
+                        </Button>
+                        <Button
+                            Width="55"
+                            Height="55"
+                            Margin="5,0,0,0"
+                            Padding="0"
+                            BorderThickness="0"
+                            Click="BtnBoardToggleWindow_Click"
+                            ToolTip="在最大化与窗口化之间切换">
+                            <Border
+                                Width="55"
+                                Height="55"
+                                Background="{DynamicResource BoardBarBackground}"
+                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3">
+                                <Grid Margin="5">
+                                    <ic:FluentIcon
+                                        Icon="ArrowMinimize"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Top"
+                                        FontSize="24"
+                                        Foreground="{DynamicResource BoardBarForeground}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="窗口化" />
+                                </Grid>
+                            </Border>
+                        </Button>
                     </ikw:SimpleStackPanel>
                 </Grid>
             </Viewbox>

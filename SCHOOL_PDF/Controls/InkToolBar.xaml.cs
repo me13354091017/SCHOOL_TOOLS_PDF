@@ -769,6 +769,7 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         // 智能擦开关回填（页面画布静态开关同时同步）
         ToggleSwitchSmartErase.IsOn = vm.InkTool.IsSmartEraser;
         PageInkCanvas.SmartEraseEnabled = vm.InkTool.IsSmartEraser;
+        ToggleSwitchSpeedEraser.IsOn = vm.InkTool.IsSpeedEraser;   // 笔速橡皮开关回填
         ApplyThemeToPalette();   // 亮暗系色板/图标/勾标按当前记忆重绘
     }
 

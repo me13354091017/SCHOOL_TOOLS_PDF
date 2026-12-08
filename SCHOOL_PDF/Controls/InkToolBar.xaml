@@ -900,6 +900,16 @@
                                                             OnContent=""
                                                             Toggled="ToggleSwitchSmartErase_Toggled" />
                                                     </ikw:SimpleStackPanel>
+                                                    <!--  笔速橡皮（仿 Inkeys 笔速粗细）：擦头随速度变粗变细  -->
+                                                    <ikw:SimpleStackPanel HorizontalAlignment="Center" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">
+                                                        <TextBlock FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Text="笔速橡皮" />
+                                                        <ui:ToggleSwitch x:Name="ToggleSwitchSpeedEraser"
+                                                            MinWidth="0"
+                                                            OffContent=""
+                                                            OnContent=""
+                                                            Toggled="ToggleSwitchSpeedEraser_Toggled" />
+                                                    </ikw:SimpleStackPanel>
+                                                    <TextBlock FontSize="12" HorizontalAlignment="Center" Foreground="{DynamicResource FloatBarForeground}" Opacity="0.7" Text="开启后擦头随移动速度变粗（慢细快粗）" />
                                                 </ikw:SimpleStackPanel>
                                             </TabItem>
                                             <TabItem Header="墨迹擦">

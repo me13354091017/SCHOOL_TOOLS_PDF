@@ -119,9 +119,17 @@ namespace SchoolPdf.Board
             // 多触摸模式：全部设备（手指/数位笔/鼠标）交叠加层绘制并在抬笔自提交——画笔模式固定 EditingMode=None，
             // 原生命中管线已关闭，不存在双份湿墨。必须带 penMode：橡皮/选择/形状下不能采集，否则边擦边写。
             c.SelfDrawAllDevices = isInMultiTouchMode && penMode;
+            // Inkeys 软笔（用户指定）：软笔 = 等宽 + 平滑 + 圆头，不再按压力变粗细；时间笔锋自己算压力，排除。
+            bool inkeysSoftPen = _pressureEnabled && inkColor <= 100 && Settings.Canvas.InkStyle != 3;
+            c.InkeysSoftPen = inkeysSoftPen;
             // 等宽：默认（开关关）荧光笔忽略硬件压力，开关开时荧光笔同权吃压；关闭笔锋(2)+硬笔同样走 WPF 渲染层开关（不再抬笔归一）
             inkCanvas.DefaultDrawingAttributes.IgnorePressure =
-                (inkColor > 100 && !_highlighterPressureEnabled) || (Settings.Canvas.InkStyle == 2 && !_pressureEnabled);
+                (inkColor > 100 && !_highlighterPressureEnabled)
+                || (Settings.Canvas.InkStyle == 2 && !_pressureEnabled)
+                || inkeysSoftPen;
+            inkCanvas.DefaultDrawingAttributes.FitToCurve = inkeysSoftPen || _fitToCurve;
+            if (inkeysSoftPen)
+                inkCanvas.DefaultDrawingAttributes.StylusTip = StylusTip.Ellipse;   // Inkeys 软笔圆头（荧光笔矩形笔尖不动）
         }
 
         private void loadPenCanvas()
