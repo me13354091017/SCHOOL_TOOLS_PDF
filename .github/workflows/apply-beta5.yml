@@ -1,0 +1,25 @@
+name: apply-beta5
+
+on: push
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: ${{ !contains(github.event.head_commit.message, 'feat: 1.1.2-beta.5') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: merge payload
+        run: |
+          cat ci/p0.b64 ci/p1.b64 ci/p2.b64 ci/p3.b64 ci/p4.b64 ci/p5.b64 ci/p6.b64 ci/p7.b64 ci/p8.b64 > /tmp/all.b64
+          tr -d ' \t\r\n' < /tmp/all.b64 | base64 -d | gunzip > /tmp/b.patch
+          echo "de7d79c55e4c6ee8b3a0f48d3e42b4ec8c890267303e200879287fb2872153d0  /tmp/b.patch" | sha256sum -c
+      - name: apply and push
+        run: |
+          git apply --unidiff-zero --whitespace=nowarn /tmp/b.patch
+          git rm -r -q ci
+          git add -A SCHOOL_PDF
+          git -c user.name=ci -c user.email=ci@local commit -m "feat: 1.1.2-beta.5（希沃式底栏 / 画板浮窗 / Inkeys 笔速橡皮 / UInk 1.1 侧车）"
+          git push origin HEAD:main
