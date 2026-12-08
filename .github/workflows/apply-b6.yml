@@ -2,6 +2,9 @@ name: apply-b6
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   apply:
     if: "!contains(github.event.head_commit.message, 'feat: 1.1.2-beta.6')"
