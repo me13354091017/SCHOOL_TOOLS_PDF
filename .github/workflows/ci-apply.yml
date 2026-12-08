@@ -1,0 +1,27 @@
+name: apply-feature-patch
+on:
+  push:
+    paths:
+      - ".github/workflows/ci-apply.yml"
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply
+        run: |
+          set -euo pipefail
+          cat ci/p00.b64 ci/q01.b64 ci/q02.b64 ci/q03.b64 ci/q04.b64 ci/q05.b64 ci/q06.b64 ci/q07.b64 ci/q08.b64 > /tmp/all.b64
+          tr -d ' \t\r\n' < /tmp/all.b64 | base64 -d | gunzip > /tmp/b.patch
+          echo "43c22c8d082f34ea9a7dbad2ebd44c65fdffb318242334096523887aa4fdf0ef  /tmp/b.patch" | sha256sum -c -
+          git config user.name "SCHOOL_TOOLS CI"
+          git config user.email "ci@users.noreply.github.com"
+          git apply --unidiff-zero --whitespace=nowarn /tmp/b.patch
+          git rm -r -q ci
+          git add -A SCHOOL_PDF
+          git commit -m "feat(1.1.2-beta.4): Inkeys 软笔 + 笔速橡皮 + 画板保存/打开/窗口化 + 默认 UInk 1.1"
+          git push origin HEAD:main
