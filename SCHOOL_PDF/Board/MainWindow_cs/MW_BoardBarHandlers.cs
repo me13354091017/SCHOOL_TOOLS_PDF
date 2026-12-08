@@ -79,6 +79,7 @@ namespace SchoolPdf.Board
 
             if (inkCanvas.EditingMode == InkCanvasEditingMode.Select) PenIcon_Click(null, null);
 
+            ResetBoardWindowMode();   // 收起/退出时还原铺满，下次进入不残留浮窗尺寸
             ExitRequested?.Invoke(this, EventArgs.Empty);
 
             new System.Threading.Thread(new System.Threading.ThreadStart(() =>

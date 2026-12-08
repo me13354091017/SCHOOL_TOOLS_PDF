@@ -143,7 +143,7 @@
                                         FontFamily="{StaticResource FluentIconFontFamily}"
                                         FontSize="16"
                                         Foreground="{DynamicResource FloatBarForeground}"
-                                        Glyph="" />
+                                        Glyph="&#xf413;" />
                                     <TextBlock
                                         x:Name="TextSelectionCloneToNewBoard"
                                         VerticalAlignment="Center"
@@ -725,117 +725,13 @@
                     </Grid.Resources>
                     <ikw:SimpleStackPanel x:Name="BlackboardLeftBarPanel" Orientation="Horizontal">
                         <Button
-                            x:Name="BtnWhiteBoardSwitchPrevious"
-                            Width="60"
-                            Height="55"
-                            Padding="0"
-                            BorderThickness="0"
-                            Click="BtnWhiteBoardSwitchPrevious_Click">
-                            <Border
-                                Width="60"
-                                Height="55"
-                                Background="{DynamicResource BoardBarBackground}"
-                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="1,1,0.25,1"
-                                CornerRadius="5,0,0,5">
-                                <Grid Margin="5">
-                                    <ui:FontIcon
-                                        Width="26"
-                                        Height="26"
-                                        VerticalAlignment="Top"
-                                        FontFamily="{StaticResource FluentIconFontFamily}"
-                                        FontSize="24"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Glyph="" />
-                                    <TextBlock
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Bottom"
-                                        FontSize="12"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Text="上一页" />
-                                </Grid>
-                            </Border>
-                        </Button>
-                        <Border
-                            Width="58"
-                            Height="55"
-                            Background="{DynamicResource BoardBarBackground}"
-                            BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                            BorderThickness="0,1,0.25,1">
-                            <Grid Margin="0,5">
-                                <ikw:SimpleStackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <TextBlock
-                                        Name="TextBlockWhiteBoardIndexInfo"
-                                        Margin="0,4,0,2"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        FontSize="15"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Text="1 / 1" />
-                                    <TextBlock
-                                        Margin="0,3,0,0"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        FontSize="12"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Text="页码" />
-                                </ikw:SimpleStackPanel>
-                            </Grid>
-                        </Border>
-                        <Button
-                            Width="60"
-                            Height="55"
-                            Padding="0"
-                            BorderThickness="0"
-                            Click="BtnWhiteBoardSwitchNext_Click"
-                            IsEnabledChanged="Element_IsEnabledChanged">
-                            <Border
-                                Width="60"
-                                Height="55"
-                                Background="{DynamicResource BoardBarBackground}"
-                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0,1,1,1"
-                                CornerRadius="0,5,5,0">
-                                <Grid Margin="5">
-                                    <ui:FontIcon
-                                        x:Name="BoardLeftPannelNextPage1"
-                                        Width="26"
-                                        Height="26"
-                                        VerticalAlignment="Top"
-                                        FontFamily="{StaticResource FluentIconFontFamily}"
-                                        FontSize="24"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Glyph=""
-                                        IsEnabled="True"
-                                        IsEnabledChanged="Element_IsEnabledChanged" />
-                                    <ui:FontIcon
-                                        x:Name="BoardLeftPannelNextPage2"
-                                        Width="0"
-                                        Height="26"
-                                        VerticalAlignment="Top"
-                                        FontFamily="{StaticResource FluentIconFontFamily}"
-                                        FontSize="24"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Glyph=""
-                                        Opacity="{Binding ElementName=BoardLeftPannelNextPage1, Path=Opacity}" />
-                                    <TextBlock
-                                        x:Name="BoardLeftPannelNextPageTextBlock"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Bottom"
-                                        FontSize="12"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Opacity="{Binding ElementName=BoardLeftPannelNextPage1, Path=Opacity}"
-                                        Text="加页" />
-                                </Grid>
-                            </Border>
-                        </Button>
-                        <Button
                             Width="55"
                             Height="55"
-                            Margin="5,0,0,0"
+                            Margin="0,0,5,0"
                             Padding="0"
                             BorderThickness="0"
-                            Click="ImageBlackboard_Click">
+                            Click="ImageBlackboard_Click"
+                            ToolTip="收起画板，回到 PDF">
                             <Border
                                 Width="55"
                                 Height="55"
@@ -844,7 +740,6 @@
                                 BorderThickness="1"
                                 CornerRadius="5">
                                 <Grid Margin="5">
-                                    <!--  居中微调：同 BtnBoardAddPage，图标墨迹左偏 2px，4px 左外边距推回中心  -->
                                     <ui:FontIcon
                                         Width="26"
                                         Height="26"
@@ -859,7 +754,100 @@
                                         VerticalAlignment="Bottom"
                                         FontSize="12"
                                         Foreground="{DynamicResource BoardBarForeground}"
-                                        Text="退出" />
+                                        Text="收起" />
+                                </Grid>
+                            </Border>
+                        </Button>
+                        <Button
+                            Width="55"
+                            Height="55"
+                            Margin="0,0,5,0"
+                            Padding="0"
+                            BorderThickness="0"
+                            Click="BtnBoardToggleWindow_Click"
+                            ToolTip="窗口化：把画板缩小浮在 PDF 上">
+                            <Border
+                                Width="55"
+                                Height="55"
+                                Background="{DynamicResource BoardBarBackground}"
+                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3">
+                                <Grid Margin="5">
+                                    <ic:FluentIcon
+                                        Icon="ArrowMinimize"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Top"
+                                        FontSize="24"
+                                        Foreground="{DynamicResource BoardBarForeground}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="窗口化" />
+                                </Grid>
+                            </Border>
+                        </Button>
+                        <Button
+                            Width="55"
+                            Height="55"
+                            Margin="0,0,5,0"
+                            Padding="0"
+                            BorderThickness="0"
+                            Click="BtnBoardSaveUInk_Click"
+                            ToolTip="把当前白板页保存为 .uink（UInk 1.1）">
+                            <Border
+                                Width="55"
+                                Height="55"
+                                Background="{DynamicResource BoardBarBackground}"
+                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3">
+                                <Grid Margin="5">
+                                    <ic:FluentIcon
+                                        Icon="Save"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Top"
+                                        FontSize="24"
+                                        Foreground="{DynamicResource BoardBarForeground}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="保存" />
+                                </Grid>
+                            </Border>
+                        </Button>
+                        <Button
+                            Width="70"
+                            Height="55"
+                            Margin="0,0,5,0"
+                            Padding="0"
+                            BorderThickness="0"
+                            Click="BtnBoardOpenFile_Click"
+                            ToolTip="打开 PDF 文件（退出画板并载入）">
+                            <Border
+                                Width="70"
+                                Height="55"
+                                Background="{DynamicResource BoardBarBackground}"
+                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3">
+                                <Grid Margin="5">
+                                    <ic:FluentIcon
+                                        Icon="Open"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Top"
+                                        FontSize="24"
+                                        Foreground="{DynamicResource BoardBarForeground}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="打开文件" />
                                 </Grid>
                             </Border>
                         </Button>
@@ -2570,18 +2558,17 @@
                                         FontSize="12"
                                         Foreground="{DynamicResource BoardBarForeground}"
                                         Opacity="{Binding ElementName=BtnBoardAddPage, Path=Opacity}"
-                                        Text="加页" />
+                                        Text="白板" />
                                 </Grid>
                             </Border>
                         </Button>
                         <Button
+                            x:Name="BtnWhiteBoardSwitchPrevious"
                             Width="60"
                             Height="55"
                             Padding="0"
                             BorderThickness="0"
-                            Click="BtnWhiteBoardSwitchPrevious_Click"
-                            IsEnabled="{Binding ElementName=BtnWhiteBoardSwitchPrevious, Path=IsEnabled}"
-                            Opacity="{Binding ElementName=BtnWhiteBoardSwitchPrevious, Path=Opacity}">
+                            Click="BtnWhiteBoardSwitchPrevious_Click">
                             <Border
                                 Width="60"
                                 Height="55"
@@ -2621,7 +2608,8 @@
                                         VerticalAlignment="Center"
                                         FontSize="15"
                                         Foreground="{DynamicResource BoardBarForeground}"
-                                        Text="{Binding ElementName=TextBlockWhiteBoardIndexInfo, Path=Text}" />
+                                        Name="TextBlockWhiteBoardIndexInfo"
+                                        Text="1 / 1" />
                                     <TextBlock
                                         Margin="0,3,0,0"
                                         HorizontalAlignment="Center"
@@ -2647,124 +2635,30 @@
                                 CornerRadius="0,5,5,0">
                                 <Grid Margin="5">
                                     <ui:FontIcon
-                                        Width="{Binding ElementName=BoardLeftPannelNextPage1, Path=Width}"
+                                        x:Name="BoardLeftPannelNextPage1"
+                                        Width="26"
                                         Height="26"
                                         VerticalAlignment="Top"
                                         FontFamily="{StaticResource FluentIconFontFamily}"
                                         FontSize="24"
                                         Foreground="{DynamicResource BoardBarForeground}"
-                                        Glyph=""
-                                        Opacity="{Binding ElementName=BoardLeftPannelNextPage1, Path=Opacity}" />
+                                        Glyph="" />
                                     <ui:FontIcon
-                                        Width="{Binding ElementName=BoardLeftPannelNextPage2, Path=Width}"
+                                        x:Name="BoardLeftPannelNextPage2"
+                                        Width="0"
                                         Height="26"
                                         VerticalAlignment="Top"
                                         FontFamily="{StaticResource FluentIconFontFamily}"
                                         FontSize="24"
                                         Foreground="{DynamicResource BoardBarForeground}"
-                                        Glyph=""
-                                        Opacity="{Binding ElementName=BoardLeftPannelNextPage1, Path=Opacity}" />
+                                        Glyph="" />
                                     <TextBlock
                                         HorizontalAlignment="Center"
                                         VerticalAlignment="Bottom"
                                         FontSize="12"
                                         Foreground="{DynamicResource BoardBarForeground}"
-                                        Opacity="{Binding ElementName=BoardLeftPannelNextPage1, Path=Opacity}"
-                                        Text="{Binding ElementName=BoardLeftPannelNextPageTextBlock, Path=Text}" />
-                                </Grid>
-                            </Border>
-                        </Button>
-                        <!--  希沃白板式三按钮：保存（UInk 1.1）/ 打开文件 / 窗口化  -->
-                        <Button
-                            Width="55"
-                            Height="55"
-                            Margin="5,0,0,0"
-                            Padding="0"
-                            BorderThickness="0"
-                            Click="BtnBoardSaveUInk_Click"
-                            ToolTip="把当前白板页保存为 .uink（UInk 1.1）">
-                            <Border
-                                Width="55"
-                                Height="55"
-                                Background="{DynamicResource BoardBarBackground}"
-                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="3">
-                                <Grid Margin="5">
-                                    <ic:FluentIcon
-                                        Icon="Save"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Top"
-                                        FontSize="24"
-                                        Foreground="{DynamicResource BoardBarForeground}" />
-                                    <TextBlock
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Bottom"
-                                        FontSize="12"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Text="保存" />
-                                </Grid>
-                            </Border>
-                        </Button>
-                        <Button
-                            Width="55"
-                            Height="55"
-                            Margin="5,0,0,0"
-                            Padding="0"
-                            BorderThickness="0"
-                            Click="BtnBoardOpenFile_Click"
-                            ToolTip="打开 PDF 文件（离开画板，回到批注视图）">
-                            <Border
-                                Width="55"
-                                Height="55"
-                                Background="{DynamicResource BoardBarBackground}"
-                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="3">
-                                <Grid Margin="5">
-                                    <ic:FluentIcon
-                                        Icon="Open"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Top"
-                                        FontSize="24"
-                                        Foreground="{DynamicResource BoardBarForeground}" />
-                                    <TextBlock
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Bottom"
-                                        FontSize="12"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Text="打开文件" />
-                                </Grid>
-                            </Border>
-                        </Button>
-                        <Button
-                            Width="55"
-                            Height="55"
-                            Margin="5,0,0,0"
-                            Padding="0"
-                            BorderThickness="0"
-                            Click="BtnBoardToggleWindow_Click"
-                            ToolTip="在最大化与窗口化之间切换">
-                            <Border
-                                Width="55"
-                                Height="55"
-                                Background="{DynamicResource BoardBarBackground}"
-                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="3">
-                                <Grid Margin="5">
-                                    <ic:FluentIcon
-                                        Icon="ArrowMinimize"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Top"
-                                        FontSize="24"
-                                        Foreground="{DynamicResource BoardBarForeground}" />
-                                    <TextBlock
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Bottom"
-                                        FontSize="12"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Text="窗口化" />
+                                        Name="BoardLeftPannelNextPageTextBlock"
+                                        Text="加页" />
                                 </Grid>
                             </Border>
                         </Button>

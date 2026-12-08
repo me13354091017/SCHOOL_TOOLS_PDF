@@ -541,12 +541,35 @@ namespace SchoolPdf.Board
             }
         }
 
+        /// <summary>笔速橡皮的即时擦头宽（屏幕 DIP）；&gt;0 时覆盖 EraserDiameter 决定光标大小。</summary>
+        private double _speedEraseWidth;
+
+        /// <summary>笔速橡皮每帧回调：按当前速度直径重建黑板擦光标，抬手后由 ClearSpeedEraserDiameter 归位。</summary>
+        public void ApplySpeedEraserDiameter(double diameter)
+        {
+            if (Math.Abs(_speedEraseWidth - diameter) < 1.0)
+                return;
+            _speedEraseWidth = diameter > 0 ? diameter : EraserDiameter;
+            ApplyEraserCursor();
+        }
+
+        /// <summary>笔速橡皮手势结束/切工具：光标回到用户设置的橡皮粗细。</summary>
+        public void ClearSpeedEraserDiameter()
+        {
+            if (_speedEraseWidth <= 0)
+                return;
+            _speedEraseWidth = 0;
+            ApplyEraserCursor();
+        }
+
         /// <summary>按 EraserDiameter 重建黑板擦光标并按当前工具应用：面积擦显示自定义黑板擦（38:56，
         /// 与 PDF 批注侧同款），其余工具由 ApplyInkCursor 统一决定。橡皮粗细设置变化时由 MainWindow 调用。
         /// 手掌擦除期间宽 = 手掌接触面积算出的洞（与洞严格等大），不按橡皮粗细。</summary>
         public void ApplyEraserCursor()
         {
-            double width = _palmEraseWidth > 0 ? _palmEraseWidth : EraserDiameter;
+            double width = _speedEraseWidth > 0
+                ? _speedEraseWidth
+                : (_palmEraseWidth > 0 ? _palmEraseWidth : EraserDiameter);
             // 直径变化 ≥1 DIP 才重建（亚像素差异不可见，避免每次落掌重建位图）
             if (_eraserCursor == null || Math.Abs(_eraserCursorWidth - width) >= 1.0)
             {
