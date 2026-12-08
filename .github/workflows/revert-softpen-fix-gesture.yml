@@ -1,0 +1,87 @@
+name: Revert softpen and fix gestures
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/revert-softpen-fix-gesture.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Revert and patch
+        run: |
+          set -e
+          git config user.name stp-bot
+          git config user.email stp-bot@users.noreply.github.com
+          git revert --no-edit d781db7
+          python3 - <<'PY'
+          import io
+          p = 'SCHOOL_PDF/MainWindow.xaml.cs'
+          s = io.open(p, encoding='utf-8').read()
+          old = """        else if (canvas.EditingMode == InkCanvasEditingMode.None
+                         && _viewModel.InkTool.ActiveTool == InkToolMode.Pen
+                         && _viewModel.InkTool.ShapeDrawMode == 0)
+                {
+                    // 兜底：曾经因为别的路径被置成 None（没留下可还原的绑定）时，回到画笔必须能落墨，
+                    // 否则输入只走叠加层预览、抬笔不产生 Stroke，保存时就是「没有待保存的批注」。
+                    canvas.EditingMode = InkCanvasEditingMode.Ink;
+                }"""
+          new = """        else if (!_inkGestureSuppressed
+                         && !_suppressedEditingBindings.ContainsKey(canvas)
+                         && canvas.EditingMode == InkCanvasEditingMode.None
+                         && _viewModel.InkTool.ActiveTool == InkToolMode.Pen
+                         && _viewModel.InkTool.ShapeDrawMode == 0)
+                {
+                    // 兜底：曾经因为别的路径被置成 None（没留下可还原的绑定）时，回到画笔必须能落墨，
+                    // 否则输入只走叠加层预览、抬笔不产生 Stroke，保存时就是「没有待保存的批注」。
+                    // 但双指手势期间 EditingMode=None 是「停墨让位手势」的受控状态（绑定记在 _suppressedEditingBindings），
+                    // 此时绝不能拉回 Ink：手势中 DisplayScale 每帧都在变 → RefreshTimePressureArmed 会反复进来，
+                    // 一拉回 Ink，InkCanvas 立刻把两根手指重新提升为笔迹、Manipulation 被取消，表现为
+                    // 「关闭多指书写后双指缩放/移动完全不能用」。
+                    canvas.EditingMode = InkCanvasEditingMode.Ink;
+                }"""
+          assert old in s
+          s = s.replace(old, new, 1)
+          old2 = """            // 墨迹纠正全局开关：PDF 引擎 + 画板墨迹面板镜像（画板开关改动也经此路径回流）
+                        else if (e.PropertyName == nameof(InkToolViewModel.IsInkToShapeEnabled))
+                            ApplyInkToShapeEnabled(_viewModel.InkTool.IsInkToShapeEnabled);"""
+          new2 = """            // 墨迹纠正全局开关：PDF 引擎 + 画板墨迹面板镜像（画板开关改动也经此路径回流）
+                        else if (e.PropertyName == nameof(InkToolViewModel.IsInkToShapeEnabled))
+                            ApplyInkToShapeEnabled(_viewModel.InkTool.IsInkToShapeEnabled);
+                        // 多指书写开关：关掉时立刻收掉残留的手势抑制（触点已全抬才会执行），
+                        // 否则 EditingMode 可能停在 None，下一次双指缩放/平移起不来（本类手势依赖停墨让位）。
+                        else if (e.PropertyName == nameof(InkToolViewModel.IsMultiFingerInk)
+                                 && !_viewModel.InkTool.IsMultiFingerInk
+                                 && _inkGestureSuppressed
+                                 && _pdfActiveTouchIds.Count == 0)
+                            RestoreSuppressedInk();"""
+          assert old2 in s
+          s = s.replace(old2, new2, 1)
+          io.open(p, 'w', encoding='utf-8', newline='\n').write(s)
+          p2 = 'SCHOOL_PDF/MainWindow_PdfSelection.cs'
+          t = io.open(p2, encoding='utf-8').read()
+          old3 = """        private void SyncPageEditingModes()
+            {
+                var desired = _viewModel.InkTool.EditingMode;"""
+          new3 = """        private void SyncPageEditingModes()
+            {
+                // 双指手势期间 EditingMode=None 是「停墨让位手势」的受控状态（绑定记在 _suppressedEditingBindings），
+                // 这里强制同步会把 None 拉回 Ink，InkCanvas 立刻把两指重新提升为笔迹、Manipulation 被取消 →
+                // 表现为「关闭多指书写后双指缩放/移动失效」。
+                if (_inkGestureSuppressed)
+                    return;
+                var desired = _viewModel.InkTool.EditingMode;"""
+          assert old3 in t
+          t = t.replace(old3, new3, 1)
+          io.open(p2, 'w', encoding='utf-8', newline='\n').write(t)
+          print('patched')
+          PY
+          git add -A SCHOOL_PDF
+          git commit -m 'revert(ink): 撤销 ICC CE 实时软笔；fix(ink): 双指手势期间不再被拉回 Ink（修复关闭多指书写后无法缩放/平移）'
+          git push origin HEAD:main
