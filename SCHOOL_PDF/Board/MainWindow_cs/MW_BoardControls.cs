@@ -212,7 +212,7 @@ namespace SchoolPdf.Board
 
         private void UpdateIndexInfoDisplay()
         {
-            TextBlockWhiteBoardIndexInfo.Text = string.Format("{0} / {1}", CurrentWhiteboardIndex, WhiteboardTotalCount);
+            TextBlockWhiteBoardIndexInfo.Text = string.Format("{0}/{1}", CurrentWhiteboardIndex, WhiteboardTotalCount);
 
             if (CurrentWhiteboardIndex == WhiteboardTotalCount)
             {
