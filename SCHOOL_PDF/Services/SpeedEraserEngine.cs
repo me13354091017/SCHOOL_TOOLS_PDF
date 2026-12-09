@@ -178,6 +178,12 @@ namespace SchoolPdf.Services
             _points.Clear();
             try { if (_canvas.IsStylusCaptured) _canvas.ReleaseStylusCapture(); } catch { }
             _flush?.Invoke();
+            // 手势结束必须回调 0：宿主据此把"笔速擦头"覆盖清回用户设置的粗细下限。
+            // 少这一下，最后一帧的速度直径会一直占着光标宽度，滑块怎么拖都被它顶掉、
+            // 下一笔也一直顶着实心大擦头 —— 表现就是"橡皮大小调不动、笔速橡皮像没开"。
+            _size = 0;
+            _reportedSize = 0;
+            _onDiameterChanged?.Invoke(0);
         }
 
         private void EraseAt(Point pos)

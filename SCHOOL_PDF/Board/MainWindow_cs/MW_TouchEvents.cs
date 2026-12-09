@@ -273,9 +273,15 @@ namespace SchoolPdf.Board
             else
             {
                 isLastTouchEraser = false;
-                inkCanvas.EraserShape = forcePointEraser
-                    ? new RectangleStylusShape(EraserDiameter, InkCircleCursor.EraserBoardHeight(EraserDiameter))
-                    : new EllipseStylusShape(5, 5);
+                if (forcePointEraser)
+                {
+                    double width = CurrentEraserWidth;   // 统一真源：笔速擦头 / 手掌洞 / 用户设置
+                    inkCanvas.EraserShape = new RectangleStylusShape(width, InkCircleCursor.EraserBoardHeight(width));
+                }
+                else
+                {
+                    inkCanvas.EraserShape = new EllipseStylusShape(5, 5);
+                }
                 if (forceEraser) return;
                 inkCanvas.EditingMode = InkCanvasEditingMode.Ink;
             }
