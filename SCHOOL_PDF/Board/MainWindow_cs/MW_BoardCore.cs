@@ -246,9 +246,8 @@ namespace SchoolPdf.Board
                 var accent = ThemeManager.Current.AccentColor
                              ?? (Color)ColorConverter.ConvertFromString("#005FB0");
                 byte Mix(byte v, bool dark) => dark ? (byte)(v * 3 / 4) : (byte)((v * 3 + 255) / 4);
-                Brush checkedBrush = Services.ThemeService.IsDark
-                    ? new SolidColorBrush(Color.FromRgb(Mix(accent.R, true), Mix(accent.G, true), Mix(accent.B, true)))
-                    : new SolidColorBrush(Color.FromRgb(Mix(accent.R, false), Mix(accent.G, false), Mix(accent.B, false)));
+                // 选中态对齐希沃：绿色实底 + 白色图标（不再混主题色，避免与希沃观感不一致）
+                Brush checkedBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FF22C55E"));
                 if (mode != "clear")
                 {
                     BoardPen.Background = normal;
@@ -259,6 +258,10 @@ namespace SchoolPdf.Board
                     BoardSelect.Opacity = 1;
                     BoardDrawShape.Background = normal;
                     BoardDrawShape.Opacity = 1;
+                    SetBoardIconBrush(BoardPen, null);
+                    SetBoardIconBrush(BoardEraser, null);
+                    SetBoardIconBrush(BoardSelect, null);
+                    SetBoardIconBrush(BoardDrawShape, null);
                 }
                 if (mode == "pen" || mode == "color")
                 {
@@ -281,10 +284,37 @@ namespace SchoolPdf.Board
                     BoardDrawShape.Background = checkedBrush;
                     BoardDrawShape.Opacity = 0.99;
                 }
+
+                // 图标颜色跟随选中态：选中的按钮图标转白，其余回主题前景色（希沃同款观感）
+                if (mode != "clear")
+                {
+                    bool penOn = mode == "pen" || mode == "color";
+                    SetBoardIconBrush(BoardPen, penOn ? Brushes.White : null);
+                    SetBoardIconBrush(BoardEraser, mode == "eraser" ? Brushes.White : null);
+                    SetBoardIconBrush(BoardSelect, mode == "select" ? Brushes.White : null);
+                    SetBoardIconBrush(BoardDrawShape, mode == "shape" ? Brushes.White : null);
+                }
             }
 
             await System.Threading.Tasks.Task.Delay(150);
             isHidingSubPanelsWhenInking = false;
+        }
+
+        // 递归给按钮内的 FontIcon 上色（brush 传 null 时恢复主题动态资源）
+        private static void SetBoardIconBrush(DependencyObject root, Brush brush)
+        {
+            if (root == null) return;
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, i);
+                if (child is FontIcon icon)
+                {
+                    if (brush == null) icon.SetResourceReference(Control.ForegroundProperty, "BoardBarForeground");
+                    else icon.Foreground = brush;
+                }
+                SetBoardIconBrush(child, brush);
+            }
         }
 
         private void ResetToolIcons() => HideSubPanels("clear");
