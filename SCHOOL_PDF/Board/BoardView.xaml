@@ -736,79 +736,98 @@
                     </Grid.Resources>
                     <ikw:SimpleStackPanel x:Name="BlackboardLeftBarPanel" Orientation="Horizontal">
                         <Button
-                            Width="56"
+                            Width="55"
                             Height="55"
-                            Margin="0,0,9,0"
+                            Margin="0,0,5,0"
                             Padding="0"
                             BorderThickness="0"
                             Click="ImageBlackboard_Click"
                             ToolTip="收起画板，回到 PDF">
                             <Border
-                                Width="56"
+                                Width="55"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
+                                BorderThickness="1"
+                                CornerRadius="5">
                                 <Grid Margin="5">
                                     <ui:FontIcon
                                         Width="26"
                                         Height="26"
-                                        VerticalAlignment="Center"
+                                        Margin="4,0,0,0"
+                                        VerticalAlignment="Top"
                                         FontFamily="{StaticResource FluentIconFontFamily}"
                                         FontSize="24"
                                         Foreground="{DynamicResource BoardBarForeground}"
                                         Glyph="&#xe944;" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="收起" />
                                 </Grid>
                             </Border>
                         </Button>
                         <Button
-                            Width="56"
+                            Width="55"
                             Height="55"
-                            Margin="0,0,4,0"
+                            Margin="0,0,5,0"
                             Padding="0"
                             BorderThickness="0"
                             Click="BtnBoardToggleWindow_Click"
                             ToolTip="窗口化：把画板缩小浮在 PDF 上">
                             <Border
-                                Width="56"
+                                Width="55"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
+                                BorderThickness="1"
+                                CornerRadius="3">
                                 <Grid Margin="5">
                                     <ic:FluentIcon
                                         Icon="ArrowMinimize"
                                         HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        VerticalAlignment="Top"
                                         FontSize="24"
                                         Foreground="{DynamicResource BoardBarForeground}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="窗口化" />
                                 </Grid>
                             </Border>
                         </Button>
                         <Button
-                            Width="56"
+                            Width="55"
                             Height="55"
-                            Margin="0,0,4,0"
+                            Margin="0,0,5,0"
                             Padding="0"
                             BorderThickness="0"
                             Click="BtnBoardSaveUInk_Click"
                             ToolTip="把当前白板页保存为 .uink（UInk 1.1）">
                             <Border
-                                Width="56"
+                                Width="55"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
+                                BorderThickness="1"
+                                CornerRadius="3">
                                 <Grid Margin="5">
                                     <ic:FluentIcon
                                         Icon="Save"
                                         HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        VerticalAlignment="Top"
                                         FontSize="24"
                                         Foreground="{DynamicResource BoardBarForeground}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="保存" />
                                 </Grid>
                             </Border>
                         </Button>
@@ -816,7 +835,7 @@
                             x:Name="BtnBoardOpenFileHost"
                             Width="70"
                             Height="55"
-                            Margin="0,0,4,0"
+                            Margin="0,0,5,0"
                             Padding="0"
                             BorderThickness="0"
                             Click="BtnBoardOpenFile_Click"
@@ -826,15 +845,21 @@
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
+                                BorderThickness="1"
+                                CornerRadius="3">
                                 <Grid Margin="5">
                                     <ic:FluentIcon
                                         Icon="Open"
                                         HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        VerticalAlignment="Top"
                                         FontSize="24"
                                         Foreground="{DynamicResource BoardBarForeground}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="打开文件" />
                                 </Grid>
                             </Border>
                         </Button>
@@ -889,6 +914,39 @@
                         </Style>
                     </Grid.Resources>
                     <ikw:SimpleStackPanel x:Name="BlackboardCenterBarPanel" Orientation="Horizontal">
+                        <Button
+                            x:Name="BoardGestureBtn"
+                            Width="60"
+                            Height="55"
+                            Padding="0"
+                            BorderThickness="0"
+                            Click="TwoFingerGestureBorder_Click">
+                            <Border
+                                Width="60"
+                                Height="55"
+                                Background="{DynamicResource BoardBarBackground}"
+                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
+                                BorderThickness="1,1,0.25,1"
+                                CornerRadius="5,0,0,5">
+                                <Grid Margin="5">
+                                    <ui:FontIcon
+                                        x:Name="BoardEnableTwoFingerGestureBtn"
+                                        Width="26"
+                                        Height="26"
+                                        VerticalAlignment="Top"
+                                        FontFamily="{StaticResource FluentIconFontFamily}"
+                                        FontSize="28"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Glyph="" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="手势" />
+                                </Grid>
+                            </Border>
+                        </Button>
                         <Popup
                             x:Name="BoardGesturePopup"
                             AllowsTransparency="True"
@@ -1031,25 +1089,57 @@
                             </Border>
                         </Popup>
                         <Button
-                            Width="56"
+                            Width="60"
+                            Height="55"
+                            Margin="0,0,5,0"
+                            Padding="0"
+                            BorderThickness="0"
+                            Click="BoardChangeBackgroundColorBtn_Click">
+                            <Border
+                                Width="60"
+                                Height="55"
+                                Background="{DynamicResource BoardBarBackground}"
+                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
+                                BorderThickness="0,1,1,1"
+                                CornerRadius="0,5,5,0">
+                                <Grid Margin="5">
+                                    <ui:FontIcon
+                                        Width="26"
+                                        Height="26"
+                                        VerticalAlignment="Top"
+                                        FontFamily="{StaticResource FluentIconFontFamily}"
+                                        FontSize="22"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Glyph="" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="画布" />
+                                </Grid>
+                            </Border>
+                        </Button>
+                        <Button
+                            Width="60"
                             Height="55"
                             Padding="0"
                             BorderThickness="0"
                             Click="SymbolIconSelect_Click">
                             <Border
                                 x:Name="BoardSelect"
-                                Width="56"
+                                Width="60"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
+                                BorderThickness="1,1,0.25,1"
+                                CornerRadius="5,0,0,5">
                                 <Grid Margin="5">
                                     <ikw:SimpleStackPanel
                                         Width="28"
                                         Height="28"
                                         HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        VerticalAlignment="Top"
                                         Background="Transparent"
                                         Orientation="Horizontal">
                                         <ui:FontIcon
@@ -1068,29 +1158,35 @@
                                             Foreground="{DynamicResource BoardBarForeground}"
                                             Glyph="" />
                                     </ikw:SimpleStackPanel>
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="选择" />
                                 </Grid>
                             </Border>
                         </Button>
                         <Button
-                            Width="56"
+                            Width="60"
                             Height="55"
                             Padding="0"
                             BorderThickness="0"
                             Click="PenIcon_Click">
                             <Border
                                 x:Name="BoardPen"
-                                Width="56"
+                                Width="60"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0">
+                                BorderThickness="0,1,0.25,1">
                                 <Grid Margin="5">
                                     <ikw:SimpleStackPanel
                                         x:Name="BoardPenIcon"
                                         Width="28"
                                         Height="28"
                                         HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        VerticalAlignment="Top"
                                         Background="Transparent"
                                         Orientation="Horizontal">
                                         <ui:FontIcon
@@ -1101,6 +1197,12 @@
                                             Foreground="{DynamicResource BoardBarForeground}"
                                             Glyph="" />
                                     </ikw:SimpleStackPanel>
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="墨迹" />
                                 </Grid>
                             </Border>
                         </Button>
@@ -1218,7 +1320,7 @@
                                                             x:Name="BoardColorThemeSwitchIcon"
                                                             Width="26"
                                                             Height="26"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             FontFamily="{StaticResource FluentIconFontFamily}"
                                                             Foreground="{DynamicResource FloatBarForeground}"
                                                             Glyph="" />
@@ -1248,7 +1350,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1270,7 +1372,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-black.png" />
                                                     </Viewbox>
@@ -1292,7 +1394,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1314,7 +1416,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1336,7 +1438,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1358,7 +1460,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1380,7 +1482,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1402,7 +1504,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1424,7 +1526,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1515,7 +1617,7 @@
                                                             x:Name="BoardColorThemeSwitchIconSoft"
                                                             Width="26"
                                                             Height="26"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             FontFamily="{StaticResource FluentIconFontFamily}"
                                                             Foreground="{DynamicResource FloatBarForeground}"
                                                             Glyph="" />
@@ -1545,7 +1647,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1567,7 +1669,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-black.png" />
                                                     </Viewbox>
@@ -1589,7 +1691,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1611,7 +1713,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1633,7 +1735,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1655,7 +1757,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1677,7 +1779,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1699,7 +1801,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1721,7 +1823,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1813,7 +1915,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1835,7 +1937,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1857,7 +1959,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1879,7 +1981,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1901,7 +2003,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1923,7 +2025,7 @@
                                                         <Image
                                                             Width="24"
                                                             Height="24"
-                                                            VerticalAlignment="Center"
+                                                            VerticalAlignment="Top"
                                                             RenderOptions.BitmapScalingMode="HighQuality"
                                                             Source="/Resources/Icons-png/checked-white.png" />
                                                     </Viewbox>
@@ -1935,24 +2037,24 @@
                             </Border>
                         </Popup>
                         <Button
-                            Width="56"
+                            Width="60"
                             Height="55"
                             Padding="0"
                             BorderThickness="0"
                             Click="BoardEraserIcon_Click">
                             <Border
                                 x:Name="BoardEraser"
-                                Width="56"
+                                Width="60"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0">
+                                BorderThickness="0,1,0.25,1">
                                 <Grid Margin="5">
                                     <ikw:SimpleStackPanel
                                         Width="28"
                                         Height="28"
                                         HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        VerticalAlignment="Top"
                                         Background="Transparent"
                                         Orientation="Horizontal">
                                         <ui:FontIcon
@@ -1963,6 +2065,12 @@
                                             Foreground="{DynamicResource BoardBarForeground}"
                                             Glyph="&#xe75c;" />
                                     </ikw:SimpleStackPanel>
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="橡皮" />
                                 </Grid>
                             </Border>
                         </Button>
@@ -2108,24 +2216,24 @@
                         </Popup>
                         <Border Width="0" />
                         <Button
-                            Width="56"
+                            Width="60"
                             Height="55"
                             Padding="0"
                             BorderThickness="0"
                             Click="BoardDrawShape_Click">
                             <Border
                                 x:Name="BoardDrawShape"
-                                Width="56"
+                                Width="60"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0">
+                                BorderThickness="0,1,0.25,1">
                                 <Grid Margin="5">
                                     <ikw:SimpleStackPanel
                                         Width="28"
                                         Height="28"
                                         HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        VerticalAlignment="Top"
                                         Background="Transparent"
                                         Orientation="Horizontal">
                                         <ui:FontIcon
@@ -2136,6 +2244,12 @@
                                             Foreground="{DynamicResource BoardBarForeground}"
                                             Glyph="&#xf158;" />
                                     </ikw:SimpleStackPanel>
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="图形" />
                                 </Grid>
                             </Border>
                         </Button>
@@ -2176,76 +2290,76 @@
                                     </Grid>
                                     <!-- 5×5 宫格：逐字复制 PDF InkToolBar（每图形项等大单元格，末格留空） -->
                                     <UniformGrid Rows="5" Columns="5" Width="225" Height="225" Margin="10,6,10,10">
-                                        <Border Tag="1" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="1" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image x:Name="ImageDrawLine"
                                                 MouseDown="Image_MouseDown"
                                                 MouseUp="Image_MouseUp"
                                                 Source="{DynamicResource DrawShapeImageSource.Line}" />
                                         </Border>
-                                        <Border Tag="8" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="8" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image x:Name="ImageDrawDashedLine"
                                                 MouseDown="Image_MouseDown"
                                                 MouseUp="Image_MouseUp"
                                                 Source="{DynamicResource DrawShapeImageSource.DashedLine}" />
                                         </Border>
-                                        <Border Tag="18" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="18" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image x:Name="ImageDrawDotLine"
                                                 MouseDown="Image_MouseDown"
                                                 MouseUp="Image_MouseUp"
                                                 Source="{DynamicResource DrawShapeImageSource.DotLine}" />
                                         </Border>
-                                        <Border Tag="2" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="2" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image x:Name="ImageDrawArrow"
                                                 MouseDown="Image_MouseDown"
                                                 MouseUp="Image_MouseUp"
                                                 Source="{DynamicResource DrawShapeImageSource.ArrowLine}" />
                                         </Border>
-                                        <Border Tag="15" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="15" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image x:Name="ImageDrawParallelLine"
                                                 MouseDown="Image_MouseDown"
                                                 MouseUp="Image_MouseUp"
                                                 Source="{DynamicResource DrawShapeImageSource.ParallelLine}" />
                                         </Border>
-                                        <Border Tag="11" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="11" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Coordinate1}" />
                                         </Border>
-                                        <Border Tag="12" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="12" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Coordinate2}" />
                                         </Border>
-                                        <Border Tag="13" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="13" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Coordinate3}" />
                                         </Border>
-                                        <Border Tag="14" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="14" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Coordinate4}" />
                                         </Border>
-                                        <Border Tag="17" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="17" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Coordinate5}" />
                                         </Border>
-                                        <Border Tag="19" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="19" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.RectangleCenter}" />
                                         </Border>
-                                        <Border Tag="5" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="5" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Circle}" />
                                         </Border>
-                                        <Border Tag="10" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="10" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.DashedCircle}" />
                                         </Border>
-                                        <Border Tag="16" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="16" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.EllipseCenter}" />
                                         </Border>
-                                        <Border Tag="23" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="23" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.EllipseCenterWithFocalPoint}" />
                                         </Border>
-                                        <Border Tag="24" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="24" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Hyperbola}" />
                                         </Border>
-                                        <Border Tag="25" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="25" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.HyperbolaWithFocalPoint}" />
                                         </Border>
-                                        <Border Tag="20" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="20" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Parabola}" />
                                         </Border>
-                                        <Border Tag="22" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="22" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image
                                                 MouseDown="Image_MouseDown"
                                                 MouseUp="Image_MouseUp"
@@ -2261,7 +2375,7 @@
                                                 </Image.RenderTransform>
                                             </Image>
                                         </Border>
-                                        <Border Tag="21" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="21" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image
                                                 MouseDown="Image_MouseDown"
                                                 MouseUp="Image_MouseUp"
@@ -2277,16 +2391,16 @@
                                                 </Image.RenderTransform>
                                             </Image>
                                         </Border>
-                                        <Border Tag="3" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="3" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Rectangle}" />
                                         </Border>
-                                        <Border Tag="6" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="6" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Cylinder}" />
                                         </Border>
-                                        <Border Tag="7" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="7" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Cone}" />
                                         </Border>
-                                        <Border Tag="9" CornerRadius="8" Background="Transparent" Margin="6" Padding="2">
+                                        <Border Tag="9" CornerRadius="5" Background="Transparent" Margin="6" Padding="2">
                                             <Image MouseDown="Image_MouseDown" MouseUp="Image_MouseUp" Source="{DynamicResource DrawShapeImageSource.Cuboid}" />
                                         </Border>
                                     </UniformGrid>
@@ -2294,24 +2408,24 @@
                             </Border>
                         </Popup>
                         <Button
-                            Width="56"
+                            Width="60"
                             Height="55"
                             Padding="0"
                             BorderThickness="0"
                             Click="SymbolIconUndo_Click">
                             <Border
                                 x:Name="BoardUndo"
-                                Width="56"
+                                Width="60"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0">
+                                BorderThickness="0,1,0.25,1">
                                 <Grid Margin="5">
                                     <ikw:SimpleStackPanel
                                         Width="28"
                                         Height="28"
                                         HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        VerticalAlignment="Top"
                                         Background="Transparent"
                                         Orientation="Horizontal">
                                         <ui:FontIcon
@@ -2322,29 +2436,35 @@
                                             Foreground="{DynamicResource BoardBarForeground}"
                                             Glyph="" />
                                     </ikw:SimpleStackPanel>
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="撤销" />
                                 </Grid>
                             </Border>
                         </Button>
                         <Button
-                            Width="56"
+                            Width="60"
                             Height="55"
                             Padding="0"
                             BorderThickness="0"
                             Click="SymbolIconRedo_Click">
                             <Border
                                 x:Name="BoardRedo"
-                                Width="56"
+                                Width="60"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
+                                BorderThickness="0,1,1,1"
+                                CornerRadius="0,5,5,0">
                                 <Grid Margin="5">
                                     <ikw:SimpleStackPanel
                                         Width="28"
                                         Height="28"
                                         HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        VerticalAlignment="Top"
                                         Background="Transparent"
                                         Orientation="Horizontal">
                                         <ui:FontIcon
@@ -2355,89 +2475,15 @@
                                             Foreground="{DynamicResource BoardBarForeground}"
                                             Glyph="" />
                                     </ikw:SimpleStackPanel>
-                                </Grid>
-                            </Border>
-                        </Button>
-                        <Button
-                            x:Name="BoardGestureBtn"
-                            Width="56"
-                            Height="55"
-                            Padding="0"
-                            BorderThickness="0"
-                            Click="TwoFingerGestureBorder_Click">
-                            <Border
-                                Width="56"
-                                Height="55"
-                                Background="{DynamicResource BoardBarBackground}"
-                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
-                                <Grid Margin="5">
-                                    <ui:FontIcon
-                                        x:Name="BoardEnableTwoFingerGestureBtn"
-                                        Width="26"
-                                        Height="26"
-                                        VerticalAlignment="Center"
-                                        FontFamily="{StaticResource FluentIconFontFamily}"
-                                        FontSize="28"
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
                                         Foreground="{DynamicResource BoardBarForeground}"
-                                        Glyph="" />
+                                        Text="重做" />
                                 </Grid>
                             </Border>
                         </Button>
-
-                        <Button
-                            Width="56"
-                            Height="55"
-                            Margin="0,0,5,0"
-                            Padding="0"
-                            BorderThickness="0"
-                            Click="BoardChangeBackgroundColorBtn_Click">
-                            <Border
-                                Width="56"
-                                Height="55"
-                                Background="{DynamicResource BoardBarBackground}"
-                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
-                                <Grid Margin="5">
-                                    <ui:FontIcon
-                                        Width="26"
-                                        Height="26"
-                                        VerticalAlignment="Center"
-                                        FontFamily="{StaticResource FluentIconFontFamily}"
-                                        FontSize="22"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Glyph="" />
-                                </Grid>
-                            </Border>
-                        </Button>
-                        <!--  九点拖动柄（对齐希沃：浅灰圆角块 + 九点）  -->
-                        <Border
-                            x:Name="BoardCenterDragHandle"
-                            Width="38"
-                            Height="55"
-                            Margin="8,0,0,0"
-                            Background="#FFF1F1F1"
-                            CornerRadius="8">
-                            <UniformGrid
-                                Width="14"
-                                Height="14"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Columns="3"
-                                Rows="3">
-                                <Ellipse Fill="#FFBDBDBD" Margin="1" />
-                                <Ellipse Fill="#FFBDBDBD" Margin="1" />
-                                <Ellipse Fill="#FFBDBDBD" Margin="1" />
-                                <Ellipse Fill="#FFBDBDBD" Margin="1" />
-                                <Ellipse Fill="#FFBDBDBD" Margin="1" />
-                                <Ellipse Fill="#FFBDBDBD" Margin="1" />
-                                <Ellipse Fill="#FFBDBDBD" Margin="1" />
-                                <Ellipse Fill="#FFBDBDBD" Margin="1" />
-                                <Ellipse Fill="#FFBDBDBD" Margin="1" />
-                            </UniformGrid>
-                        </Border>
                     </ikw:SimpleStackPanel>
                 </Grid>
             </Viewbox>
@@ -2473,7 +2519,7 @@
                                             Background="{TemplateBinding Background}"
                                             BorderBrush="{TemplateBinding BorderBrush}"
                                             BorderThickness="{TemplateBinding BorderThickness}"
-                                            CornerRadius="8">
+                                            CornerRadius="5">
                                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
                                         <ControlTemplate.Triggers>
@@ -2490,126 +2536,142 @@
                         </Style>
                     </Grid.Resources>
                     <ikw:SimpleStackPanel x:Name="BlackboardRightBarPanel" Orientation="Horizontal">
-                        <!--  对齐希沃：白板 ｜ ‹ 1/1 +  -->
                         <Button
                             x:Name="BtnBoardAddPageHost"
-                            Width="70"
+                            Width="55"
                             Height="55"
-                            Margin="0,0,6,0"
+                            Margin="0,0,5,0"
                             Padding="0"
                             BorderThickness="0"
                             Click="BtnWhiteBoardAdd_Click">
                             <Border
-                                Width="70"
+                                Width="55"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
-                                <ikw:SimpleStackPanel
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    Orientation="Horizontal"
-                                    Spacing="6">
+                                BorderThickness="1"
+                                CornerRadius="3">
+                                <Grid Margin="5">
+                                    <!--  居中微调：加页图标在本按钮内左偏 2px（ICA 原生缺陷），用 4px 左外边距推回中心  -->
                                     <ui:FontIcon
                                         x:Name="BtnBoardAddPage"
-                                        Width="22"
-                                        Height="22"
+                                        Width="26"
+                                        Height="26"
+                                        Margin="4,0,0,0"
+                                        VerticalAlignment="Top"
                                         FontFamily="{StaticResource FluentIconFontFamily}"
-                                        FontSize="20"
+                                        FontSize="24"
                                         Foreground="{DynamicResource BoardBarForeground}"
                                         Glyph=""
                                         IsEnabled="True"
                                         IsEnabledChanged="Element_IsEnabledChanged" />
                                     <TextBlock
-                                        VerticalAlignment="Center"
-                                        FontSize="13"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
                                         Foreground="{DynamicResource BoardBarForeground}"
                                         Opacity="{Binding ElementName=BtnBoardAddPage, Path=Opacity}"
                                         Text="白板" />
-                                </ikw:SimpleStackPanel>
+                                </Grid>
                             </Border>
                         </Button>
                         <Button
                             x:Name="BtnWhiteBoardSwitchPrevious"
-                            Width="40"
+                            Width="60"
                             Height="55"
-                            Margin="0,0,2,0"
                             Padding="0"
                             BorderThickness="0"
                             Click="BtnWhiteBoardSwitchPrevious_Click">
                             <Border
-                                Width="40"
+                                Width="60"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
-                                <ui:FontIcon
-                                    Width="22"
-                                    Height="22"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    FontFamily="{StaticResource FluentIconFontFamily}"
-                                    FontSize="20"
-                                    Foreground="{DynamicResource BoardBarForeground}"
-                                    Glyph="" />
+                                BorderThickness="1,1,0.25,1"
+                                CornerRadius="3,0,0,3">
+                                <Grid Margin="5">
+                                    <ui:FontIcon
+                                        Width="26"
+                                        Height="26"
+                                        VerticalAlignment="Top"
+                                        FontFamily="{StaticResource FluentIconFontFamily}"
+                                        FontSize="24"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Glyph="" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="上一页" />
+                                </Grid>
                             </Border>
                         </Button>
                         <Border
-                            Width="52"
+                            Width="58"
                             Height="55"
                             Background="{DynamicResource BoardBarBackground}"
                             BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                            BorderThickness="0"
-                            CornerRadius="8">
-                            <TextBlock
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                FontSize="15"
-                                Foreground="{DynamicResource BoardBarForeground}"
-                                Name="TextBlockWhiteBoardIndexInfo"
-                                Text="1/1" />
+                            BorderThickness="0,1,0.25,1">
+                            <Grid Margin="0,5">
+                                <ikw:SimpleStackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock
+                                        Margin="0,4,0,2"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        FontSize="15"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Name="TextBlockWhiteBoardIndexInfo"
+                                        Text="1 / 1" />
+                                    <TextBlock
+                                        Margin="0,3,0,0"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        Text="页码" />
+                                </ikw:SimpleStackPanel>
+                            </Grid>
                         </Border>
                         <Button
-                            Width="40"
+                            Width="60"
                             Height="55"
-                            Margin="2,0,0,0"
                             Padding="0"
                             BorderThickness="0"
                             Click="BtnWhiteBoardSwitchNext_Click">
                             <Border
-                                Width="40"
+                                Width="60"
                                 Height="55"
                                 Background="{DynamicResource BoardBarBackground}"
                                 BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="0"
-                                CornerRadius="8">
-                                <Grid>
+                                BorderThickness="0,1,1,1"
+                                CornerRadius="0,5,5,0">
+                                <Grid Margin="5">
                                     <ui:FontIcon
                                         x:Name="BoardLeftPannelNextPage1"
-                                        Width="22"
-                                        Height="22"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        Width="26"
+                                        Height="26"
+                                        VerticalAlignment="Top"
                                         FontFamily="{StaticResource FluentIconFontFamily}"
-                                        FontSize="20"
+                                        FontSize="24"
                                         Foreground="{DynamicResource BoardBarForeground}"
                                         Glyph="" />
                                     <ui:FontIcon
                                         x:Name="BoardLeftPannelNextPage2"
                                         Width="0"
-                                        Height="22"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
+                                        Height="26"
+                                        VerticalAlignment="Top"
                                         FontFamily="{StaticResource FluentIconFontFamily}"
-                                        FontSize="20"
+                                        FontSize="24"
                                         Foreground="{DynamicResource BoardBarForeground}"
                                         Glyph="" />
                                     <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
                                         Name="BoardLeftPannelNextPageTextBlock"
-                                        Text="加页"
-                                        Visibility="Collapsed" />
+                                        Text="加页" />
                                 </Grid>
                             </Border>
                         </Button>
@@ -2648,6 +2710,41 @@
                         <Ellipse Width="4" Height="4" Margin="3,2" Fill="#FFBDBDBD" />
                         <Ellipse Width="4" Height="4" Margin="3,2" Fill="#FFBDBDBD" />
             </ikw:SimpleStackPanel>
+        </Border>
+        <!--  窗口化时的两个调角手柄：左下/右下，按住拖拽改浮窗大小  -->
+        <Border
+            x:Name="BoardResizeGripLeftBottom"
+            Width="18"
+            Height="18"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Bottom"
+            Background="Transparent"
+            Cursor="SizeNESW"
+            Visibility="Collapsed"
+            MouseLeftButtonDown="BoardResizeGrip_MouseLeftButtonDown"
+            MouseLeftButtonUp="BoardResizeGrip_MouseLeftButtonUp"
+            MouseMove="BoardResizeGrip_MouseMove">
+            <Path
+                Data="M 2,18 L 18,2 M 8,18 L 18,8"
+                Stroke="#99FFFFFF"
+                StrokeThickness="2" />
+        </Border>
+        <Border
+            x:Name="BoardResizeGripRightBottom"
+            Width="18"
+            Height="18"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Background="Transparent"
+            Cursor="SizeNWSE"
+            Visibility="Collapsed"
+            MouseLeftButtonDown="BoardResizeGrip_MouseLeftButtonDown"
+            MouseLeftButtonUp="BoardResizeGrip_MouseLeftButtonUp"
+            MouseMove="BoardResizeGrip_MouseMove">
+            <Path
+                Data="M 2,18 L 18,2 M 8,18 L 18,8"
+                Stroke="#99FFFFFF"
+                StrokeThickness="2" />
         </Border>
         <Grid x:Name="GridNotifications" Visibility="Collapsed" />
     </Grid>

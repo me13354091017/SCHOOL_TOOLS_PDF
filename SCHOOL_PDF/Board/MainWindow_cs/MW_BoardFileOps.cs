@@ -183,6 +183,10 @@ namespace SchoolPdf.Board
                 HorizontalAlignment = HorizontalAlignment.Stretch;
                 VerticalAlignment = VerticalAlignment.Stretch;
                 Margin = new Thickness(0);
+                RenderTransform = null;   // 清掉拖动/调角残留的变换
+                _windowDragTransform = null;
+                _resizing = false;
+                _windowDragging = false;
                 Panel.SetZIndex(this, 50);
                 if (GridBackgroundCover != null)
                     GridBackgroundCover.Visibility = Visibility.Collapsed;
