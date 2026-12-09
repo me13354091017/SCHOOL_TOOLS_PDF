@@ -131,10 +131,13 @@ internal sealed class InkCircleCursor : IDisposable
         // 不设下限：光标尺寸严格跟随笔迹/擦除尺寸，极小尺寸由 1 像素位图兜底。
         double w = widthDips;
         double h = heightDips;
+        // 上限提到 512：笔速擦头最粗 200 DIP × 56/38 ≈ 295，原来 256 会被截小一圈，
+        // 光标看着比实际擦掉的范围小 —— 上限放宽后常见尺寸不再触发等比缩。
+        const double maxCursorDim = 512;
         double maxDim = Math.Max(w, h);
-        if (maxDim > 256)
+        if (maxDim > maxCursorDim)
         {
-            double k = 256 / maxDim;
+            double k = maxCursorDim / maxDim;
             w *= k;
             h *= k;
         }

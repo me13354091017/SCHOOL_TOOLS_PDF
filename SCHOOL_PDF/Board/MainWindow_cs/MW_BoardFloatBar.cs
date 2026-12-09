@@ -204,6 +204,13 @@ namespace SchoolPdf.Board
         private Point _windowDragStart;
         private Thickness _windowDragMargin;
         private bool _windowDragging;
+        // 拖动只走 RenderTransform：改 Margin 每帧都会触发布局，整块画板（含 InkCanvas）重排一遍
+        private TranslateTransform? _windowDragTransform;
+
+        private Point _resizeStart;
+        private double _resizeW, _resizeH, _resizeLeft, _resizeTop;
+        private bool _resizing;
+        private string _resizeCorner = "br";
 
         /// <summary>窗口化时：底栏只留图标（希沃同款），并给底部拖动条让出 22px。</summary>
         private void ApplyWindowedBarStyle(bool windowed)
@@ -216,6 +223,10 @@ namespace SchoolPdf.Board
                 vb.Margin = windowed ? new Thickness(vb.Margin.Left, 0, vb.Margin.Right, 22) : new Thickness(vb.Margin.Left, 0, vb.Margin.Right, 0);
             if (BoardWindowDragBar != null)
                 BoardWindowDragBar.Visibility = windowed ? Visibility.Visible : Visibility.Collapsed;
+            if (BoardResizeGripLeftBottom != null)
+                BoardResizeGripLeftBottom.Visibility = windowed ? Visibility.Visible : Visibility.Collapsed;
+            if (BoardResizeGripRightBottom != null)
+                BoardResizeGripRightBottom.Visibility = windowed ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private static IEnumerable<TextBlock> EnumerateBarLabels(DependencyObject root)
@@ -236,7 +247,7 @@ namespace SchoolPdf.Board
             if (!_boardWindowed) return;
             _windowDragging = true;
             _windowDragStart = BoardWindowDragBar.PointToScreen(e.GetPosition(BoardWindowDragBar));
-            // 以当前实际位置改为左/上对齐，后续只改 Margin 即可移动浮窗
+            // 以当前实际位置改为左/上对齐，后续拖动只动 RenderTransform
             double left = 0, top = 0;
             if (Parent is FrameworkElement host)
             {
@@ -248,28 +259,129 @@ namespace SchoolPdf.Board
             VerticalAlignment = VerticalAlignment.Top;
             _windowDragMargin = new Thickness(left, top, 0, 0);
             Margin = _windowDragMargin;
+            _windowDragTransform = new TranslateTransform();
+            RenderTransform = _windowDragTransform;
+            Effect = null;   // 拖动期摘投影：否则每帧都要离屏合成一遍整窗
+            CacheMode = new BitmapCache();   // 整窗先栅格化一次，平移只搬位图，不再逐帧重绘墨迹
             BoardWindowDragBar.CaptureMouse();
             e.Handled = true;
         }
 
         private void BoardWindowDragBar_MouseMove(object sender, MouseEventArgs e)
         {
-            if (!_windowDragging) return;
+            if (!_windowDragging || _windowDragTransform == null) return;
+            if (e.LeftButton == MouseButtonState.Released)   // Up 事件丢失时兜底收尾
+            {
+                EndWindowDrag();
+                return;
+            }
             var now = BoardWindowDragBar.PointToScreen(e.GetPosition(BoardWindowDragBar));
             double dx = now.X - _windowDragStart.X;
             double dy = now.Y - _windowDragStart.Y;
+            double hostH = (Parent as FrameworkElement)?.ActualHeight ?? double.MaxValue;
             double left = Math.Max(-ActualWidth + 80, _windowDragMargin.Left + dx);
-            double top = Math.Max(0, Math.Min(_windowDragMargin.Top + dy, (Parent as FrameworkElement)?.ActualHeight - 80 ?? double.MaxValue));
-            Margin = new Thickness(left, top, 0, 0);
+            double top = Math.Max(0, Math.Min(_windowDragMargin.Top + dy, hostH - 80));
+            // 只写变换，不碰 Margin/尺寸 → 不触发布局，拖动零重排
+            _windowDragTransform.X = left - _windowDragMargin.Left;
+            _windowDragTransform.Y = top - _windowDragMargin.Top;
             e.Handled = true;
         }
 
         private void BoardWindowDragBar_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (!_windowDragging) return;
-            _windowDragging = false;
-            BoardWindowDragBar.ReleaseMouseCapture();
+            EndWindowDrag();
             e.Handled = true;
+        }
+
+        /// <summary>结束拖动：把变换落回 Margin（一次布局），恢复投影。</summary>
+        private void EndWindowDrag()
+        {
+            _windowDragging = false;
+            if (_windowDragTransform != null)
+            {
+                Margin = new Thickness(_windowDragMargin.Left + _windowDragTransform.X,
+                                       _windowDragMargin.Top + _windowDragTransform.Y, 0, 0);
+                _windowDragTransform = null;
+                RenderTransform = null;
+                CacheMode = null;
+            }
+            if (_windowShadow != null && _boardWindowed)
+                Effect = _windowShadow;
+            BoardWindowDragBar.ReleaseMouseCapture();
+        }
+
+        // ────────── 窗口化：左下/右下调角改大小 ──────────
+
+        private void BoardResizeGrip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!_boardWindowed || Parent is not FrameworkElement host || sender is not FrameworkElement grip)
+                return;
+            _resizing = true;
+            _resizeCorner = ReferenceEquals(sender, BoardResizeGripLeftBottom) ? "bl" : "br";
+            _resizeStart = grip.PointToScreen(e.GetPosition(grip));
+            _resizeW = ActualWidth;
+            _resizeH = ActualHeight;
+            var origin = TransformToAncestor(host).Transform(new Point(0, 0));
+            _resizeLeft = origin.X;
+            _resizeTop = origin.Y;
+            HorizontalAlignment = HorizontalAlignment.Left;
+            VerticalAlignment = VerticalAlignment.Top;
+            Margin = new Thickness(_resizeLeft, _resizeTop, 0, 0);
+            Effect = null;   // 调大小期摘投影，尺寸每变一次都要重绘，投影会放大合成成本
+            grip.CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void BoardResizeGrip_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_resizing || Parent is not FrameworkElement host || sender is not FrameworkElement grip)
+                return;
+            if (e.LeftButton == MouseButtonState.Released)   // Up 事件丢失时兜底收尾
+            {
+                EndResize();
+                return;
+            }
+            var now = grip.PointToScreen(e.GetPosition(grip));
+            double dx = now.X - _resizeStart.X;
+            double dy = now.Y - _resizeStart.Y;
+
+            double maxW = Math.Max(480, host.ActualWidth - 8);
+            double maxH = Math.Max(320, host.ActualHeight - 8);
+            double minW = Math.Min(480, maxW);
+            double minH = Math.Min(320, maxH);
+
+            if (_resizeCorner == "bl")
+            {
+                double w = Math.Clamp(_resizeW - dx, minW, Math.Min(maxW, _resizeW + _resizeLeft));
+                Width = w;
+                Height = Math.Clamp(_resizeH + dy, minH, Math.Min(maxH, maxH - _resizeTop));
+                // 左下角：右边界固定，左边跟着移动；再兜一次左边界不小于 0
+                double left = Math.Max(0, _resizeLeft + (_resizeW - w));
+                Margin = new Thickness(left, _resizeTop, 0, 0);
+            }
+            else
+            {
+                Width = Math.Clamp(_resizeW + dx, minW, Math.Max(minW, maxW - _resizeLeft));
+                Height = Math.Clamp(_resizeH + dy, minH, Math.Max(minH, maxH - _resizeTop));
+            }
+            e.Handled = true;
+        }
+
+        private void BoardResizeGrip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_resizing) return;
+            EndResize();
+            e.Handled = true;
+        }
+
+        private void EndResize()
+        {
+            _resizing = false;
+            BoardResizeGripLeftBottom?.ReleaseMouseCapture();
+            BoardResizeGripRightBottom?.ReleaseMouseCapture();
+            if (_windowShadow != null && _boardWindowed)
+                Effect = _windowShadow;
         }
     }
 }

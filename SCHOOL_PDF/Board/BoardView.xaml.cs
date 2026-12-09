@@ -574,11 +574,16 @@ namespace SchoolPdf.Board
         /// <summary>按 EraserDiameter 重建黑板擦光标并按当前工具应用：面积擦显示自定义黑板擦（38:56，
         /// 与 PDF 批注侧同款），其余工具由 ApplyInkCursor 统一决定。橡皮粗细设置变化时由 MainWindow 调用。
         /// 手掌擦除期间宽 = 手掌接触面积算出的洞（与洞严格等大），不按橡皮粗细。</summary>
-        public void ApplyEraserCursor()
-        {
-            double width = _speedEraseWidth > 0
+        /// <summary>当前橡皮实际生效宽度（屏幕 DIP）：笔速擦头 &gt; 0 时优先，其次手掌擦除洞，最后用户设置。
+        /// 光标、EraserShape 与引擎擦除全部取这一个值，避免「看到的大小」和「擦掉的大小」不一致。</summary>
+        private double CurrentEraserWidth =>
+            _speedEraseWidth > 0
                 ? _speedEraseWidth
                 : (_palmEraseWidth > 0 ? _palmEraseWidth : EraserDiameter);
+
+        public void ApplyEraserCursor()
+        {
+            double width = CurrentEraserWidth;
             // 直径变化 ≥1 DIP 才重建（亚像素差异不可见，避免每次落掌重建位图）
             if (_eraserCursor == null || Math.Abs(_eraserCursorWidth - width) >= 1.0)
             {
@@ -593,6 +598,7 @@ namespace SchoolPdf.Board
                 }
             }
 
+            ApplyEraserShape();   // 形状跟着同一宽度走（笔速擦头变粗时 WPF 内置擦除也同步，避免双路擦除大小不一）
             ApplyInkCursor();   // 光标应用统一由 ApplyInkCursor 决定（含笔模式自定义笔尖光标）
         }
 
@@ -601,7 +607,10 @@ namespace SchoolPdf.Board
         public void ApplyEraserShape()
         {
             if (forcePointEraser && inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint)
-                inkCanvas.EraserShape = new RectangleStylusShape(EraserDiameter, InkCircleCursor.EraserBoardHeight(EraserDiameter));
+            {
+                double width = CurrentEraserWidth;
+                inkCanvas.EraserShape = new RectangleStylusShape(width, InkCircleCursor.EraserBoardHeight(width));
+            }
         }
 
         /// <summary>墨迹平滑（FitToCurve，主设置 isFitToCurve；由 MainWindow 注入，作用于新笔画）。</summary>
