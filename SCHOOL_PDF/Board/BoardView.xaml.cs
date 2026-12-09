@@ -556,9 +556,13 @@ namespace SchoolPdf.Board
         /// <summary>笔速橡皮每帧回调：按当前速度直径重建黑板擦光标，抬手后由 ClearSpeedEraserDiameter 归位。</summary>
         public void ApplySpeedEraserDiameter(double diameter)
         {
-            if (Math.Abs(_speedEraseWidth - diameter) < 1.0)
+            // 0 = 手势结束/取消：清掉笔速覆盖，光标与擦除回到用户设置的橡皮粗细。
+            // 不能把 0 折成 EraserDiameter 存进 _speedEraseWidth：那样"覆盖"永远 >0，
+            // 之后滑块怎么拖都被它顶掉（橡皮大小看起来调不动），ClearSpeedEraserDiameter 也清不掉。
+            double width = diameter > 0 ? diameter : 0;
+            if (Math.Abs(_speedEraseWidth - width) < 1.0)
                 return;
-            _speedEraseWidth = diameter > 0 ? diameter : EraserDiameter;
+            _speedEraseWidth = width;
             ApplyEraserCursor();
         }
 
@@ -576,7 +580,7 @@ namespace SchoolPdf.Board
         /// 手掌擦除期间宽 = 手掌接触面积算出的洞（与洞严格等大），不按橡皮粗细。</summary>
         /// <summary>当前橡皮实际生效宽度（屏幕 DIP）：笔速擦头 &gt; 0 时优先，其次手掌擦除洞，最后用户设置。
         /// 光标、EraserShape 与引擎擦除全部取这一个值，避免「看到的大小」和「擦掉的大小」不一致。</summary>
-        private double CurrentEraserWidth =>
+        internal double CurrentEraserWidth =>
             _speedEraseWidth > 0
                 ? _speedEraseWidth
                 : (_palmEraseWidth > 0 ? _palmEraseWidth : EraserDiameter);

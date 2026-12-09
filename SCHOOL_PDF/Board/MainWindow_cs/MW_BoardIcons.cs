@@ -113,6 +113,7 @@ namespace SchoolPdf.Board
         public void ApplyEraserSizeFromPdf(int slider)
         {
             int size = Math.Clamp(slider, 1, 30);
+            _speedEraseWidth = 0;   // 用户手动调粗细优先：清掉上一笔笔速擦头残留的覆盖宽度（早退前清，直径没变也要清）
             if (Settings.Canvas.EraserSizeSetting == size
                 && Math.Abs(BoardEraserSizeSlider.Value - size) < 0.01
                 && Math.Abs(EraserDiameter - InkToolViewModel.EraserSizeFromSlider(size)) < 0.01)
@@ -181,7 +182,10 @@ namespace SchoolPdf.Board
             // 保证与 Pivot 页签/UI 一致
             forcePointEraser = !Settings.Canvas.EraserModeByStrokeSetting;
             if (forcePointEraser)
-                inkCanvas.EraserShape = new RectangleStylusShape(EraserDiameter, InkCircleCursor.EraserBoardHeight(EraserDiameter));
+            {
+                double width = CurrentEraserWidth;   // 统一真源：笔速擦头 / 手掌洞 / 用户设置
+                inkCanvas.EraserShape = new RectangleStylusShape(width, InkCircleCursor.EraserBoardHeight(width));
+            }
             else
                 inkCanvas.EraserShape = new EllipseStylusShape(5, 5);
             inkCanvas.EditingMode = forcePointEraser
@@ -222,6 +226,7 @@ namespace SchoolPdf.Board
                 Settings.Canvas.EraserSizeSetting = size;
                 SaveSettingsToFile();
             }
+            _speedEraseWidth = 0;   // 用户手动调粗细优先：清掉上一笔笔速擦头残留的覆盖宽度
             SyncBoardEraserDiameter();
             ApplyEraserShape();
             ApplyEraserCursor();
