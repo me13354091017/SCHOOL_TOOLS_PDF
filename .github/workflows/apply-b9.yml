@@ -1,0 +1,30 @@
+name: apply-b9
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: "!contains(github.event.head_commit.message, 'fix: 1.1.2-beta.9')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply
+        run: |
+          set -e
+          cat ci/q9_00.b64 ci/q9_01.b64 | tr -d '\n' > /tmp/p.b64
+          base64 -d /tmp/p.b64 | gunzip > /tmp/p.patch
+          echo "sha=$(sha256sum /tmp/p.patch | cut -d' ' -f1)"
+          test "$(sha256sum /tmp/p.patch | cut -d' ' -f1)" = "edace780e3a26543b40e13819a1a2fd2c9e53ef047688e276e66c96f67da5261"
+          git apply --unidiff-zero /tmp/p.patch
+          git rm -r -q ci
+          git add -A SCHOOL_PDF
+          git -c user.name=ci -c user.email=ci@local commit -m "fix: 1.1.2-beta.9 修复橡皮大小调节与笔速橡皮覆盖残留"
+          git push origin HEAD:main
