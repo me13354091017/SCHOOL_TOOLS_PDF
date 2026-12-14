@@ -368,7 +368,12 @@ public partial class MainWindow : Window
             else if (e.PropertyName == nameof(InkToolViewModel.IsStrokeEraser))
                 Board.ApplyEraserModeFromPdf(_viewModel.InkTool.IsStrokeEraser);
             else if (e.PropertyName == nameof(InkToolViewModel.DrawingAttributes))
+            {
                 HookFloatBarPenSync();   // VM 换了 DrawingAttributes 对象：重新挂属性监听
+                // Color/size changes replace the DA instance (no AttributeChanged); push it to the board at once.
+                if (_isBoardMode)
+                    Board.ApplyFloatBarPen(_viewModel.InkTool.DrawingAttributes, _viewModel.InkTool.DisplayScale, true);
+            }
         };
         HookFloatBarPenSync();
         InkBar.BoardUndoRequested += (_, _) => Board.UndoFromFloatBar();
