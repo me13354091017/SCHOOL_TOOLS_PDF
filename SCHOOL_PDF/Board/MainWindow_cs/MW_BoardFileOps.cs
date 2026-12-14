@@ -13,6 +13,12 @@ namespace SchoolPdf.Board
     {
         private bool _boardWindowed;
         private bool _miniToolBarOn;
+
+        /// <summary>当前是否为窗口化板中板的精简底栏模式（全屏纯黑板=false）。</summary>
+        internal bool IsMiniToolBarMode => _miniToolBarOn;
+
+        /// <summary>窗口化/全屏底栏模式切换后触发；MainWindow 据此决定 PDF 浮动栏是否浮到画板之上。</summary>
+        internal event Action<bool>? MiniToolBarModeChanged;
         private bool _perfHooked;
         private VerticalAlignment _savedCenterAlign;
         private Thickness _savedCenterMargin;
@@ -133,6 +139,8 @@ namespace SchoolPdf.Board
                 inkCanvas.PreviewMouseDown += (_, __) => { if (_boardWindowed) Effect = null; };
                 inkCanvas.PreviewMouseUp += (_, __) => { if (_boardWindowed) Effect = _windowShadow; };
             }
+
+            MiniToolBarModeChanged?.Invoke(on);
         }
 
         /// <summary>窗口化：把画板本身缩成一块浮窗压在 PDF 上（希沃白板同款观感），再点还原铺满。

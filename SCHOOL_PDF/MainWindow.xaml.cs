@@ -543,6 +543,7 @@ public partial class MainWindow : Window
         // 画板（移植 ICA）：入口在墨迹浮动栏最右侧，画板内"退出"按钮请求退出
         InkBar.BoardRequested += (_, _) => SetBoardMode(true);
         Board.ExitRequested += (_, _) => SetBoardMode(false);
+        Board.MiniToolBarModeChanged += OnBoardMiniToolBarModeChanged;
         // 画板「打开文件」：退出画板后按路径打开 PDF（与启动参数打开同一条链路）
         Board.PdfOpenRequested += path => _ = OpenPdfFromBoardAsync(path);
         // 设置页首次布局预热（NavigationView 模板化代价大，避免第一次打开设置滑入动画被吃掉）
@@ -748,14 +749,28 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>板中板窗口化/还原：窗口化时 PDF 浮动栏浮到画板之上供写字，还原全屏纯黑板后压回黑板之下。</summary>
+    private void OnBoardMiniToolBarModeChanged(bool windowed)
+    {
+        Panel.SetZIndex(InkBar, windowed ? 90 : 10);
+        if (!windowed)
+            return;
+        Board.ApplyFloatBarPen(_viewModel.InkTool.DrawingAttributes, _viewModel.InkTool.DisplayScale, true);
+        if (_viewModel.InkTool.ActiveTool == InkToolMode.None)
+            InkBar.SetToolExternal(InkToolMode.Pen);
+        else
+            Board.ApplyFloatBarTool((int)_viewModel.InkTool.ActiveTool);
+    }
+
     /// <summary>进入/退出画板：BoardView 顶到标题栏覆盖全窗口（墨迹栏被覆盖不可见），滑入/滑出动画。
     /// 退出时存档/清屏（ExitBoard）延后到滑出后执行，避免重活抢动画帧。</summary>
     private void SetBoardMode(bool enter)
     {
         if (_isBoardMode == enter) return;
         _isBoardMode = enter;
-        // 板中板上用浮动栏写字：浮动栏压到画板之上（ZIndex 90 > 画板 50/浮窗 80），工具/画笔/撤销全部同步到画板
-        Panel.SetZIndex(InkBar, enter ? 90 : 10);
+        // 全屏纯黑板用画板自带底栏，PDF 浮动栏压在黑板（ZIndex 50）之下不显示；
+        // 只有窗口化「板中板」才把浮动栏浮到最上层（由 MiniToolBarModeChanged 切换到 90）。
+        Panel.SetZIndex(InkBar, enter && Board.IsMiniToolBarMode ? 90 : 10);
         InkBar.IsBoardActive = enter;
         Board.ApplyFloatBarPen(_viewModel.InkTool.DrawingAttributes, _viewModel.InkTool.DisplayScale, enter);
         if (enter)
