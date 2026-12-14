@@ -1290,6 +1290,9 @@ public void ApplyFloatBarText(bool show)
     {
         if (Vm is not { } vm || _syncingEraserUi)
             return;
+        // 手动调粗细优先：清掉上一笔笔速过程直径的显示覆盖（非落笔时引擎抬手已清 0，这里兜底异常残留），
+        // 否则光标会停在最后一帧的速度大头上，看起来"笔速模式下粗细滑块拖不动"。
+        vm.InkTool.SpeedEraserScreenSize = 0;
         int slider = (int)Math.Clamp(Math.Round(e.NewValue), 1, 30);
         double size = InkToolViewModel.EraserSizeFromSlider(slider);
         if (Math.Abs(vm.InkTool.EraserSize - size) > 0.01)

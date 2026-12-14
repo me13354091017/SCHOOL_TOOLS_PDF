@@ -2,6 +2,7 @@ using System;
 using System.Windows.Controls;
 using System.Windows.Ink;
 using SchoolPdf.Services;
+using System.Windows.Input;
 
 namespace SchoolPdf.Board
 {
@@ -22,12 +23,23 @@ namespace SchoolPdf.Board
                 inkCanvas,
                 () => SpeedEraserEnabled
                       && forcePointEraser
+                      && forceEraser
                       && inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint,
                 () => Math.Max(1.0, EraserDiameter),
                 () => 1.0,
                 FlushBoardSpeedEraserBatch,
-                ApplySpeedEraserDiameter);
+                ApplySpeedEraserDiameter,
+                enableTouch: true,
+                isPalmTouch: IsPalmTouchForSpeedEraser,
+                touchBlocked: () => _eraseGestureBatchGuard);
         }
+
+        /// <summary>触摸落点是否应让给手掌面积擦（与 Main_Grid_TouchDown 同一判据：
+        /// 手掌开关 + 特殊屏许可 + 接触宽度超阈值）。仅用于笔速引擎决定不接管，不改画板状态。</summary>
+        private bool IsPalmTouchForSpeedEraser(TouchEventArgs e)
+            => Vm?.Settings.IsPalmEraseEnabled == true
+               && PalmEraseMetrics.IsTouchEraseAllowed()
+               && PalmEraseMetrics.GetTouchBoundWidth(e) > BoundsWidth;
 
         /// <summary>开关/工具变化时清状态：下一笔从当前基准直径重新起算。</summary>
         public void ResetBoardSpeedEraser()
