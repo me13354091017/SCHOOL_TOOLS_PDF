@@ -108,6 +108,7 @@ namespace SchoolPdf.Board
             if (isErasedByCode) _currentCommitType = CommitReason.CodeInput;
             inkCanvas.Controller.AbortStroke();   // 时间笔锋叠加层随清屏/翻页/退出一并清空（单一咽喉）
             inkCanvas.Strokes.Clear();
+            ClearInsertedImages();   // 插入图片在独立层，不随 Strokes/Children 清理，需显式清空
             _currentCommitType = CommitReason.UserInput;
         }
 

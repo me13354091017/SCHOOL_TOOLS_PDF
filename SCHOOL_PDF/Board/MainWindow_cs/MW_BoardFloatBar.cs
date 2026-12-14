@@ -4,6 +4,8 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Ink;
+// 项目内存在同名 SchoolPdf.Board.Canvas，图片层明确用 WPF 画布面板
+using WpfCanvas = System.Windows.Controls.Canvas;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -102,6 +104,30 @@ namespace SchoolPdf.Board
 
         private readonly Stack<UIElement> _insertedImages = new();
         private readonly Stack<UIElement> _redoImages = new();
+        private WpfCanvas? _boardImageLayer;
+        private Border? _selectedBoardImage;
+        private static readonly Brush BoardImageSelectionBrush =
+            new SolidColorBrush(Color.FromRgb(0x18, 0xB5, 0x66));
+
+        /// <summary>插入图片的独立层：挂在 InkCanvas 之外（Main_Grid 内），空白区域背景为 null
+        /// 不参与命中、不挡书写；只有图片 Border 可命中。不能放进 inkCanvas.Children——
+        /// InkCanvas 的 Stylus 收笔/鼠标捕获会抢走拖动，表现为图片选不中、拖不动。</summary>
+        private WpfCanvas EnsureBoardImageLayer()
+        {
+            if (_boardImageLayer != null)
+                return _boardImageLayer;
+            _boardImageLayer = new WpfCanvas
+            {
+                Background = null,
+                ClipToBounds = true
+            };
+            // 放在底部拖动条/调角手柄之前：图片不盖住窗口控件；位于 inkCanvas 与其湿墨层之上
+            int idx = BoardWindowDragBar != null ? Main_Grid.Children.IndexOf(BoardWindowDragBar) : -1;
+            if (idx < 0)
+                idx = Main_Grid.Children.Count;
+            Main_Grid.Children.Insert(idx, _boardImageLayer);
+            return _boardImageLayer;
+        }
 
         /// <summary>把图片文件插到画板中央（按画布 70% 等比缩放），图片可拖动，撤销/重做生效。</summary>
         internal bool InsertImageIntoBoard(string path)
@@ -124,8 +150,12 @@ namespace SchoolPdf.Board
             if (bitmap == null)
                 return false;
 
-            double maxW = Math.Max(50, inkCanvas.ActualWidth * 0.7);
-            double maxH = Math.Max(50, inkCanvas.ActualHeight * 0.7);
+            double hostW = inkCanvas.ActualWidth > 1 ? inkCanvas.ActualWidth
+                         : Main_Grid.ActualWidth > 1 ? Main_Grid.ActualWidth : 800;
+            double hostH = inkCanvas.ActualHeight > 1 ? inkCanvas.ActualHeight
+                         : Main_Grid.ActualHeight > 1 ? Main_Grid.ActualHeight : 600;
+            double maxW = Math.Max(50, hostW * 0.7);
+            double maxH = Math.Max(50, hostH * 0.7);
             double ratio = Math.Min(maxW / bitmap.PixelWidth, maxH / bitmap.PixelHeight);
             if (ratio > 1 && bitmap.PixelWidth <= maxW && bitmap.PixelHeight <= maxH)
                 ratio = 1;   // 小图不放大
@@ -140,42 +170,79 @@ namespace SchoolPdf.Board
                 Stretch = Stretch.Uniform,
                 SnapsToDevicePixels = true
             };
-            var holder = new Border { Child = image, Background = Brushes.Transparent };
-            InkCanvas.SetLeft(holder, (inkCanvas.ActualWidth - w) / 2);
-            InkCanvas.SetTop(holder, (inkCanvas.ActualHeight - h) / 2);
+            // 边框厚度恒定（透明→选中色），避免选中瞬间图片尺寸收缩
+            var holder = new Border
+            {
+                Child = image,
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(1.5),
+                Cursor = Cursors.SizeAll
+            };
+            WpfCanvas.SetLeft(holder, (hostW - w) / 2);
+            WpfCanvas.SetTop(holder, (hostH - h) / 2);
             MakeBoardImageDraggable(holder);
-            inkCanvas.Children.Add(holder);
+            EnsureBoardImageLayer().Children.Add(holder);
+            SelectBoardImage(holder);
             _insertedImages.Push(holder);
             _redoImages.Clear();
             InkChanged?.Invoke();
             return true;
         }
 
-        /// <summary>插入的图片可拖动（任意工具下按住图片即可移动；点一下不出墨）。</summary>
-        private static void MakeBoardImageDraggable(FrameworkElement element)
+        /// <summary>选中图片：绿色描边；传 null 清除上一张的选中态。</summary>
+        private void SelectBoardImage(Border? holder)
+        {
+            if (_selectedBoardImage != null && !ReferenceEquals(_selectedBoardImage, holder))
+                _selectedBoardImage.BorderBrush = Brushes.Transparent;
+            _selectedBoardImage = holder;
+            if (holder != null)
+                holder.BorderBrush = BoardImageSelectionBrush;
+        }
+
+        /// <summary>插入的图片可拖动（任意工具下按住图片即可移动；事件由独立图片层接收，不会变成墨迹）。</summary>
+        private void MakeBoardImageDraggable(Border element)
         {
             Point start = default, origin = default;
             bool dragging = false;
             element.MouseLeftButtonDown += (_, e) =>
             {
+                if (_boardImageLayer == null) return;
                 dragging = true;
-                start = e.GetPosition(element.Parent as IInputElement ?? element);
-                origin = new Point(InkCanvas.GetLeft(element), InkCanvas.GetTop(element));
+                start = e.GetPosition(_boardImageLayer);
+                origin = new Point(WpfCanvas.GetLeft(element), WpfCanvas.GetTop(element));
+                if (double.IsNaN(origin.X)) origin.X = 0;
+                if (double.IsNaN(origin.Y)) origin.Y = 0;
                 element.CaptureMouse();
+                SelectBoardImage(element);
                 e.Handled = true;
             };
             element.MouseMove += (_, e) =>
             {
-                if (!dragging) return;
-                var p = e.GetPosition(element.Parent as IInputElement ?? element);
-                InkCanvas.SetLeft(element, origin.X + (p.X - start.X));
-                InkCanvas.SetTop(element, origin.Y + (p.Y - start.Y));
+                if (!dragging || _boardImageLayer == null) return;
+                if (e.LeftButton == MouseButtonState.Released)
+                {
+                    if (element.IsMouseCaptured) element.ReleaseMouseCapture();
+                    dragging = false;
+                    return;
+                }
+                var p = e.GetPosition(_boardImageLayer);
+                double nx = origin.X + (p.X - start.X);
+                double ny = origin.Y + (p.Y - start.Y);
+                double layerW = _boardImageLayer.ActualWidth;
+                double layerH = _boardImageLayer.ActualHeight;
+                // 始终保留至少 80px 宽 / 40px 高可抓区域，图片不会被完全拖出画布
+                nx = Math.Clamp(nx, -element.ActualWidth + 80, Math.Max(80, layerW - 80));
+                ny = Math.Clamp(ny, 0, Math.Max(40, layerH - 40));
+                WpfCanvas.SetLeft(element, nx);
+                WpfCanvas.SetTop(element, ny);
                 e.Handled = true;
             };
             element.MouseLeftButtonUp += (_, e) =>
             {
+                if (!dragging) return;
                 dragging = false;
-                element.ReleaseMouseCapture();
+                if (element.IsMouseCaptured) element.ReleaseMouseCapture();
                 e.Handled = true;
             };
         }
@@ -185,7 +252,9 @@ namespace SchoolPdf.Board
         {
             if (!_insertedImages.TryPop(out var img))
                 return false;
-            inkCanvas.Children.Remove(img);
+            _boardImageLayer?.Children.Remove(img);
+            if (ReferenceEquals(_selectedBoardImage, img))
+                SelectBoardImage(null);
             _redoImages.Push(img);
             return true;
         }
@@ -194,9 +263,31 @@ namespace SchoolPdf.Board
         {
             if (!_redoImages.TryPop(out var img))
                 return false;
-            inkCanvas.Children.Add(img);
+            EnsureBoardImageLayer().Children.Add(img);
             _insertedImages.Push(img);
+            if (img is Border b)
+                SelectBoardImage(b);
             return true;
+        }
+
+        /// <summary>清屏/翻页/退出黑板时清空插入图片（图片不随 .uink 持久化，只属于当前页）。
+        /// 图片已移出 inkCanvas.Children，InkCanvas.Strokes.Clear() 不会带走它们，需显式清理。</summary>
+        internal void ClearInsertedImages()
+        {
+            _selectedBoardImage = null;
+            _boardImageLayer?.Children.Clear();
+            _insertedImages.Clear();
+            _redoImages.Clear();
+        }
+
+        /// <summary>窗口阴影只挂在不含墨迹的背景层上。不能挂 BoardView 根：DropShadowEffect 会把
+        /// InkCanvas 的实时墨迹（独立 stylus 渲染表面）一起离屏合成，窗口化书写时湿墨不刷新、
+        /// 抬笔笔画进入静态层后才显示。</summary>
+        private void SetBoardWindowShadow(bool on)
+        {
+            if (GridBackgroundCover == null)
+                return;
+            GridBackgroundCover.Effect = on ? _windowShadow : null;
         }
 
         // ────────── 窗口化：希沃式精简底栏 + 底部拖动条 ──────────
@@ -212,34 +303,23 @@ namespace SchoolPdf.Board
         private bool _resizing;
         private string _resizeCorner = "br";
 
-        /// <summary>窗口化时：底栏只留图标（希沃同款），并给底部拖动条让出 22px。</summary>
+        /// <summary>窗口化时给底部拖动条让出 22px，并显示拖动条/左下右下调角手柄。
+        /// 按钮文字始终保留（纯图标版本已按用户反馈回退），不再折叠标签。</summary>
         private void ApplyWindowedBarStyle(bool windowed)
         {
-            foreach (var tb in EnumerateBarLabels(BlackboardLeftSide))
-                tb.Visibility = windowed ? Visibility.Collapsed : Visibility.Visible;
-            foreach (var tb in EnumerateBarLabels(BlackboardRightSide))
-                tb.Visibility = windowed ? Visibility.Collapsed : Visibility.Visible;
             foreach (var vb in new[] { ViewboxBlackboardLeftSide, ViewboxBlackboardCenterSide, ViewboxBlackboardRightSide })
-                vb.Margin = windowed ? new Thickness(vb.Margin.Left, 0, vb.Margin.Right, 22) : new Thickness(vb.Margin.Left, 0, vb.Margin.Right, 0);
+            {
+                if (vb == null) continue;
+                vb.Margin = windowed
+                    ? new Thickness(vb.Margin.Left, 0, vb.Margin.Right, 22)
+                    : new Thickness(vb.Margin.Left, 0, vb.Margin.Right, 0);
+            }
             if (BoardWindowDragBar != null)
                 BoardWindowDragBar.Visibility = windowed ? Visibility.Visible : Visibility.Collapsed;
             if (BoardResizeGripLeftBottom != null)
                 BoardResizeGripLeftBottom.Visibility = windowed ? Visibility.Visible : Visibility.Collapsed;
             if (BoardResizeGripRightBottom != null)
                 BoardResizeGripRightBottom.Visibility = windowed ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        private static IEnumerable<TextBlock> EnumerateBarLabels(DependencyObject root)
-        {
-            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-            {
-                var child = VisualTreeHelper.GetChild(root, i);
-                if (child is TextBlock tb && tb.FontSize <= 13)
-                    yield return tb;
-                else
-                    foreach (var inner in EnumerateBarLabels(child))
-                        yield return inner;
-            }
         }
 
         private void BoardWindowDragBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -261,7 +341,7 @@ namespace SchoolPdf.Board
             Margin = _windowDragMargin;
             _windowDragTransform = new TranslateTransform();
             RenderTransform = _windowDragTransform;
-            Effect = null;   // 拖动期摘投影：否则每帧都要离屏合成一遍整窗
+            SetBoardWindowShadow(false);   // 拖动期摘背景层投影，减少每帧离屏合成
             CacheMode = new BitmapCache();   // 整窗先栅格化一次，平移只搬位图，不再逐帧重绘墨迹
             BoardWindowDragBar.CaptureMouse();
             e.Handled = true;
@@ -306,8 +386,7 @@ namespace SchoolPdf.Board
                 RenderTransform = null;
                 CacheMode = null;
             }
-            if (_windowShadow != null && _boardWindowed)
-                Effect = _windowShadow;
+            SetBoardWindowShadow(_boardWindowed);
             BoardWindowDragBar.ReleaseMouseCapture();
         }
 
@@ -328,7 +407,7 @@ namespace SchoolPdf.Board
             HorizontalAlignment = HorizontalAlignment.Left;
             VerticalAlignment = VerticalAlignment.Top;
             Margin = new Thickness(_resizeLeft, _resizeTop, 0, 0);
-            Effect = null;   // 调大小期摘投影，尺寸每变一次都要重绘，投影会放大合成成本
+            SetBoardWindowShadow(false);   // 调大小期摘背景投影，尺寸每变一次都要重绘
             grip.CaptureMouse();
             e.Handled = true;
         }
@@ -380,8 +459,7 @@ namespace SchoolPdf.Board
             _resizing = false;
             BoardResizeGripLeftBottom?.ReleaseMouseCapture();
             BoardResizeGripRightBottom?.ReleaseMouseCapture();
-            if (_windowShadow != null && _boardWindowed)
-                Effect = _windowShadow;
+            SetBoardWindowShadow(_boardWindowed);
         }
     }
 }

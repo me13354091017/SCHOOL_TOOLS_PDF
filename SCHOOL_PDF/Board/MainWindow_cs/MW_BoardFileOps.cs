@@ -19,7 +19,6 @@ namespace SchoolPdf.Board
 
         /// <summary>窗口化/全屏底栏模式切换后触发；MainWindow 据此决定 PDF 浮动栏是否浮到画板之上。</summary>
         internal event Action<bool>? MiniToolBarModeChanged;
-        private bool _perfHooked;
         private VerticalAlignment _savedCenterAlign;
         private Thickness _savedCenterMargin;
         private System.Windows.Media.Effects.DropShadowEffect? _windowShadow;
@@ -36,10 +35,11 @@ namespace SchoolPdf.Board
             VerticalAlignment = VerticalAlignment.Stretch;
             Margin = new Thickness(0);
             Panel.SetZIndex(this, 50);
-            if (GridBackgroundCover != null)
-                GridBackgroundCover.Visibility = Visibility.Collapsed;
-            Effect = null;
+            // 这里仍是黑板模式，黑板底色保持可见；真正退出由 ExitBoard 在滑出动画结束后折叠，
+            // 提前 Collapsed 会让退出滑出过程透出 PDF。
+            SetBoardWindowShadow(false);
             _boardWindowed = false;
+            UpdateToggleWindowChrome(false);
         }
 
         /// <summary>保存当前白板页为 .uink（UInk 1.1）。</summary>
@@ -130,15 +130,8 @@ namespace SchoolPdf.Board
                 BoardMiniTitle.Visibility = Visibility.Collapsed;
             }
 
-            if (!_perfHooked)
-            {
-                _perfHooked = true;
-                // 书写时摘掉整窗投影：DropShadowEffect 会让每帧墨迹都走离屏合成，小窗里尤其拖笔
-                inkCanvas.PreviewStylusDown += (_, __) => { if (_boardWindowed) Effect = null; };
-                inkCanvas.PreviewStylusUp += (_, __) => { if (_boardWindowed) Effect = _windowShadow; };
-                inkCanvas.PreviewMouseDown += (_, __) => { if (_boardWindowed) Effect = null; };
-                inkCanvas.PreviewMouseUp += (_, __) => { if (_boardWindowed) Effect = _windowShadow; };
-            }
+            // 注：不要在落笔/抬笔时切换 Effect——阴影已改挂不含墨迹的 GridBackgroundCover
+            // （见 SetBoardWindowShadow），对 InkCanvas 实时渲染层无影响，也无需每笔摘挂。
 
             MiniToolBarModeChanged?.Invoke(on);
         }
@@ -178,9 +171,10 @@ namespace SchoolPdf.Board
                     Opacity = 0.45,
                     Color = System.Windows.Media.Colors.Black
                 };
-                Effect = _windowShadow;
                 _boardWindowed = true;
                 ApplyMiniToolBarMode(true);
+                SetBoardWindowShadow(true);
+                UpdateToggleWindowChrome(true);
                 ShowNotificationAsync("已切换到窗口化：画板浮在 PDF 上方，按住底部灰条可拖动");
             }
             else
@@ -196,12 +190,33 @@ namespace SchoolPdf.Board
                 _resizing = false;
                 _windowDragging = false;
                 Panel.SetZIndex(this, 50);
+                // 还原全屏：黑板底色必须恢复为不透明，否则 BoardView 透明露出下层 PDF，
+                // 而透明画布仍拦截输入，表现为"背景没了、整个黑板卡死"。
                 if (GridBackgroundCover != null)
-                    GridBackgroundCover.Visibility = Visibility.Collapsed;
-                Effect = null;
+                {
+                    GridBackgroundCover.Opacity = 1;
+                    GridBackgroundCover.Visibility = Visibility.Visible;
+                }
+                SetBoardWindowShadow(false);
                 _boardWindowed = false;
+                UpdateToggleWindowChrome(false);
                 ShowNotificationAsync("已还原全屏画板");
             }
+        }
+
+        /// <summary>窗口化切换按钮的图标/文字/提示：浮窗态显示"放大"，全屏态显示"窗口化"。</summary>
+        internal void UpdateToggleWindowChrome(bool windowed)
+        {
+            if (BoardToggleWindowIcon != null)
+                BoardToggleWindowIcon.Icon = windowed
+                    ? FluentIcons.Common.Icon.ArrowMaximize
+                    : FluentIcons.Common.Icon.ArrowMinimize;
+            if (BoardToggleWindowLabel != null)
+                BoardToggleWindowLabel.Text = windowed ? "放大" : "窗口化";
+            if (BtnBoardToggleWindow != null)
+                BtnBoardToggleWindow.ToolTip = windowed
+                    ? "放大还原为全屏黑板"
+                    : "窗口化：把画板缩小浮在 PDF 上";
         }
     }
 }
