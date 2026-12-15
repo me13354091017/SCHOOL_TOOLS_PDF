@@ -21,9 +21,14 @@ public static class InkMisstrokeCleaner
     /// <summary>判定是否为误迹（不修改任何数据）。</summary>
     public static bool LooksLikeMisstroke(Stroke stroke)
     {
+        int count = stroke.StylusPoints.Count;
+        // 点数是 O(1) 判定，且两档阈值都不超过 ScratchPointLimit：正常书写一笔通常有几十~上千采样点，
+        // 先按点数短路，避免自动查杀在每次抬笔时对长笔做 GetBounds 几何计算（连续书写时的可避免开销）。
+        if (count > ScratchPointLimit)
+            return false;
+
         var bounds = stroke.GetBounds();
         double diagonal = Math.Sqrt(bounds.Width * bounds.Width + bounds.Height * bounds.Height);
-        int count = stroke.StylusPoints.Count;
         if (count <= DotPointLimit && diagonal <= DotDiagonal)
             return true;
         return count <= ScratchPointLimit && diagonal <= ScratchDiagonal;
@@ -32,14 +37,22 @@ public static class InkMisstrokeCleaner
     /// <summary>清理一页墨迹，返回删除条数。extraRemove 可附加额外判定（例如整条落在浮动栏内）。</summary>
     public static int CleanPage(StrokeCollection strokes, Func<Stroke, bool>? extraRemove = null)
     {
-        var victims = new List<Stroke>();
+        StrokeCollection? victims = null;
         foreach (var stroke in strokes)
         {
             if (LooksLikeMisstroke(stroke) || (extraRemove?.Invoke(stroke) ?? false))
+            {
+                victims ??= new StrokeCollection();
                 victims.Add(stroke);
+            }
         }
-        foreach (var stroke in victims)
-            strokes.Remove(stroke);
-        return victims.Count;
+
+        if (victims is { Count: > 0 })
+        {
+            // 一次性批量删除：逐笔 Remove 会让每笔都触发 StrokesChanged（撤销提交/标脏/重启保存计时/重绘），
+            // 误点较多时形成事件风暴，表现为“查杀时及查杀后书写卡顿”。批量删除只产生一次集合变更。
+            strokes.Remove(victims);
+        }
+        return victims?.Count ?? 0;
     }
 }

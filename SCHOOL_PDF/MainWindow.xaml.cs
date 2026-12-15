@@ -38,6 +38,12 @@ public partial class MainWindow : Window
     private readonly Dictionary<int, Point> _pdfTouchPoints = new();   // 活动手指在 PagesScrollViewer 坐标系的位置（算实时质心）
     private bool _pdfTouchSetChanged;   // 本帧手指集合发生变化（加/抬指）→ 跳过一帧，防质心/平移量突变跳视图
     private bool _pdfPanAllowed;        // 本手势已由本类接管平移（供惯性判定；手指全抬后计数已清零，必须另存）
+    // 原生触摸手势（不经 WPF Manipulation）：InkCanvas 在笔画模式下会把首指提升成笔迹，Manipulation 起不来；
+    // 选择模式的套索又必须关掉 ScrollViewer 的 Manipulation 才能拿到输入。两条路都会让双指平移/缩放失效，
+    // 所以双指手势改由 PreviewTouchMove 的触点几何直接驱动（任何工具下都可用），Manipulation 仅保留单指浏览平移。
+    private bool _pdfRawGestureActive;
+    private Point _rawLastCentroid;
+    private double _rawLastSpread = 1.0;
     private const double PanInertiaDeceleration = 0.00096;   // 双指平移甩动惯性减速度（DIP/ms²，WPF 惯例值 10×96/1e6：约 1 DIP/ms 初速 ~1s 停下）
     private readonly Dictionary<InkCanvas, Binding> _suppressedEditingBindings = new();   // 抑制前保存的 EditingMode 绑定（恢复时接回）
     private readonly Dictionary<InkCanvas, int> _suppressedStrokeBase = new();   // 手势抑制开始时的笔画基线（恢复时删掉之后新增的）
@@ -1124,6 +1130,13 @@ public partial class MainWindow : Window
     /// 手势类型按累计量锁存（改动A）：只决定本帧是否缩放、抬指后是否允许惯性；平移不再交给 ScrollViewer。</summary>
     private void PagesControl_ManipulationDelta(object? sender, ManipulationDeltaEventArgs e)
     {
+        // 原生触点手势已接管（双指）：两条路径同时应用会双倍位移/缩放，这里整帧让位
+        if (_pdfRawGestureActive && !e.IsInertial)
+        {
+            e.Handled = true;
+            return;
+        }
+
         // 有页面选区遮罩可见时双指让位给选区变换（ICA 选择语义：双指=移动/旋转/缩放选区），不触发捏合缩放
         if (IsAnySelectionCoverVisible)
             return;
@@ -1258,11 +1271,21 @@ public partial class MainWindow : Window
             _pdfFirstTouchDownMs = Environment.TickCount64;   // 第一指落笔时刻 = 在绘笔画最早点时刻（保留判定用）
         _pdfTouchPoints[e.TouchDevice.Id] = e.TouchDevice.GetTouchPoint(PagesScrollViewer).Position;   // 位置跟踪：缩放锚点取实时质心
         _pdfTouchSetChanged = true;   // 换指帧：本帧不应用平移/缩放，防质心/平移量突变跳视图
+        // 原生触点到场即尝试接管（浏览模式单指、其余工具两指）：必须在下面各 early-return 之前，
+        // 否则单指浏览平移根本进不来；多指书写/选区等门控由 IsPdfRawGestureAllowed 自己判。
+        TryStartPdfRawGesture();
         if (_viewModel.InkTool.IsMultiFingerInk)
             return;   // 多指书写开：不做第 2 指停墨，各指同时落笔成墨
         if (_pdfActiveTouchIds.Count < 2 || _inkGestureSuppressed)
             return;
-        if (!_viewModel.InkTool.IsInkMode || IsAnySelectionCoverVisible)
+        SuppressInkForPdfGesture();
+    }
+
+    /// <summary>双指手势成立时停墨让位：中止/保留在绘笔画、页面画布 EditingMode 摘绑置 None。
+    /// WPF 手势路径与原生触点手势路径共用（两条路径的停墨行为必须一致）。</summary>
+    private void SuppressInkForPdfGesture()
+    {
+        if (_inkGestureSuppressed || !_viewModel.InkTool.IsInkMode || IsAnySelectionCoverVisible)
             return;
 
         // 橡皮 + 双指手势成立：先回滚本触摸已擦内容（须在记基线之前；失败也不得阻断下方停墨）
@@ -1342,11 +1365,137 @@ public partial class MainWindow : Window
         _inkGestureSuppressed = true;
     }
 
-    /// <summary>实时手指位置跟踪（缩放锚点=当前质心）：Preview 隧道 + handledEventsToo，InkCanvas 捕获触摸也能收到。</summary>
+    /// <summary>实时手指位置跟踪（缩放锚点=当前质心）：Preview 隧道 + handledEventsToo，InkCanvas 捕获触摸也能收到。
+    /// 同时驱动双指原生手势（平移/缩放不依赖 WPF Manipulation）。</summary>
     private void PdfView_PreviewTouchMove(object? sender, TouchEventArgs e)
     {
+        var pos = e.TouchDevice.GetTouchPoint(PagesScrollViewer).Position;
         if (_pdfTouchPoints.ContainsKey(e.TouchDevice.Id))
-            _pdfTouchPoints[e.TouchDevice.Id] = e.TouchDevice.GetTouchPoint(PagesScrollViewer).Position;
+            _pdfTouchPoints[e.TouchDevice.Id] = pos;
+        PdfRawGestureStep();
+    }
+
+    /// <summary>原生双指手势一步：按触点数门控，用质心位移做平移、均半径变化做缩放。
+    /// 公式与 WPF 路径一致：offset' = (offset + v − t) × ratio − v。</summary>
+    private void PdfRawGestureStep()
+    {
+        if (!_pdfRawGestureActive)
+        {
+            TryStartPdfRawGesture();
+            return;
+        }
+        if (!IsPdfRawGestureAllowed)
+        {
+            EndPdfRawGesture();
+            return;
+        }
+        if (!TryGetTouchCentroidSpread(out var centroid, out var spread))
+            return;
+
+        if (_pdfTouchSetChanged)
+        {
+            // 换指帧：只重设基线，不应用位移（否则质心突变会把视图甩出去）
+            _pdfTouchSetChanged = false;
+            _rawLastCentroid = centroid;
+            _rawLastSpread = spread;
+            return;
+        }
+
+        var sv = _pdfScrollViewer;
+        if (sv == null)
+            return;
+
+        double dx = centroid.X - _rawLastCentroid.X;
+        double dy = centroid.Y - _rawLastCentroid.Y;
+        double factor = _rawLastSpread > 1.0 ? spread / _rawLastSpread : 1.0;
+        _rawLastCentroid = centroid;
+        _rawLastSpread = spread;
+
+        double ratio = 1.0;
+        if (Math.Abs(factor - 1.0) > 0.004)   // 抖动门：两指轻微开合不算缩放
+        {
+            double oldZoom = _viewModel.ZoomLevel;
+            _isTouchZooming = true;
+            if (_viewModel.ZoomBy(factor))
+                ratio = _viewModel.ZoomLevel / oldZoom;
+        }
+
+        double oldX = sv.HorizontalOffset;
+        double oldY = sv.VerticalOffset;
+        if (ratio != 1.0)
+            sv.UpdateLayout();   // 缩放后先跑布局，再按缩放前偏移补偿，避免中间帧跳变
+        sv.ScrollToHorizontalOffset((oldX + centroid.X - dx) * ratio - centroid.X);
+        sv.ScrollToVerticalOffset((oldY + centroid.Y - dy) * ratio - centroid.Y);
+    }
+
+    /// <summary>原生手势门控：浏览模式（无墨迹工具、非激光）单指即可拖页面、两指缩放；
+    /// 笔/橡皮/选择/激光要求 ≥2 指（单指必须留给写字、擦除、套索、画光）；
+    /// 多指书写开启时各指都成墨，不抢手势；选区遮罩可见时让位给选区变换。</summary>
+    private bool IsPdfRawGestureAllowed
+    {
+        get
+        {
+            if (IsAnySelectionCoverVisible)
+                return false;
+            if (!_viewModel.InkTool.IsInkMode && !_viewModel.InkTool.IsLaserOn)
+                return _pdfTouchPoints.Count >= 1;
+            if (_viewModel.InkTool.IsMultiFingerInk)
+                return false;
+            return _pdfTouchPoints.Count >= 2;
+        }
+    }
+
+    /// <summary>双指到位即接管：门控与 WPF 路径同源（多指书写开/选区变换期间让位）。</summary>
+    private void TryStartPdfRawGesture()
+    {
+        if (_pdfRawGestureActive || !IsPdfRawGestureAllowed)
+            return;
+        if (!TryGetTouchCentroidSpread(out var centroid, out var spread))
+            return;
+        _pdfRawGestureActive = true;
+        _rawLastCentroid = centroid;
+        _rawLastSpread = spread;
+        _touchGesture = TouchGestureKind.Zoom;   // 原生路径自己算倍率：WPF 惯性不再参与
+        _isTouchZooming = false;
+        SuppressInkForPdfGesture();              // 与 WPF 路径同一套停墨（浏览模式无墨迹可停，直接空转）
+        ConsoleLog.Write("PDF手势", $"原生手势接管：触点={_pdfTouchPoints.Count} 工具={_viewModel.InkTool.ActiveTool}");
+    }
+
+    private void EndPdfRawGesture()
+    {
+        if (!_pdfRawGestureActive)
+            return;
+        _pdfRawGestureActive = false;
+        _rawLastSpread = 1.0;
+        _isTouchZooming = false;
+        ConsoleLog.Write("PDF手势", "原生手势结束");
+    }
+
+    /// <summary>触点几何：质心 + 各指到质心的平均距离（缩放倍率取两帧之比）。无触点为 false；单指时只平移（倍率恒 1）。</summary>
+    private bool TryGetTouchCentroidSpread(out System.Windows.Point centroid, out double spread)
+    {
+        centroid = default;
+        spread = 1.0;
+        if (_pdfTouchPoints.Count < 1)
+            return false;
+        double sx = 0, sy = 0;
+        foreach (var p in _pdfTouchPoints.Values)
+        {
+            sx += p.X;
+            sy += p.Y;
+        }
+        centroid = new System.Windows.Point(sx / _pdfTouchPoints.Count, sy / _pdfTouchPoints.Count);
+        if (_pdfTouchPoints.Count < 2)
+            return true;   // 单指：无开合可言，倍率保持 1（纯平移）
+        double sum = 0;
+        foreach (var p in _pdfTouchPoints.Values)
+        {
+            double ddx = p.X - centroid.X;
+            double ddy = p.Y - centroid.Y;
+            sum += Math.Sqrt(ddx * ddx + ddy * ddy);
+        }
+        spread = Math.Max(1.0, sum / _pdfTouchPoints.Count);   // 下限 1：两指重合时不产生除零/爆倍率
+        return true;
     }
 
     /// <summary>抬指：触摸数归零才恢复墨迹（中途抬一指不恢复，防残留手指误画）。</summary>
@@ -1357,6 +1506,8 @@ public partial class MainWindow : Window
             _pdfTouchPoints.Remove(e.TouchDevice.Id);   // 位置跟踪同步
             _pdfTouchSetChanged = true;                 // 换指帧：本帧不应用平移/缩放，防质心/平移量突变跳视图
         }
+        if (_pdfTouchPoints.Count == 0)
+            EndPdfRawGesture();   // 手指全抬：原生手势收尾（墨迹恢复仍等全部手指抬起）
         if (_pdfActiveTouchIds.Count != 0)
             return;
         _pdfFirstTouchDownMs = 0;   // 全部抬指：下一笔重新计时
@@ -2706,6 +2857,9 @@ public partial class MainWindow : Window
     /// 手动查杀同一判定标准；笔已被形状识别等流程替换（不在集合）时跳过。</summary>
     private void ScheduleAutoDdbClean(object sender, Stroke stroke)
     {
+        // 关闭时在调度前直接返回：不分配闭包、不向 Dispatcher 排队，书写热路径零额外开销。
+        if (!_viewModel.Settings.IsAutoDdbClean)
+            return;
         if (sender is not InkCanvas canvas || stroke == null)
             return;
         Dispatcher.BeginInvoke(new Action(() =>
