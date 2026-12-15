@@ -1,0 +1,29 @@
+name: apply-b14
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-b14.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decode, verify and apply patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat .ci/q14_00.b64 .ci/q14_01.b64 .ci/q14_02.b64 .ci/q14_03.b64 .ci/q14_04.b64 .ci/q14_05.b64 | tr -d '\r\n' | base64 -d | gunzip > /tmp/q14.patch
+          echo "6a533a052bb8d2862babae1334e73e328e58b9bd987291cb0944d74f683cab4f  /tmp/q14.patch" | sha256sum -c -
+          git apply -p1 /tmp/q14.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add SCHOOL_PDF/Board/MainWindow_cs/MW_BoardFloatBar.cs SCHOOL_PDF/Controls/SettingsView.xaml SCHOOL_PDF/Controls/SettingsView.xaml.cs SCHOOL_PDF/MainWindow.xaml.cs SCHOOL_PDF/Models/AppSettings.cs
+          git rm -f .ci/q14_00.b64 .ci/q14_01.b64 .ci/q14_02.b64 .ci/q14_03.b64 .ci/q14_04.b64 .ci/q14_05.b64
+          git commit -m "fix: 1.1.2-beta.14 board resize/drag dpi, auto DDB clean switch"
+          git push origin HEAD:main
