@@ -1,0 +1,29 @@
+name: apply-b15
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-b15.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decode, verify and apply patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat .ci/q15_00.b64 .ci/q15_01.b64 .ci/q15_02.b64 .ci/q15_03.b64 .ci/q15_04.b64 .ci/q15_05.b64 .ci/q15_06.b64 .ci/q15_07.b64 .ci/q15_08.b64 | tr -d '\r\n' | base64 -d | gunzip > /tmp/q15.patch
+          echo "ae6ba49842acce67a7aab596b30de58243af22ecd307c83e37c09ddcb5b8fd88  /tmp/q15.patch" | sha256sum -c -
+          git apply -p1 /tmp/q15.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add SCHOOL_PDF/MainWindow.xaml.cs SCHOOL_PDF/Services/InkMisstrokeCleaner.cs
+          git rm -f .ci/q15_00.b64 .ci/q15_01.b64 .ci/q15_02.b64 .ci/q15_03.b64 .ci/q15_04.b64 .ci/q15_05.b64 .ci/q15_06.b64 .ci/q15_07.b64 .ci/q15_08.b64
+          git commit -m "fix: 1.1.2-beta.15 pdf raw touch pan/zoom, ddb perf"
+          git push origin HEAD:main
