@@ -275,6 +275,11 @@ public class AppSettings
     [JsonPropertyName("autoCleanInkDays")]
     public int AutoCleanInkDays { get; set; } = 30;
 
+    /// <summary>DDB 误迹自动查杀：每笔提交后自动移除极小误触墨点（删除走擦除历史，可撤销）。
+    /// 关闭后仅保留墨迹栏“更多”里的手动查杀按钮。</summary>
+    [JsonPropertyName("isAutoDdbClean")]
+    public bool IsAutoDdbClean { get; set; } = true;
+
     // ══ 应用更新 ══
 
     /// <summary>启用自动检查更新：启动时自动检查并下载更新，退出应用时自动安装更新。</summary>

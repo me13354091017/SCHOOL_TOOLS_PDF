@@ -325,16 +325,15 @@ namespace SchoolPdf.Board
         private void BoardWindowDragBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (!_boardWindowed) return;
+            if (Parent is not FrameworkElement host)
+                return;
             _windowDragging = true;
-            _windowDragStart = BoardWindowDragBar.PointToScreen(e.GetPosition(BoardWindowDragBar));
+            // 用相对父容器的 DIP 坐标：PointToScreen 给的是物理像素，系统缩放 ≠100% 时
+            // 位移差会被 DPI 放大，表现为拖一点窗口/调角就跳一大段。
+            _windowDragStart = e.GetPosition(host);
             // 以当前实际位置改为左/上对齐，后续拖动只动 RenderTransform
-            double left = 0, top = 0;
-            if (Parent is FrameworkElement host)
-            {
-                var origin = TransformToAncestor(host).Transform(new Point(0, 0));
-                left = origin.X;
-                top = origin.Y;
-            }
+            var origin = TransformToAncestor(host).Transform(new Point(0, 0));
+            double left = origin.X, top = origin.Y;
             HorizontalAlignment = HorizontalAlignment.Left;
             VerticalAlignment = VerticalAlignment.Top;
             _windowDragMargin = new Thickness(left, top, 0, 0);
@@ -355,10 +354,11 @@ namespace SchoolPdf.Board
                 EndWindowDrag();
                 return;
             }
-            var now = BoardWindowDragBar.PointToScreen(e.GetPosition(BoardWindowDragBar));
+            if (Parent is not FrameworkElement dragHost) return;
+            var now = e.GetPosition(dragHost);
             double dx = now.X - _windowDragStart.X;
             double dy = now.Y - _windowDragStart.Y;
-            double hostH = (Parent as FrameworkElement)?.ActualHeight ?? double.MaxValue;
+            double hostH = dragHost.ActualHeight;
             double left = Math.Max(-ActualWidth + 80, _windowDragMargin.Left + dx);
             double top = Math.Max(0, Math.Min(_windowDragMargin.Top + dy, hostH - 80));
             // 只写变换，不碰 Margin/尺寸 → 不触发布局，拖动零重排
@@ -398,7 +398,7 @@ namespace SchoolPdf.Board
                 return;
             _resizing = true;
             _resizeCorner = ReferenceEquals(sender, BoardResizeGripLeftBottom) ? "bl" : "br";
-            _resizeStart = grip.PointToScreen(e.GetPosition(grip));
+            _resizeStart = e.GetPosition(host);   // 相对父容器的 DIP 坐标，避免高 DPI 下缩放幅度过大
             _resizeW = ActualWidth;
             _resizeH = ActualHeight;
             var origin = TransformToAncestor(host).Transform(new Point(0, 0));
@@ -414,14 +414,14 @@ namespace SchoolPdf.Board
 
         private void BoardResizeGrip_MouseMove(object sender, MouseEventArgs e)
         {
-            if (!_resizing || Parent is not FrameworkElement host || sender is not FrameworkElement grip)
+            if (!_resizing || Parent is not FrameworkElement host)
                 return;
             if (e.LeftButton == MouseButtonState.Released)   // Up 事件丢失时兜底收尾
             {
                 EndResize();
                 return;
             }
-            var now = grip.PointToScreen(e.GetPosition(grip));
+            var now = e.GetPosition(host);
             double dx = now.X - _resizeStart.X;
             double dy = now.Y - _resizeStart.Y;
 

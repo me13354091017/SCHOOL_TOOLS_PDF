@@ -776,6 +776,14 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SettingsService.Save(vm.Settings);
     }
 
+    /// <summary>DDB 误迹自动查杀开关：TwoWay 绑定已改值，这里仅持久化；书写侧每笔实时读设置，无需重建画布。</summary>
+    private void AutoDdbToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm)
+            return;
+        SettingsService.Save(vm.Settings);
+    }
+
     /// <summary>保留天数输入：解析并钳制 1~3650 天后写回并存盘（照 TimePenGrowMsBox 模板）。</summary>
     private void AutoCleanDaysBox_TextChanged(object sender, TextChangedEventArgs e)
     {

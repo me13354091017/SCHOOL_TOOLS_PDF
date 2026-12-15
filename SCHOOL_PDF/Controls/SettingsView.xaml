@@ -934,6 +934,17 @@
                                                  Toggled="AutoCleanInkToggle_Toggled"/>
                             </ui:SettingsCard>
 
+                            <ui:SettingsCard Header="误迹自动查杀（DDB）"
+                                             Description="抬笔后自动清除误触产生的极小墨点/短划痕，正常笔画不受影响；误删可按撤销恢复。关闭后仍可在墨迹栏“更多”中手动查杀。">
+                                <ui:SettingsCard.HeaderIcon>
+                                    <ic:FluentIcon Icon="Eraser" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                </ui:SettingsCard.HeaderIcon>
+                                <ui:ToggleSwitch x:Name="AutoDdbToggle"
+                                                 IsOn="{Binding Settings.IsAutoDdbClean, Mode=TwoWay}"
+                                                 OffContent="关" OnContent="开"
+                                                 Toggled="AutoDdbToggle_Toggled"/>
+                            </ui:SettingsCard>
+
                             <ui:SettingsCard Header="自动删除墨迹书写数据时间">
                                 <ui:SettingsCard.HeaderIcon>
                                     <ic:FluentIcon Icon="Clock" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>

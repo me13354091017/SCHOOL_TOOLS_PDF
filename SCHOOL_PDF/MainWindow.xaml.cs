@@ -2197,6 +2197,9 @@ public partial class MainWindow : Window
     /// 时间笔锋（case 3）在下方提前处理：其封顶正是逐点硬件压力，必须先于真压感判定与笔锋改写返回。</summary>
     private void PageInkCanvas_StrokeCollected(object sender, InkCanvasStrokeCollectedEventArgs e)
     {
+        // DDB 误迹自动查杀：放到 Background，等笔锋定型/形状识别/撤销提交等同笔处理走完再判定移除，
+        // 避免在收集事件内同步改集合干扰时间笔锋与会话清场。
+        ScheduleAutoDdbClean(sender, e.Stroke);
         try
         {
             // 双指手势抑制期间：原生管线偶尔仍会把被中断的笔画提交出来 → 整笔移除（CodeInput 门，不写撤销历史）。
@@ -2696,6 +2699,32 @@ public partial class MainWindow : Window
             }
             _viewModel.InkTool.TimeMachine.CommitStrokeEraseHistory(e.Removed, targetStrokes: strokes);
         }
+    }
+
+    /// <summary>DDB 误迹自动查杀（设置→数据存储开关，默认开）：抬笔提交后按 Background 优先级判定本笔，
+    /// 命中极小误触阈值则从画布集合移除。移除走既有 StrokesChanged（擦除历史/标脏/侧车），与“更多”里的
+    /// 手动查杀同一判定标准；笔已被形状识别等流程替换（不在集合）时跳过。</summary>
+    private void ScheduleAutoDdbClean(object sender, Stroke stroke)
+    {
+        if (sender is not InkCanvas canvas || stroke == null)
+            return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try
+            {
+                if (!_viewModel.Settings.IsAutoDdbClean)
+                    return;
+                if (!canvas.Strokes.Contains(stroke))
+                    return;
+                if (!InkMisstrokeCleaner.LooksLikeMisstroke(stroke))
+                    return;
+                canvas.Strokes.Remove(stroke);
+            }
+            catch (Exception ex)
+            {
+                App.Log("AutoDdbClean", ex);
+            }
+        }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     // ══ 墨迹持久化：标脏去抖 / 恢复 / 关闭 flush ══
