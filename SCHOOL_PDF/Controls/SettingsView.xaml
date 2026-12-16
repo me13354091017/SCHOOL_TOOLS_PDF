@@ -397,7 +397,7 @@
                                 <ui:SettingsExpander.Items>
                             <ui:SettingsCard Header="外形" Description="STP 为默认外形；ICCCE 为胶囊圆角、随主题色统一调色且浮动栏始终居中">
                                 <ui:SettingsCard.HeaderIcon>
-                                    <ic:FluentIcon Icon="Design" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                    <ic:FluentIcon Icon="StyleGuide" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
                                 </ui:SettingsCard.HeaderIcon>
                                 <ComboBox x:Name="ComboBoxFloatingBarStyle"
                                           HorizontalAlignment="Right"
