@@ -804,6 +804,40 @@
                             </Border>
                         </Button>
                         <Button
+                            x:Name="BtnBoardFullScreen"
+                            Width="55"
+                            Height="55"
+                            Margin="0,0,5,0"
+                            Padding="0"
+                            BorderThickness="0"
+                            Click="BtnBoardFullScreen_Click"
+                            ToolTip="全屏（F11）">
+                            <Border
+                                Width="55"
+                                Height="55"
+                                Background="{DynamicResource BoardBarBackground}"
+                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3">
+                                <Grid Margin="5">
+                                    <ic:FluentIcon
+                                        x:Name="BoardFullScreenIcon"
+                                        Icon="FullScreenMaximize"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Top"
+                                        FontSize="24"
+                                        Foreground="{DynamicResource BoardBarForeground}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource BoardBarForeground}"
+                                        x:Name="BoardFullScreenLabel"
+                                        Text="全屏" />
+                                </Grid>
+                            </Border>
+                        </Button>
+                        <Button
                             Width="55"
                             Height="55"
                             Margin="0,0,5,0"

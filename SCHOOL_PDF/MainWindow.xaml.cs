@@ -560,6 +560,7 @@ public partial class MainWindow : Window
         InkBar.BoardRequested += (_, _) => SetBoardMode(true);
         Board.ExitRequested += (_, _) => SetBoardMode(false);
         Board.MiniToolBarModeChanged += OnBoardMiniToolBarModeChanged;
+        Board.FullScreenToggleRequested += ToggleFullscreen;
         // 画板「打开文件」：退出画板后按路径打开 PDF（与启动参数打开同一条链路）
         Board.PdfOpenRequested += path => _ = OpenPdfFromBoardAsync(path);
         // 设置页首次布局预热（NavigationView 模板化代价大，避免第一次打开设置滑入动画被吃掉）

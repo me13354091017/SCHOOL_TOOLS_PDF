@@ -9,6 +9,7 @@
         xmlns:board="clr-namespace:SchoolPdf.Board"
         xmlns:conv="clr-namespace:SchoolPdf.Converters"
         Title="{Binding WindowTitle}"
+        PreviewKeyDown="MainWindow_PreviewKeyDown"
         Width="1000" Height="650"
         WindowState="Maximized"
         WindowStartupLocation="CenterScreen"
@@ -397,6 +398,12 @@
                             </MenuItem>
                         </MenuItem>
                     </Menu>
+                    <Button x:Name="BtnFullScreen" Style="{StaticResource IconButton}" Click="BtnFullScreen_Click" ToolTip="全屏（F11）">
+                        <Grid Width="32" Height="32">
+                            <ic:FluentIcon x:Name="FullScreenIcon" Icon="FullScreenMaximize" IconVariant="Regular" FontSize="24"
+                                           Foreground="{DynamicResource ToolbarForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Button>
                     <Button Style="{StaticResource IconButton}" Click="SaveAnnotationsToPdf_Click" ToolTip="保存到原 PDF">
                         <Grid Width="32" Height="32">
                             <ic:FluentIcon Icon="Save" IconVariant="Regular" FontSize="24"
