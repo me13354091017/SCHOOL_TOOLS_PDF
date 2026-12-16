@@ -259,6 +259,27 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
 
     private double _placementRightMargin = 16;
     private double _placementBottomMargin = 16;
+    private int _floatingBarStyle;   // 0=STP（默认），1=ICCCE（主题色胶囊、始终水平居中）
+
+    /// <summary>应用 PDF 墨迹栏外形（0=STP，1=ICCCE）。ICCCE 外形隐藏独立拖动块、胶囊圆角并始终水平居中。</summary>
+    public void ApplyFloatingBarStyle(int style)
+    {
+        _floatingBarStyle = style == 1 ? 1 : 0;
+        bool iccce = _floatingBarStyle == 1;
+        BorderFloatingBarMainControls.CornerRadius = new CornerRadius(iccce ? 18 : 5);
+        FloatingBarHandle.Visibility = iccce ? Visibility.Collapsed : Visibility.Visible;
+        FloatingBarSnapHint.Visibility = Visibility.Collapsed;
+        if (iccce)
+        {
+            _barCollapsed = false;
+            _edgeAutoHidden = false;
+            _barDragging = false;
+        }
+        ReapplyPlacement();
+    }
+
+    /// <summary>当前是否 ICCCE 外形（供主题刷新/背景应用判断）。</summary>
+    public bool IsIccceStyle => _floatingBarStyle == 1;
 
     /// <summary>记录目标边距并立即重算栏位置（右/下边距 = 栏视觉右缘/底缘距窗口右/底缘的距离）。</summary>
     public void ApplyPlacement(double rightMargin, double bottomMargin)
@@ -293,6 +314,21 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         if (ActualWidth < 1 || ActualHeight < 1)
             return;
         MeasureBarVisual();
+
+        if (_floatingBarStyle == 1)
+        {
+            // ICCCE 外形：浮动栏始终水平居中（保留底部边距设置），不显示独立拖动块
+            double centeredLeft = Math.Max(EdgeMargin, (ActualWidth - _barW) / 2);
+            double centeredTop = Math.Clamp(ActualHeight - _placementBottomMargin - _barH,
+                EdgeMargin, Math.Max(EdgeMargin, ActualHeight - _barH - EdgeMargin));
+            _barLeft = centeredLeft;
+            _barOnRight = false;
+            _handleLeft = centeredLeft;
+            ViewboxFloatingBar.Margin = new Thickness(centeredLeft + _barW - _barKx, centeredTop + _barH - _barKy, -2000, -200);
+            FloatingBarHandle.Margin = new Thickness(-2000, -2000, -2000, -200);
+            ApplyCollapsedVisual(animate: false);
+            return;
+        }
 
         double targetRight = ActualWidth - _placementRightMargin;
         double targetBottom = ActualHeight - _placementBottomMargin;
@@ -447,6 +483,8 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
 
     private void FloatingBarHandle_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        if (_floatingBarStyle == 1)
+            return;   // ICCCE 外形始终居中，不响应拖动
         if (sender is not IInputElement grip || ActualWidth < 1)
             return;
         _barDragging = true;
@@ -822,6 +860,29 @@ public void ApplyFloatBarText(bool show)
     /// （缩放/边距由 MainWindow 统一设置。）</summary>
     public void ApplyBarBackground(bool colorful, double opacity)
     {
+        if (_floatingBarStyle == 1)
+        {
+            // ICCCE 外形：受应用主题统一调色——背景/选中态使用「主题色」强调色，
+            // 前景按强调色明暗自动取白/黑保证可读，深浅主题切换同步重刷。
+            Color accent;
+            try { accent = (Color)ColorConverter.ConvertFromString(Vm?.Settings.AccentColor ?? "#005FB0"); }
+            catch { accent = Color.FromRgb(0x00, 0x5F, 0xB0); }
+            double lum = (0.299 * accent.R + 0.587 * accent.G + 0.114 * accent.B) / 255.0;
+            bool darkText = lum > 0.62;
+            Color barColor = accent;
+            if (Services.ThemeService.IsDark)
+                barColor = Color.FromRgb((byte)(accent.R * 0.78), (byte)(accent.G * 0.78), (byte)(accent.B * 0.78));
+            var brush = new SolidColorBrush(barColor) { Opacity = Math.Clamp(opacity, 0, 1) };
+            BorderFloatingBarMainControls.Background = brush;
+            Resources["FloatBarIconForeground"] = new SolidColorBrush(darkText ? Colors.Black : Colors.White);
+            Resources["FloatBarButtonBackgroundPointerOverKey"] = darkText
+                ? Color.FromArgb(0x22, 0, 0, 0) : Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF);
+            Resources["FloatBarButtonButtonBackgroundPressedKey"] = darkText
+                ? Color.FromArgb(0x44, 0, 0, 0) : Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF);
+            UpdateBoardToolState(_lastMode);
+            UpdateShapeItemHighlight(Vm?.InkTool.ShapeDrawMode ?? 0);
+            return;
+        }
         if (colorful)
         {
             var gradientBrush = new LinearGradientBrush
@@ -920,28 +981,36 @@ public void ApplyFloatBarText(bool show)
         // ①彩色背景（ICA 最早版本；彩色栏深浅主题观感一致，恒用浅色值）：亮 #88CAED
         // ②开文字注释：强调色 50% 混白（浅）/混黑（深）
         // ③关文字注释（圆条模式）：浅 #D8DCE2 / 深 #525252
-        bool colorful = Vm?.Settings.IsColorfulViewboxFloatingBar ?? false;
+        bool iccce = _floatingBarStyle == 1;
+        bool colorful = !iccce && (Vm?.Settings.IsColorfulViewboxFloatingBar ?? false);
+        Color accentForCheck;
+        try { accentForCheck = (Color)ColorConverter.ConvertFromString(Vm?.Settings.AccentColor ?? "#005FB0"); }
+        catch { accentForCheck = Color.FromRgb(0x00, 0x5F, 0xB0); }
         Color check;
-        if (colorful)
+        if (iccce)
+            check = accentForCheck;
+        else if (colorful)
             check = Color.FromRgb(0x88, 0xCA, 0xED);
         else if (_floatBarTextVisible)
         {
             // 开文字注释：纯强调色实色（不再与白/黑混 50%）
-            check = (Color)ColorConverter.ConvertFromString(Vm?.Settings.AccentColor ?? "#005FB0");
+            check = accentForCheck;
         }
         else
             check = Services.ThemeService.IsDark ? Color.FromRgb(0x52, 0x52, 0x52)
                                                  : Color.FromRgb(0xD8, 0xDC, 0xE2);
-        var pillVisible = !_floatBarTextVisible && !colorful ? Visibility.Visible : Visibility.Collapsed;
+        var pillVisible = !iccce && !_floatBarTextVisible && !colorful ? Visibility.Visible : Visibility.Collapsed;
         // 选中色画刷：恒为实心，不跟随栏不透明度（栏透明度只作用于背景画刷）；
         // CheckBorder.Opacity=0.99 仅激活态合成约定，视觉≈1。
         var checkBrush = new SolidColorBrush(check);
         // 纯强调色选中态（开文字注释、非彩色）：选中项图标/文字反色——浅色主题显白、深色主题显黑。
         // 经 CheckBorder.Resources 本地覆盖 FloatBarIconForeground，其子树 DynamicResource（图标+文字）优先命中；
         // 复位段 Resources.Remove 即恢复主题前景。
-        var invertedIconBrush = !colorful && _floatBarTextVisible
-            ? new SolidColorBrush(Services.ThemeService.IsDark ? Colors.Black : Colors.White)
-            : null;
+        var invertedIconBrush = iccce
+            ? new SolidColorBrush((0.299 * accentForCheck.R + 0.587 * accentForCheck.G + 0.114 * accentForCheck.B) / 255.0 > 0.62 ? Colors.Black : Colors.White)
+            : (!colorful && _floatBarTextVisible
+                ? new SolidColorBrush(Services.ThemeService.IsDark ? Colors.Black : Colors.White)
+                : null);
         // 选中项的移入反馈：选中底色不透明盖住按钮模板移入背景，故用叠加层（选中底色之上、图标之下）
         _hoverOverlayBrush = new SolidColorBrush(Services.ThemeService.IsDark
             ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)

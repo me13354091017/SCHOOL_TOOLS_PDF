@@ -698,11 +698,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
 
             await OpenPdfFile(pdf, string.IsNullOrEmpty(info.PdfPassword) ? null : info.PdfPassword,
-                Path.GetFileNameWithoutExtension(path) + "（UInk）", inkStorePath: path);
+                Path.GetFileNameWithoutExtension(path) + "（UInk）", inkStorePath: null, disableSidecar: true);
 
-            // 之前在这份 UInk 白板上写过（墨迹库有恢复）就继续上次的，不再用文件里的旧墨迹覆盖
-            bool hasRestoredInk = Pages.Any(page => page.Strokes.Count > 0);
-            if (!hasRestoredInk)
+            // 打开 .uink 时禁用侧车保存/恢复：始终以 .uink 文件内墨迹为准
             {
                 var result = UInkSerializer.Apply(data, Pages);
                 if (!result.Ok)
@@ -761,7 +759,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>打开指定路径的 PDF（对话框选择与启动参数带入共用）。</summary>
     internal async Task OpenPdfFile(string path, string? password = null, string? displayName = null,
-        string? inkStorePath = null)
+        string? inkStorePath = null, bool disableSidecar = false)
     {
         IsOpeningPdf = true;   // 先显示加载页（不透明全屏，同时天然阻断再次点击）
         int generation = ++_openGeneration;
@@ -786,7 +784,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             _isBigDocument = false;
             try { _isBigDocument = new FileInfo(path).Length >= LargeFileBytes; } catch { /* 取不到大小按普通文件处理 */ }
             _prefetchPages = _isBigDocument ? PagePrefetchPagesBigFile : PagePrefetchPages;
-            bool autoSave = Settings.IsAutoSaveInk;   // 关闭"自动保存"= 完全停用：不建库不恢复（E1）
+            // 关闭"自动保存"= 完全停用：不建库不恢复（E1）；打开 .uink 时也禁用侧车保存（避免在旁边生成/写入侧车）
+            bool autoSave = Settings.IsAutoSaveInk && !disableSidecar;
 
             // 侧车（算内容哈希、定位/迁移、整份解析）与 PDF 打开互不相干：先在后台开起来，
             // 但不等待它——阶段一只等 PDF 本体，墨迹与菜单记忆随后由阶段二恢复。

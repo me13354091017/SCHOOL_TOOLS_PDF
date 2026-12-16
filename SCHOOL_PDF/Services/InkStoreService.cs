@@ -372,6 +372,18 @@ public sealed class InkStoreService : IDisposable
         }
     }
 
+    /// <summary>清空全部画板槽位（黑板「删除全部页」）。</summary>
+    public void ClearBoardSlots()
+    {
+        if (_closed || _slots.Count == 0)
+            return;
+        lock (_sync)
+        {
+            _slots.Clear();
+            MarkDirtyLocked();
+        }
+    }
+
     /// <summary>画板中间加页：槽位 &gt;= from 整体 +delta。</summary>
     public void ShiftBoardSlots(int from, int delta)
     {

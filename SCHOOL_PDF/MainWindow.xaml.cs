@@ -132,6 +132,7 @@ public partial class MainWindow : Window
         // 墨迹栏布局设置（缩放/边距/背景色）：启动应用一次，设置页变更（BarLayoutChanged）实时重放。
         SettingsView.BarLayoutChanged += ApplyBarLayouts;
         ApplyBarLayouts();
+        InitClassIslandBridge();   // ClassIsland 时间/课表桥与自动化命令监听
         // 显示画笔光标：同步黑板开关（黑板原读独立 ICA Settings.json 导致开关无效）；PDF 侧走 InkTool 绑定即时生效。
         SettingsView.PenCursorChanged += show =>
         {
@@ -332,6 +333,7 @@ public partial class MainWindow : Window
         Board.PersistSink = (slot, strokes) => _viewModel.InkStore?.SaveBoardSlot(slot, strokes);   // D2：同步序列化，引用直传
         Board.BoardSlotInserted = newCurrent => _viewModel.InkStore?.ShiftBoardSlots(newCurrent, +1);   // 中间加页库侧让位
         Board.BoardSlotDeleted = removed => _viewModel.InkStore?.DeleteBoardSlot(removed, removed + 1); // 删页库侧行删除+位移
+        Board.BoardSlotsCleared = () => _viewModel.InkStore?.ClearBoardSlots(); // 删除全部白板页
         Board.InkChanged = () =>
         {
             if (_viewModel.InkStore != null)
@@ -724,6 +726,7 @@ public partial class MainWindow : Window
         double barScale = Math.Clamp(s.FloatingBarScale, 0.4, 2.0);
         InkBar.ViewboxFloatingBarScaleTransform.ScaleX = barScale;
         InkBar.ViewboxFloatingBarScaleTransform.ScaleY = barScale;
+        InkBar.ApplyFloatingBarStyle(s.FloatingBarStyle);
         InkBar.ApplyPlacement(s.FloatingBarRightMargin, s.FloatingBarBottomMargin);
         InkBar.ApplyBarBackground(s.IsColorfulViewboxFloatingBar, s.FloatingBarOpacity);
         Board.ApplyBoardBarLayout(s.BlackboardBarScale, s.BlackboardBarBottomMargin, s.BlackboardBarOpacity);
@@ -3165,6 +3168,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        try { _classIslandBridge?.Dispose(); _classIslandBridge = null; } catch { }
         FlushInkStore();   // 未走 GoHome/切换的直接关闭（含画板模式中关闭）
         _inkSaveTimer?.Stop();
         // 退出自动安装：开关开启且有已下载更新 → /VERYSILENT 后台安装（不显示窗口、不重启；

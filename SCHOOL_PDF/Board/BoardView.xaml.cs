@@ -347,6 +347,7 @@ namespace SchoolPdf.Board
         public void EnterBoard()
         {
             currentMode = 1;
+            HideBoardPagePreview();
 
             // PenIcon_Click 笔模式建立的等价操作（BoardPen 是 Border 且 XAML 已设 Background，
             // 非 null → 直接调 PenIcon_Click 只会弹调色板，不会建立画笔模式）
@@ -380,6 +381,7 @@ namespace SchoolPdf.Board
         public void ExitBoard()
         {
             currentMode = 0;
+            HideBoardPagePreview();
 
             if (inkCanvas.EditingMode == InkCanvasEditingMode.Select)
             {

@@ -2610,32 +2610,43 @@
                                 </Grid>
                             </Border>
                         </Button>
-                        <Border
+                        <Button
+                            x:Name="BtnBoardPagePreview"
                             Width="58"
                             Height="55"
-                            Background="{DynamicResource BoardBarBackground}"
-                            BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                            BorderThickness="0,1,0.25,1">
-                            <Grid Margin="0,5">
-                                <ikw:SimpleStackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <TextBlock
-                                        Margin="0,4,0,2"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        FontSize="15"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Name="TextBlockWhiteBoardIndexInfo"
-                                        Text="1 / 1" />
-                                    <TextBlock
-                                        Margin="0,3,0,0"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        FontSize="12"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        Text="页码" />
-                                </ikw:SimpleStackPanel>
-                            </Grid>
-                        </Border>
+                            Padding="0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Cursor="Hand"
+                            ToolTip="点击查看页预览"
+                            Click="BtnBoardPagePreview_Click">
+                            <Border
+                                Width="58"
+                                Height="55"
+                                Background="{DynamicResource BoardBarBackground}"
+                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
+                                BorderThickness="0,1,0.25,1">
+                                <Grid Margin="0,5">
+                                    <ikw:SimpleStackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <TextBlock
+                                            Margin="0,4,0,2"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            FontSize="15"
+                                            Foreground="{DynamicResource BoardBarForeground}"
+                                            Name="TextBlockWhiteBoardIndexInfo"
+                                            Text="1 / 1" />
+                                        <TextBlock
+                                            Margin="0,3,0,0"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            FontSize="12"
+                                            Foreground="{DynamicResource BoardBarForeground}"
+                                            Text="页码" />
+                                    </ikw:SimpleStackPanel>
+                                </Grid>
+                            </Border>
+                        </Button>
                         <Button
                             Width="60"
                             Height="55"
@@ -2755,5 +2766,68 @@
                 StrokeThickness="2" />
         </Border>
         <Grid x:Name="GridNotifications" Visibility="Collapsed" />
+
+        <!--  黑板页码预览（点击页码打开；对齐希沃白板授课/本应用 PDF 预览）：页面缩略图 + 单页删除 + 删除全部  -->
+        <Grid
+            x:Name="BoardPagePreviewOverlay"
+            Panel.ZIndex="300"
+            Background="#C8000000"
+            Visibility="Collapsed"
+            MouseLeftButtonDown="BoardPagePreviewOverlay_MouseLeftButtonDown">
+            <Border
+                MaxWidth="1180"
+                MaxHeight="780"
+                Margin="40"
+                Padding="18"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Background="#F22B2B2B"
+                CornerRadius="14"
+                MouseLeftButtonDown="BoardPagePreviewPanel_MouseLeftButtonDown">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button
+                                x:Name="BtnBoardPreviewDeleteAll"
+                                Margin="0,0,8,0"
+                                Padding="12,6"
+                                Background="#D13438"
+                                BorderThickness="0"
+                                Foreground="White"
+                                Content="删除全部"
+                                Click="BtnBoardPreviewDeleteAll_Click" />
+                            <Button
+                                Margin="0"
+                                Padding="12,6"
+                                Background="#3D3D3D"
+                                BorderThickness="0"
+                                Foreground="White"
+                                Content="关闭"
+                                Click="BtnBoardPreviewClose_Click" />
+                        </StackPanel>
+                        <TextBlock
+                            x:Name="BoardPreviewTitle"
+                            VerticalAlignment="Center"
+                            FontSize="18"
+                            FontWeight="SemiBold"
+                            Foreground="White"
+                            Text="白板页预览" />
+                    </DockPanel>
+                    <ScrollViewer
+                        Grid.Row="1"
+                        HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto">
+                        <WrapPanel
+                            x:Name="BoardPreviewWrapPanel"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top" />
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </UserControl>

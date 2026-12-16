@@ -225,6 +225,28 @@
                                     <ComboBoxItem Content="跟随系统"/>
                                 </ComboBox>
                             </ui:SettingsCard>
+
+                            <ui:SettingsCard Header="ClassIsland 下课后自动保存并关闭" Description="收到 ClassIsland 下课信号后自动把墨迹保存到原 PDF，保存完成后关闭应用；本地联动端口 127.0.0.1:17890">
+                                <ui:SettingsCard.HeaderIcon>
+                                    <ic:FluentIcon Icon="Clock" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                </ui:SettingsCard.HeaderIcon>
+                                <ui:ToggleSwitch x:Name="ClassIslandAutoSaveCloseToggle"
+                                                 IsOn="{Binding Settings.ClassIslandAutoSaveClose, Mode=TwoWay}"
+                                                 OffContent="关" OnContent="开"
+                                                 Toggled="ClassIslandAutoSaveCloseToggle_Toggled"/>
+                            </ui:SettingsCard>
+
+                            <ui:SettingsCard Header="ClassIsland 时间与课表" Description="通过 ClassIsland 联动插件实时同步；安装 SchoolTools.StpClassIslandPlugin 后自动显示">
+                                <ui:SettingsCard.HeaderIcon>
+                                    <ic:FluentIcon Icon="Calendar" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                </ui:SettingsCard.HeaderIcon>
+                                <TextBlock x:Name="ClassIslandStatusText"
+                                           MaxWidth="360"
+                                           Text="未连接 ClassIsland"
+                                           TextWrapping="Wrap"
+                                           TextAlignment="Right"
+                                           Foreground="{DynamicResource ToolbarForegroundBrush}"/>
+                            </ui:SettingsCard>
                         </ikw:SimpleStackPanel>
                     </ScrollViewer>
                 </Grid>
@@ -373,6 +395,18 @@
                                     <ic:FluentIcon Icon="PanelBottom" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
                                 </ui:SettingsExpander.HeaderIcon>
                                 <ui:SettingsExpander.Items>
+                            <ui:SettingsCard Header="外形" Description="STP 为默认外形；ICCCE 为胶囊圆角、随主题色统一调色且浮动栏始终居中">
+                                <ui:SettingsCard.HeaderIcon>
+                                    <ic:FluentIcon Icon="Design" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                </ui:SettingsCard.HeaderIcon>
+                                <ComboBox x:Name="ComboBoxFloatingBarStyle"
+                                          HorizontalAlignment="Right"
+                                          SelectionChanged="ComboBoxFloatingBarStyle_SelectionChanged">
+                                    <ComboBoxItem Content="STP（默认）"/>
+                                    <ComboBoxItem Content="ICCCE"/>
+                                </ComboBox>
+                            </ui:SettingsCard>
+
                             <ui:SettingsCard Header="显示文字注释">
                                 <ui:SettingsCard.HeaderIcon>
                                     <ic:FluentIcon Icon="SlideText" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>

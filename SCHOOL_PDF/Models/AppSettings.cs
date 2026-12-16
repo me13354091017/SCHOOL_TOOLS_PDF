@@ -175,6 +175,14 @@ public class AppSettings
     [JsonPropertyName("viewboxFloatingBarRightMargin")]
     public double FloatingBarRightMargin { get; set; } = 16;
 
+    /// <summary>PDF 墨迹栏外形：0=STP（默认），1=ICCCE（胶囊圆角、随主题色统一调色、始终水平居中）。</summary>
+    [JsonPropertyName("floatingBarStyle")]
+    public int FloatingBarStyle { get; set; } = 0;
+
+    /// <summary>ClassIsland 联动：下课后自动保存墨迹到原 PDF 并在保存后关闭应用。</summary>
+    [JsonPropertyName("classIslandAutoSaveClose")]
+    public bool ClassIslandAutoSaveClose { get; set; } = true;
+
     /// <summary>PDF 墨迹栏显示背景色（抄 ICA isColorfulViewboxFloatingBar，渐变画刷）。</summary>
     [JsonPropertyName("isColorfulViewboxFloatingBar")]
     public bool IsColorfulViewboxFloatingBar { get; set; } = false;

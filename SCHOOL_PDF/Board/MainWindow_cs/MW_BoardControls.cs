@@ -25,6 +25,8 @@ namespace SchoolPdf.Board
         public Action<int>? BoardSlotInserted;
         /// <summary>画板删页：删除 removed 行并将后续行整体 -1（D9；末尾删除由关闭时 TrimBoardSlots 兜底）。</summary>
         public Action<int>? BoardSlotDeleted;
+        /// <summary>画板「删除全部页」：清空持久化里的全部画板槽位。</summary>
+        public Action? BoardSlotsCleared;
 
         /// <summary>把当前槽位的当前画布立即写入持久化（currentMode!=1 时 no-op）。去抖 tick / 关闭 flush 调用。</summary>
         public void PersistCurrentSlot()
@@ -210,6 +212,11 @@ namespace SchoolPdf.Board
             RestoreStrokes();
             UpdateIndexInfoDisplay();
         }
+
+        /// <summary>自动化：上一页 / 下一页 / 加页。</summary>
+        public void AutomationPrevPage() => BtnWhiteBoardSwitchPrevious_Click(this, EventArgs.Empty);
+        public void AutomationNextPage() => BtnWhiteBoardSwitchNext_Click(this, EventArgs.Empty);
+        public void AutomationAddPage() => BtnWhiteBoardAdd_Click(this, EventArgs.Empty);
 
         private void UpdateIndexInfoDisplay()
         {

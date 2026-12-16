@@ -98,6 +98,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
                 FloatBarTextChanged?.Invoke(vm.Settings.IsEnableDisPlayFloatBarText);
                 // 启动恢复：主题选择与两条墨迹栏缩放/透明度滑块（滑块值 = 设置 ×100；边距滑块由绑定自动同步）。
                 ComboBoxTheme.SelectedIndex = Math.Clamp(vm.Settings.Theme, 0, 2);
+                ComboBoxFloatingBarStyle.SelectedIndex = Math.Clamp(vm.Settings.FloatingBarStyle, 0, 1);
                 FloatingBarScaleSlider.Value = vm.Settings.FloatingBarScale * 100;
                 BlackboardScaleSlider.Value = vm.Settings.BlackboardBarScale * 100;
                 FloatingBarOpacitySlider.Value = vm.Settings.FloatingBarOpacity * 100;
@@ -139,6 +140,13 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         };
     }
 
+    /// <summary>刷新 ClassIsland 联动状态卡片（课表/时间由本地 127.0.0.1:17890 桥推送）。</summary>
+    public void RefreshClassIslandStatus()
+    {
+        var svc = Services.ClassIslandBridgeService.Current;
+        ClassIslandStatusText.Text = svc?.BuildStatusText() ?? "未连接 ClassIsland";
+    }
+
     /// <summary>点击强调按钮 → Carrot 取色窗口，确定后应用强调色 + 存盘。</summary>
     private void AccentColorChevron_Click(object sender, RoutedEventArgs e)
     {
@@ -157,6 +165,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         var c = dialog.PickedColor;
         vm.Settings.AccentColor = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
         ThemeService.ApplyAccent(vm.Settings.AccentColor);
+        BarLayoutChanged?.Invoke();   // ICCCE 外形跟随主题色重刷背景/选中色
         SettingsService.Save(vm.Settings);
     }
 
@@ -559,6 +568,25 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     }
 
     // ────────── PDF 墨迹栏 / 黑板墨迹栏布局（缩放/边距/背景色；任何变更 → 存盘 + 通知 MainWindow 应用）──────────
+
+    private void ComboBoxFloatingBarStyle_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Vm is not { } vm)
+            return;
+        int idx = Math.Clamp(ComboBoxFloatingBarStyle.SelectedIndex, 0, 1);
+        if (vm.Settings.FloatingBarStyle == idx)
+            return;
+        vm.Settings.FloatingBarStyle = idx;
+        BarLayoutChanged?.Invoke();
+        SettingsService.Save(vm.Settings);
+    }
+
+    private void ClassIslandAutoSaveCloseToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm)
+            return;
+        SettingsService.Save(vm.Settings);
+    }
 
     private void FloatingBarScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {

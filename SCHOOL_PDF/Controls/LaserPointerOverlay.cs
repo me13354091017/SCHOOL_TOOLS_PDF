@@ -79,10 +79,9 @@ public sealed class LaserPointerOverlay : FrameworkElement
 
         RebuildBrushes();
 
-        // 用渲染帧驱动（跟屏幕刷新同拍，比固定 20ms 定时器更跟手，空闲时不占帧）
-        CompositionTarget.Rendering += OnRendering;
+        // 用渲染帧驱动（跟屏幕刷新同拍，比固定 20ms 定时器更跟手）；
+        // 仅在激光激活/有轨迹时挂帧回调与定时器，空闲时完全解绑，避免常驻 60Hz 回调占用 CPU。
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Start();   // 兜底：极端情况下 Rendering 不触发时把过期轨迹清掉
         _timer.Tick += (_, _) => { if (_active) InvalidateVisual(); };
         _hoverIdleTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(700) };
         _hoverIdleTimer.Tick += (_, _) =>
@@ -188,6 +187,34 @@ public sealed class LaserPointerOverlay : FrameworkElement
 
     private static double NowSeconds() => Environment.TickCount64 / 1000.0;
 
+    private bool _frameLoopHooked;
+
+    /// <summary>按需挂/卸 CompositionTarget.Rendering 与兜底定时器：空闲时零帧回调。</summary>
+    private void EnsureFrameLoop(bool on)
+    {
+        on = on && _active;
+        if (on == _frameLoopHooked)
+            return;
+        _frameLoopHooked = on;
+        if (on)
+        {
+            _lastFrameSeconds = -1;
+            CompositionTarget.Rendering -= OnRendering;
+            CompositionTarget.Rendering += OnRendering;
+            _timer.Start();
+        }
+        else
+        {
+            CompositionTarget.Rendering -= OnRendering;
+            _timer.Stop();
+        }
+    }
+
+    private bool HasActiveVisuals()
+    {
+        return _active && (_hoverDirty || _hover.HasValue || _current != null || _trails.Count > 0 || _particles.Count > 0);
+    }
+
     /// <summary>激光模式开关（关时清空轨迹并停表）。</summary>
     public bool IsActive
     {
@@ -201,9 +228,11 @@ public sealed class LaserPointerOverlay : FrameworkElement
             {
                 _hover = null;
                 Clear();
+                EnsureFrameLoop(false);
             }
             else
             {
+                EnsureFrameLoop(true);
                 InvalidateVisual();
             }
         }
@@ -219,6 +248,7 @@ public sealed class LaserPointerOverlay : FrameworkElement
             return;   // 位置没动不重绘（静止光点不占帧）
         _hover = point;
         _hoverDirty = true;
+        EnsureFrameLoop(true);
         if (point.HasValue)
         {
             _hoverIdleTimer.Stop();
@@ -240,6 +270,7 @@ public sealed class LaserPointerOverlay : FrameworkElement
         _trails.Add(trail);
         _current = trail;
         _emitCarry = 0;
+        EnsureFrameLoop(true);
         InvalidateVisual();
     }
 
@@ -409,6 +440,8 @@ public sealed class LaserPointerOverlay : FrameworkElement
             _hoverDirty = false;
             InvalidateVisual();
         }
+        if (!HasActiveVisuals())
+            EnsureFrameLoop(false);   // 轨迹/粒子/悬停光点全部结束：立即卸掉帧回调与定时器
     }
 
     /// <summary>推进粒子并回收过期项；返回"是否还有活着的粒子"。</summary>
