@@ -23,6 +23,9 @@
         <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
         <conv:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibility"/>
         <conv:BoolToBitmapScalingModeConverter x:Key="ZoomScalingMode"/>
+        <!-- 移动（滚动/缩放）期间的降清晰度缓存：整页按 0.5 倍渲染成位图缓存参与合成，
+             移动时省掉每帧高质量重采样；静止后撤掉缓存自动恢复矢量级高清。 -->
+        <BitmapCache x:Key="MotionDraftBitmapCache" RenderAtScale="0.5" SnapsToDevicePixels="True"/>
 
         <!-- 轻量图标按钮：Fluent 图标 + 透明圆角悬停，非正经 Fluent 按钮。
              FontSize 作为图标继承兜底（FluentIcon 为 TextBlock 子类，显式 FontSize 必然生效）。 -->
@@ -608,6 +611,16 @@
                                              位图尺寸即槽位尺寸，不会再被裁掉两头。
                                              墨迹层保持未旋转坐标系，用 RotateTransform 仅做显示旋转（内容尺寸旋转后的包围盒 = 槽位尺寸） -->
                                         <Grid Width="{Binding Width}" Height="{Binding Height}">
+                                            <Grid.Style>
+                                                <Style TargetType="Grid">
+                                                    <Style.Triggers>
+                                                        <!-- 滚动/缩放进行中：挂低分辨率缓存降清晰度换帧率；静止后撤掉恢复高清 -->
+                                                        <DataTrigger Binding="{Binding IsMotionDraft}" Value="True">
+                                                            <Setter Property="CacheMode" Value="{StaticResource MotionDraftBitmapCache}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Grid.Style>
                                             <Image Source="{Binding Image}"
                                                    Width="{Binding Width}"
                                                    Height="{Binding Height}"

@@ -1,14 +1,20 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Ink;
+using System.Windows.Input;
 using Microsoft.Win32;
+using SchoolPdf.Board.Helpers;
+using SchoolPdf.Models;
 using SchoolPdf.Services;
 
 namespace SchoolPdf.Board
 {
     /// <summary>画板右下角三按钮（对齐希沃白板）：保存 / 打开文件 / 窗口化。
-    /// 保存把当前白板页写成 UInk 1.1（.uink，外部 Inkeys 可直接打开），打开文件只做一件事——把图片（格式不限）插到黑板上（同步 ICA 的「插入图片到黑板」）。</summary>
+    /// 保存把当前白板页写成 UInk 1.1（.uink，外部 Inkeys 可直接打开）。
+    /// 打开文件默认打开 .uink 墨迹（多页整份载入画板页签），也兼容把图片（格式不限）插到黑板上。</summary>
     public partial class BoardView
     {
         private bool _boardWindowed;
@@ -78,28 +84,141 @@ namespace SchoolPdf.Board
             }
         }
 
-        /// <summary>打开文件：只插入图片到黑板（png/jpg/bmp/gif/tiff/webp 等格式不限，解码不了的文件会提示）。</summary>
+        /// <summary>打开文件：默认打开 .uink 墨迹到画板（多页铺成画板页签），选图片则插入黑板。</summary>
         private void BtnBoardOpenFile_Click(object sender, RoutedEventArgs e)
         {
             try
             {
                 var dialog = new OpenFileDialog
                 {
-                    Title = "插入图片到黑板",
-                    Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.ico;*.webp;*.heic)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.ico;*.webp;*.heic|所有文件 (*.*)|*.*",
+                    Title = "打开 UInk 墨迹或插入图片到黑板",
+                    Filter = "UInk 墨迹 (*.uink)|*.uink|图片文件 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.ico;*.webp;*.heic)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.ico;*.webp;*.heic|所有文件 (*.*)|*.*",
+                    FilterIndex = 1,
                     CheckFileExists = true
                 };
                 if (dialog.ShowDialog() != true)
                     return;
-                if (InsertImageIntoBoard(dialog.FileName))
-                    ShowNotificationAsync($"已插入图片 {Path.GetFileName(dialog.FileName)}（按住可拖动）");
+                string path = dialog.FileName;
+                if (string.Equals(Path.GetExtension(path), ".uink", StringComparison.OrdinalIgnoreCase))
+                {
+                    LoadUInkIntoBoard(path);
+                    return;
+                }
+                if (InsertImageIntoBoard(path))
+                    ShowNotificationAsync($"已插入图片 {Path.GetFileName(path)}（按住可拖动）");
                 else
-                    ShowNotificationAsync("无法识别的图片格式：" + Path.GetFileName(dialog.FileName));
+                    ShowNotificationAsync("无法识别的图片格式：" + Path.GetFileName(path));
             }
             catch (Exception ex)
             {
-                ShowNotificationAsync("插入图片失败：" + ex.Message);
+                ShowNotificationAsync("打开文件失败：" + ex.Message);
             }
+        }
+
+        /// <summary>把 .uink（UInk 1.0/1.1）整份载入画板：每页成为一个白板页签（当前显示第 1 页），
+        /// 墨迹按“文件画布尺寸 → 当前画板尺寸”等比缩放；替换当前画板内容并立即写入持久化槽位。</summary>
+        private void LoadUInkIntoBoard(string path)
+        {
+            byte[] data;
+            try { data = File.ReadAllBytes(path); }
+            catch (Exception ex)
+            {
+                ShowNotificationAsync("读取失败：" + ex.Message);
+                return;
+            }
+            if (!UInkSerializer.TryInspect(data, out var info, out var inspectError))
+            {
+                ShowNotificationAsync("无法打开 UInk：" + inspectError);
+                return;
+            }
+
+            int pageCount = Math.Clamp(info.PageCount, 1, 99);
+            var models = new List<PageModel>(pageCount);
+            for (int i = 0; i < pageCount; i++)
+            {
+                models.Add(new PageModel
+                {
+                    PageIndex = i,
+                    ContentWidth = info.PageWidths.Count > i ? info.PageWidths[i] : info.Width,
+                    ContentHeight = info.PageHeights.Count > i ? info.PageHeights[i] : info.Height,
+                });
+            }
+            var result = UInkSerializer.Apply(data, models);
+            if (!result.Ok)
+            {
+                ShowNotificationAsync("无法打开 UInk：" + result.Error);
+                return;
+            }
+
+            double targetW = inkCanvas.ActualWidth > 1 ? inkCanvas.ActualWidth : info.Width;
+            double targetH = inkCanvas.ActualHeight > 1 ? inkCanvas.ActualHeight : info.Height;
+            var pageStrokes = new List<StrokeCollection>(pageCount);
+            int totalStrokes = 0;
+            for (int i = 0; i < pageCount; i++)
+            {
+                var model = models[i];
+                double sx = model.ContentWidth > 0 ? targetW / model.ContentWidth : 1.0;
+                double sy = model.ContentHeight > 0 ? targetH / model.ContentHeight : 1.0;
+                StrokeCollection strokes;
+                if (Math.Abs(sx - 1) < 0.001 && Math.Abs(sy - 1) < 0.001)
+                {
+                    strokes = new StrokeCollection();
+                    foreach (var stroke in model.Strokes)
+                        strokes.Add(stroke.Clone());
+                }
+                else
+                {
+                    strokes = ScaleBoardStrokes(model.Strokes, sx, sy);
+                }
+                totalStrokes += strokes.Count;
+                pageStrokes.Add(strokes);
+            }
+
+            // 替换整个画板：清当前画布（含插入图片/湿墨/时间笔锋）→ 每页一条历史 → 回放第 1 页
+            try
+            {
+                ClearStrokes(true);   // 清当前画布（含插入图片/湿墨/时间笔锋；空画布也安全）
+                Array.Clear(TimeMachineHistories);
+                timeMachine.ClearStrokeHistory();
+                for (int i = 0; i < pageStrokes.Count; i++)
+                {
+                    TimeMachineHistories[i + 1] = new[]
+                    {
+                        new TimeMachineHistory(pageStrokes[i], TimeMachineHistoryType.UserInput, false)
+                    };
+                }
+                WhiteboardTotalCount = pageStrokes.Count;
+                CurrentWhiteboardIndex = 1;
+                UpdateIndexInfoDisplay();
+                RestoreStrokes();
+                for (int i = 0; i < pageStrokes.Count; i++)
+                    PersistSink?.Invoke(i + 1, pageStrokes[i]);   // 立即落库（去抖等不了换页）
+                InkChanged?.Invoke();
+                ShowNotificationAsync($"已打开 {Path.GetFileName(path)}：{pageStrokes.Count} 页，{totalStrokes} 笔墨迹");
+                ConsoleLog.Write("画板打开", $"UInk 已载入画板: 页={pageStrokes.Count}, 笔画={totalStrokes}, 文件={path}");
+            }
+            catch (Exception ex)
+            {
+                App.Log("LoadUInkIntoBoard", ex);
+                ShowNotificationAsync("打开 UInk 失败：" + ex.Message);
+            }
+        }
+
+        /// <summary>UInk 墨迹跨尺寸缩放（点坐标按 sx/sy，笔宽按均值；与 MainViewModel.ScalePageStrokes 同规则）。</summary>
+        private static StrokeCollection ScaleBoardStrokes(StrokeCollection source, double sx, double sy)
+        {
+            var scaled = new StrokeCollection();
+            foreach (var stroke in source)
+            {
+                var da = stroke.DrawingAttributes.Clone();
+                da.Width = Math.Max(0.4, da.Width * (sx + sy) / 2);
+                da.Height = Math.Max(0.4, da.Height * (sx + sy) / 2);
+                var points = new StylusPointCollection(stroke.StylusPoints.Count);
+                foreach (var point in stroke.StylusPoints)
+                    points.Add(new StylusPoint(point.X * sx, point.Y * sy, point.PressureFactor));
+                scaled.Add(new Stroke(points, da));
+            }
+            return scaled;
         }
 
         /// <summary>窗口化专属布局（希沃板中板同款）：工具条浮到画板上方，左下只留 收起/窗口化/保存，

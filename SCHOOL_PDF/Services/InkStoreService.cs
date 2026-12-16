@@ -416,6 +416,31 @@ public sealed class InkStoreService : IDisposable
         }
     }
 
+    /// <summary>清掉侧车里全部 PDF 页墨迹（保留画板槽位与视图状态）：烘焙保存到 PDF 后调用，
+    /// 避免重开时把已写入 PDF 的旧矢量笔画又恢复一遍（双层叠墨 → 黑边/颜色发暗，且拖慢打开）。</summary>
+    public void ClearAllPageInk()
+    {
+        if (_closed)
+            return;
+        lock (_sync)
+        {
+            if (_pageSegments.Count == 0 && _pageIsfOnly.Count == 0)
+                return;
+            _pageSegments.Clear();
+            _pageIsfOnly.Clear();
+            MarkDirtyLocked();
+        }
+    }
+
+    /// <summary>抛弃一个尚未交给任何文档的库（打开流程竞态/失败时用）：停后台写入但不落盘、不覆盖磁盘上的现有侧车。</summary>
+    public void Discard()
+    {
+        if (_closed)
+            return;
+        _closed = true;
+        try { _cts.Cancel(); } catch { /* 已释放/已取消：忽略 */ }
+    }
+
     /// <summary>文档信息（页数/最大页尺寸）由打开流程回填：UInk 头里的画布尺寸与页数靠它。</summary>
     public void SetDocumentInfo(int pageCount, double maxWidth, double maxHeight)
     {

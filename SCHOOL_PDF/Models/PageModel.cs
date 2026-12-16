@@ -74,4 +74,14 @@ public sealed class PageModel : ViewModelBase
         get => _isBlockLoaded;
         set => SetField(ref _isBlockLoaded, value);
     }
+
+    private bool _isMotionDraft;
+
+    /// <summary>滚动/缩放手势进行中：XAML 据此给页面容器挂低分辨率 BitmapCache（模糊但快），
+    /// 静止后撤掉缓存恢复高清。只影响显示缓存，不动 Image 位图本身。</summary>
+    public bool IsMotionDraft
+    {
+        get => _isMotionDraft;
+        set => SetField(ref _isMotionDraft, value);
+    }
 }

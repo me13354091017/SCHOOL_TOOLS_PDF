@@ -86,6 +86,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<InkCanvas, BindingBase> _selfDrawBindings = new();
     // ══ 墨迹持久化：标脏 + 300ms 去抖（D2/D3/D4）══
     private readonly HashSet<int> _dirtyPdfPages = new();                 // 待写 PDF 页号（0-based）
+    private bool _suppressInkTracking;                                     // 烘焙保存清空内存墨迹期间：忽略 StrokesChanged 的标脏/簿记
     private bool _dirtyBoardInk;                                          // 画板画布待写
     private readonly Dictionary<Stroke, int> _strokePage = new();         // 笔画→页（点变换/属性改标脏用）
     private DispatcherTimer? _inkSaveTimer;
@@ -318,6 +319,8 @@ public partial class MainWindow : Window
         // 墨迹持久化接线（回调每次执行时现取 InkStore，库切换后自动指向新库，无需重挂）
         _viewModel.DocumentClosing += FlushInkStore;
         _viewModel.DocumentOpened += RestoreInkData;
+        _viewModel.DocumentBaked += ClearInkAfterBake;         // 烘焙进 PDF 后清内存墨迹（防重开叠墨/黑边）
+        _viewModel.BuildViewStateSnapshot = BuildViewState;     // 保存重开时保留画笔颜色/粗细/缩放位置等
         _viewModel.RequestRestoreScroll = (offset, page) =>
         {
             if (_pdfScrollViewer == null) return;
@@ -2764,6 +2767,8 @@ public partial class MainWindow : Window
     {
         if (sender is not StrokeCollection strokes)
             return;
+        if (_suppressInkTracking)
+            return;   // 烘焙保存清空内存墨迹：不标脏、不记账（随后整份重开）
         // 画布注册/跟踪可能因换文档 Reset、Loaded 早于 DataContext 而缺失：按集合反查所属画布补跟踪，
         // 否则这里早退 → 不标脏 → 既不进侧车库，也不参与保存盘点。
         if (!_trackedStrokePages.TryGetValue(strokes, out int changedPage))
@@ -3078,6 +3083,44 @@ public partial class MainWindow : Window
         if (store == null)
             return;
         store.SaveViewState(BuildViewState());
+    }
+
+    /// <summary>烘焙保存成功后（DocumentBaked 订阅）：墨迹已栅格化进 PDF 文件，清掉内存页模型里的旧矢量笔画
+    /// 与撤销历史/脏集合（画板槽位保留）。随后重开时只从 PDF 显示烘焙墨迹，侧车旧页墨迹由 VM 一并清空。</summary>
+    private void ClearInkAfterBake()
+    {
+        try
+        {
+            _inkSaveTimer?.Stop();
+            _thumbInkTimer?.Stop();
+            EnsurePageCanvasRegistry();
+            foreach (var canvas in EnumerateAllPageCanvases())
+                canvas.CommitPendingForSave();
+
+            bool prev = _suppressInkTracking;
+            _suppressInkTracking = true;
+            try
+            {
+                foreach (var page in _viewModel.Pages)
+                {
+                    if (page.Strokes.Count > 0)
+                        page.Strokes.Clear();
+                }
+                StrokeInitialHistory.Clear();
+                _strokePage.Clear();
+                _viewModel.InkTool.ClearHistory();
+            }
+            finally
+            {
+                _suppressInkTracking = prev;
+            }
+            _dirtyPdfPages.Clear();
+            _dirtyThumbPages.Clear();
+        }
+        catch (Exception ex)
+        {
+            App.Log("ClearInkAfterBake", ex);   // 清场失败不阻塞保存（重开仍会重建页模型）
+        }
     }
 
     /// <summary>关闭/切换文档兜底保存（DocumentClosing 订阅 + OnClosed 调用；InkStoreService.Dispose 有守卫，重入安全）。</summary>

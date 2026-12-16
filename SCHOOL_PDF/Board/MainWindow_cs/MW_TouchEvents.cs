@@ -52,9 +52,13 @@ namespace SchoolPdf.Board
 
         private void MainWindow_TouchDown(object sender, TouchEventArgs e)
         {
-            if (inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint
-                || inkCanvas.EditingMode == InkCanvasEditingMode.EraseByStroke
-                || inkCanvas.EditingMode == InkCanvasEditingMode.Select) return;
+            // 只有用户主动选中的橡皮/墨迹擦/选择才跳过书写分支；手掌擦除留下的 EraseByPoint
+            // 是 forceEraser=false 的临时态，若在这里早退，手指再落下永远回不到书写（整个画板写不了字）。
+            bool toolErase = forceEraser
+                             && (inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint
+                                 || inkCanvas.EditingMode == InkCanvasEditingMode.EraseByStroke);
+            if (toolErase || inkCanvas.EditingMode == InkCanvasEditingMode.Select)
+                return;
 
             if (!isHidingSubPanelsWhenInking)
             {
@@ -62,7 +66,8 @@ namespace SchoolPdf.Board
                 HideSubPanels(); // 书写时自动隐藏二级菜单
             }
 
-            double boundWidth = e.GetTouchPoint(null).Bounds.Width;
+            // 与单指模式 Main_Grid_TouchDown 同一套度量（四边红外 √(W×H)、特殊屏乘触摸倍数），不再直接读原始 Width
+            double boundWidth = PalmEraseMetrics.GetTouchBoundWidth(e);
 
             // 手掌擦除开关门控（仅书写模式）：关闭时大接触不再自动切面积擦，多指各自停墨
             if (Vm?.Settings.IsPalmEraseEnabled == true
@@ -98,6 +103,8 @@ namespace SchoolPdf.Board
 
         private async void MainWindow_StylusUp(object sender, StylusEventArgs e)
         {
+            bool wasPalmErase = TouchDownPointsList.TryGetValue(e.StylusDevice.Id, out var touchDownMode)
+                                && touchDownMode == InkCanvasEditingMode.EraseByPoint;
             try
             {
                 if (e.StylusDevice.TabletDevice.Type == TabletDeviceType.Stylus)
@@ -150,6 +157,17 @@ namespace SchoolPdf.Board
                 }
             }
             catch { }
+
+            // 手掌擦除抬起后把画布还给画笔（多触摸模式下 EditingModeChanged 会再压回 None 自绘态）；
+            // 不恢复的话 EraseByPoint 会一直挂到下一次点工具按钮，期间单指落笔全被当橡皮/被早退，写不了字。
+            if (wasPalmErase && !forceEraser && drawingShapeMode == 0
+                && !TouchDownPointsList.Values.Any(m => m == InkCanvasEditingMode.EraseByPoint)
+                && (inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint
+                    || inkCanvas.EditingMode == InkCanvasEditingMode.EraseByStroke))
+            {
+                inkCanvas.EditingMode = InkCanvasEditingMode.Ink;
+                ApplyEraserCursor();
+            }
         }
 
         private void MainWindow_StylusMove(object sender, StylusEventArgs e)
@@ -396,6 +414,15 @@ namespace SchoolPdf.Board
             }
             dec.Remove(e.TouchDevice.Id);
             inkCanvas.Opacity = 1;
+            // 手掌擦除临时态（forceEraser=false 但画布被切到 EraseByPoint）在全部手指抬起后还原成画笔：
+            // 不还原的话下一根手指落下时画布还是橡皮态，单指书写直接失效（多触摸模式经 EditingModeChanged 再压回 None）。
+            if (dec.Count == 0 && !forceEraser && drawingShapeMode == 0
+                && (inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint
+                    || inkCanvas.EditingMode == InkCanvasEditingMode.EraseByStroke))
+            {
+                inkCanvas.EditingMode = InkCanvasEditingMode.Ink;
+                ApplyEraserCursor();
+            }
             if (dec.Count == 0 && _eraseGestureBatchGuard)
             {
                 _eraseGestureBatchGuard = false;

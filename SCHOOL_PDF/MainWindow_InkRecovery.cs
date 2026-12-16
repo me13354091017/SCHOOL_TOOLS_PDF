@@ -97,7 +97,10 @@ public partial class MainWindow
             cleaned = true;
         }
 
-        if (!cleaned && !_inkGestureSuppressed)
+        // 注意：只有「真的检出丢失抬指（cleaned）」才自愈。正常第二指落下开启双指手势时，
+        // PdfView_PreviewTouchDown 已先一步把 _inkGestureSuppressed 置真（停墨让位），
+        // 若在这里因为 _inkGestureSuppressed 为真就清空触点并恢复，会把刚成形的双指手势打回单指 → 手势整段失效。
+        if (!cleaned)
             return;
 
         // 先把计数清零交给 RestoreSuppressedInk（它要求 count == 0 才动手），再把当前这一指重新挂上
@@ -121,6 +124,10 @@ public partial class MainWindow
 
     private void InkRecovery_PreviewStylusDown(object? sender, StylusDownEventArgs e)
     {
+        // 手指在 InkCanvas 上会被 WPF 提升为 Touch 型 Stylus 设备并派发 StylusDown：
+        // 它不是真笔，落指时同样不该自愈（否则第二指落下开启双指手势的瞬间就被清场，手势失效）。
+        if (e.StylusDevice?.TabletDevice?.Type == TabletDeviceType.Touch)
+            return;
         if (!_inkGestureSuppressed)
             return;
         // 笔落下 = 此刻用户是在写字而不是做双指手势：上一轮手势的收尾一定丢了

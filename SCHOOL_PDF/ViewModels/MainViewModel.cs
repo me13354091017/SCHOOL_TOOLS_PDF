@@ -240,6 +240,24 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>当前文档的墨迹库（仅 UI 线程读写；打开后台块返回后赋值，关闭时随 DocumentClosing 置 null）。</summary>
     public InkStoreService? InkStore { get; set; }
 
+    /// <summary>文档打开代际：每次打开/回主页自增；后台侧车晚到时按它校验，换文档后丢弃不串数据。</summary>
+    private int _openGeneration;
+
+    /// <summary>最近一次打开流程的“墨迹/侧车恢复”任务（首屏 PDF 先显示，侧车在后台继续恢复）。</summary>
+    private Task _sidecarRestoreTask = Task.CompletedTask;
+    internal Task SidecarRestoreTask => _sidecarRestoreTask;
+
+    /// <summary>保存到原 PDF 后重开时要原样保留的菜单/显示状态（颜色、粗细、页签、缩放、滚动位置……）。</summary>
+    private Dictionary<string, string>? _preserveViewStateOnNextOpen;
+
+    /// <summary>由 MainWindow 注入：取当前 view_state 全量表（保存重开时保留画笔颜色等状态用；须 UI 线程调用）。</summary>
+    public Func<Dictionary<string, string>>? BuildViewStateSnapshot { get; set; }
+
+    /// <summary>批注已烘焙进 PDF 文件（此时页模型/侧车里的旧矢量墨迹应清掉，重开只显示烘焙结果）。</summary>
+    public event Action? DocumentBaked;
+
+    private static readonly Dictionary<string, string> EmptyViewState = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>文档即将关闭/切换（GoHome 最开头与 OpenPdf 选定新文件后触发）：订阅方 flush 旧库。</summary>
     public event Action? DocumentClosing;
 
@@ -277,7 +295,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         set
         {
             if (SetField(ref _isZooming, value))
+            {
                 OnPropertyChanged(nameof(IsInteracting));
+                UpdateMotionDraft();
+            }
         }
     }
 
@@ -289,12 +310,27 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         private set
         {
             if (SetField(ref _isScrolling, value))
+            {
                 OnPropertyChanged(nameof(IsInteracting));
+                UpdateMotionDraft();
+            }
         }
     }
 
     /// <summary>缩放或滚动任一进行中：XAML 据此在 HighQuality / Linear 之间切换位图重采样质量。</summary>
     public bool IsInteracting => _isZooming || _isScrolling;
+
+    /// <summary>移动期间降低显示清晰度：把各页 IsMotionDraft 与 IsInteracting 同步，
+    /// XAML 据此挂/撤低分辨率 BitmapCache（移动时模糊但流畅，静止后恢复高清）。</summary>
+    private void UpdateMotionDraft()
+    {
+        bool draft = IsInteracting;
+        for (int i = 0; i < Pages.Count; i++)
+        {
+            if (Pages[i].IsMotionDraft != draft)
+                Pages[i].IsMotionDraft = draft;
+        }
+    }
 
     /// <summary>滚动活动打点：每次真实位移刷新 260ms 空闲计时，停下即恢复高质量重采样。</summary>
     private void MarkScrollActivity()
@@ -595,6 +631,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
 
             await Task.Run(() => _pdf.SaveDocumentWithInk(overlays));
+
+            // 烘焙已写入 PDF：墨迹成了 PDF 页面内容，必须清掉内存笔迹与侧车里的旧页墨迹，
+            // 否则重开时 PDF 烘焙层 + 侧车旧矢量笔画叠成双层（黑边/颜色发暗），还拖慢打开。
+            // 保存前的菜单/显示状态（画笔颜色、粗细、页签、缩放位置等）快照保留给紧接着的重开。
+            var keepState = BuildViewStateSnapshot?.Invoke();
+            DocumentBaked?.Invoke();
+            InkStore?.ClearAllPageInk();
+            _preserveViewStateOnNextOpen = keepState;
             await OpenPdfFile(path, password);
             if (!HasPdf || _pdf.PageCount == 0)
                 throw new InvalidOperationException("批注已写入文件，但重新载入 PDF 失败。");
@@ -720,6 +764,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         string? inkStorePath = null)
     {
         IsOpeningPdf = true;   // 先显示加载页（不透明全屏，同时天然阻断再次点击）
+        int generation = ++_openGeneration;
+        // 保存后重开：本次打开沿用保存前的菜单/显示状态（不消费就作废，仅对紧接着的这一次打开有效）
+        var keepState = _preserveViewStateOnNextOpen;
+        _preserveViewStateOnNextOpen = null;
+        IReadOnlyDictionary<string, string> initialViewState = keepState ?? EmptyViewState;
+        Task<InkStoreService?>? storeTask = null;
         try
         {
             ConsoleLog.Write("PDF打开", $"开始: {path}");
@@ -738,113 +788,240 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             _prefetchPages = _isBigDocument ? PagePrefetchPagesBigFile : PagePrefetchPages;
             bool autoSave = Settings.IsAutoSaveInk;   // 关闭"自动保存"= 完全停用：不建库不恢复（E1）
 
-            // 后台：打开文档 + 页面/缩略图尺寸循环（均持 PdfiumLock，线程安全）
-            // + 墨迹侧车 .uink（算文件内容哈希、定位/迁移、读三份数据——均非 UI 线程）
-            var sizes = await Task.Run(() =>
+            // 侧车（算内容哈希、定位/迁移、整份解析）与 PDF 打开互不相干：先在后台开起来，
+            // 但不等待它——阶段一只等 PDF 本体，墨迹与菜单记忆随后由阶段二恢复。
+            if (autoSave)
+            {
+                string storePath = inkStorePath ?? path;
+                storeTask = Task.Run(() => InkStoreService.TryOpen(storePath));
+            }
+            else
+            {
+                ConsoleLog.Write("PDF打开", "墨迹恢复: 自动保存关闭，跳过哈希验证");
+            }
+
+            // 阶段一：背景打开 PDF 并一次持锁取完页面/缩略图尺寸（只等 PDF，不等侧车）
+            var (pageSizes, thumbSizes) = await Task.Run(() =>
             {
                 _pdf.OpenDocument(path, password);
-                // 侧车是磁盘读写的活（哈希 + 整份 .uink 解析），与 PDFium 取尺寸互不相干：先甩出去并行跑，
-                // 几百页文档 + 大侧车时这一截能省掉上百毫秒（原实现是串着等）。
-                var storeTask = Task.Run(() => autoSave ? InkStoreService.TryOpen(inkStorePath ?? path) : null);
-
-                // 一次持锁走完所有页：原实现每页各拿一次 PdfiumLock、且分两圈算两种宽度，
-                // 几百页的课件光锁开销就上千次。现在锁内一次循环同时算页面与缩略图槽位。
-                var (pageSizes, thumbSizes) = _pdf.GetPageSizes(targetWidth, ThumbnailWidth);
-
-                var store = storeTask.GetAwaiter().GetResult();
-                if (!autoSave)
-                    ConsoleLog.Write("PDF打开", "墨迹恢复: 自动保存关闭，跳过哈希验证");
-                var pageInks = store?.LoadPages() ?? new Dictionary<int, byte[]>();
-                var boardSlots = store?.LoadBoardSlots() ?? new Dictionary<int, byte[]>();
-                var viewState = store?.LoadViewState() ?? new Dictionary<string, string>();
-                // 逐页旋转态：键 pdf_rot_{0-based页索引}（忽略旧版全局 pdf_rotation）
-                var pageRotations = new Dictionary<int, int>();
-                foreach (var (key, value) in viewState)
-                {
-                    if (!key.StartsWith("pdf_rot_", StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    if (!int.TryParse(key["pdf_rot_".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var index))
-                        continue;
-                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var deg))
-                        continue;
-                    int rotation = NormalizeRotation(deg);
-                    if (index >= 0 && rotation != 0)
-                        pageRotations[index] = rotation;
-                }
-                return (pageSizes, thumbSizes, pageRotations, store, pageInks, boardSlots, viewState);
+                return _pdf.GetPageSizes(targetWidth, ThumbnailWidth);
             });
 
-            // 回 UI 线程：建集合 + 后续懒加载（InkStore 只在 UI 线程赋值/读取）
-            InkStore = sizes.store;
-            ApplyDocumentMenuState(sizes.viewState);   // 菜单记忆回读（先复位代码默认，再按键覆盖）
+            // 回 UI 线程：先把 PDF 页面建出来显示（菜单先按保留/默认状态，侧车到达后再覆盖）
+            ApplyDocumentMenuState(initialViewState);
             PdfName = displayName ?? Path.GetFileNameWithoutExtension(path);
             HasPdf = true;
             _pageRotations.Clear();   // 旋转态必须先于 ReloadPages 生效（槽位尺寸按各页旋转角交换）
-            foreach (var (index, rotation) in sizes.pageRotations)
+            foreach (var (index, rotation) in ParsePageRotations(initialViewState))
                 _pageRotations[index] = rotation;
-            await ReloadPages(sizes.pageSizes, sizes.thumbSizes);
+            await ReloadPages(pageSizes, thumbSizes);
 
-            // 侧车头的画布尺寸/页数要跟文档对齐（新库第一次写时是全零，靠这里补齐；
-            // 文档换页数也靠这里修正，避免外部 UInk 读取器按旧页数截断）
-            if (sizes.store != null && sizes.pageSizes.Length > 0)
-            {
-                int maxW = 1, maxH = 1;
-                foreach (var size in sizes.pageSizes)
-                {
-                    maxW = Math.Max(maxW, size.Width);
-                    maxH = Math.Max(maxH, size.Height);
-                }
-                sizes.store.SetDocumentInfo(sizes.pageSizes.Length, maxW, maxH);
-            }
-
-            // 恢复墨迹（订阅方分帧执行：PDF 页墨迹 + 画板槽位/页签；无侧车时以空数据触发，把画板重置为 1/1 防上一文档残留）
-            if (DocumentOpened != null)
-                await DocumentOpened(new InkRestoreData(sizes.store, sizes.pageInks,
-                    sizes.boardSlots, sizes.viewState));
-
-            // 恢复显示位置：先缩放（clamp 自带），再 Loaded 时机恢复滚动（布局未跑时 offset 无效，交回退页码）
-            if (sizes.viewState.TryGetValue("pdf_zoom", out var zoomStr)
+            // 显示位置：保存重开用保存前的位置；普通打开先用默认（1.0 / 第 1 页），侧车到达后再恢复
+            bool viewAppliedInPhase1 = initialViewState.Count > 0;
+            if (initialViewState.TryGetValue("pdf_zoom", out var zoomStr)
                 && double.TryParse(zoomStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var zoom))
                 ZoomLevel = zoom;
             else
                 ZoomLevel = 1.0;   // 无墨迹文档：缩放复位，防止继承上一个 PDF 的缩放
+
             _ = Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
-                if (!HasPdf)
+                if (generation != _openGeneration || !HasPdf)
                 {
                     IsOpeningPdf = false;   // 文档已不在：直接撤加载页，不留死等
                     return;
                 }
-                double offset = 0;
-                bool hasOffset = sizes.viewState.TryGetValue("pdf_offset", out var offStr)
-                                 && double.TryParse(offStr, NumberStyles.Float, CultureInfo.InvariantCulture, out offset);
-                int page = 1;
-                if (sizes.viewState.TryGetValue("pdf_page", out var pageStr))
-                    int.TryParse(pageStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out page);
-                if (hasOffset && RequestRestoreScroll != null)
-                    RequestRestoreScroll(offset, Math.Max(1, page));
-                else
-                    GoToPage(Math.Max(1, page));   // 无墨迹文档：滚动复位到页顶，防止继承上一个 PDF 的滚动位置
-
-                // 位置恢复后再等首屏可见页位图就位，才撤加载页（成功路径唯一出口；含超时兜底）
+                RestoreScrollFromViewState(initialViewState);
+                // 首屏可见页位图就位即撤加载页（不等墨迹/侧车）；含超时兜底
                 stopwatch.Stop();
                 ConsoleLog.Write("PDF打开",
-                    $"打开成功: 页数={_pdf.PageCount}, 恢复墨迹页={sizes.pageInks.Count}, 画板槽={sizes.boardSlots.Count}, 耗时={stopwatch.ElapsedMilliseconds}ms");
+                    $"PDF 首屏就绪: 页数={_pdf.PageCount}, 耗时={stopwatch.ElapsedMilliseconds}ms（墨迹后台继续恢复）");
                 BeginOpenPreload();
             }));
+
+            // 阶段二：侧车到达后恢复菜单记忆 / 旋转 / 缩放滚动位置 / 画板槽位 / 页墨迹（不阻塞首屏）
+            var restoreTask = ContinueOpenSidecarAsync(generation, storeTask, pageSizes, initialViewState, viewAppliedInPhase1);
+            _sidecarRestoreTask = restoreTask;
+            await restoreTask;
         }
         catch (PdfRenderService.PasswordRequiredException)
         {
+            DiscardPendingStore(storeTask);
             ConsoleLog.Write("PDF打开", "需要密码");
             await ShowPasswordDialog(path);   // 加载页保持打开，密码框盖在其上；撤页在弹窗放弃出口做
         }
         catch (Exception ex)
         {
+            DiscardPendingStore(storeTask);
             IsOpeningPdf = false;   // 失败路径撤加载页（成功路径由首屏就绪轮询撤），再弹错误框
             ConsoleLog.Write("PDF打开", $"打开失败: {ex}");
             App.Log("OpenPdfFile", ex);
             await ShowOpenFailedDialog(path, ex.Message);   // iuwm 弹窗替代系统 MessageBox
         }
+    }
+
+    /// <summary>阶段二：等侧车就绪后恢复菜单状态、逐页旋转、缩放/滚动位置、画板与页墨迹。
+    /// 若期间已切换文档/回主页（代际不符）则丢弃侧车，不碰当前界面。</summary>
+    private async Task ContinueOpenSidecarAsync(int generation, Task<InkStoreService?>? storeTask,
+        PageSize[] pageSizes, IReadOnlyDictionary<string, string> initialViewState, bool viewAppliedInPhase1)
+    {
+        InkStoreService? store = null;
+        try
+        {
+            if (storeTask != null)
+                store = await storeTask;
+        }
+        catch (Exception ex)
+        {
+            App.Log("OpenPdfFile.Sidecar", ex);
+        }
+        if (generation != _openGeneration || !HasPdf)
+        {
+            store?.Discard();
+            return;
+        }
+
+        InkStore = store;   // InkStore 只在 UI 线程赋值/读取
+
+        // 侧车头的画布尺寸/页数要跟文档对齐（新库第一次写时是全零，靠这里补齐；
+        // 文档换页数也靠这里修正，避免外部 UInk 读取器按旧页数截断）
+        if (store != null && pageSizes.Length > 0)
+        {
+            int maxW = 1, maxH = 1;
+            foreach (var size in pageSizes)
+            {
+                maxW = Math.Max(maxW, size.Width);
+                maxH = Math.Max(maxH, size.Height);
+            }
+            store.SetDocumentInfo(pageSizes.Length, maxW, maxH);
+        }
+
+        var pageInks = store?.LoadPages() ?? new Dictionary<int, byte[]>();
+        var boardSlots = store?.LoadBoardSlots() ?? new Dictionary<int, byte[]>();
+        var viewState = store?.LoadViewState() ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        // 保存后重开：以保存前抓的状态为准（画笔颜色/粗细/页签等不被侧车旧值改回去）
+        if (initialViewState.Count > 0)
+        {
+            var merged = new Dictionary<string, string>(viewState, StringComparer.OrdinalIgnoreCase);
+            foreach (var (k, v) in initialViewState)
+                merged[k] = v;
+            viewState = merged;
+        }
+
+        ApplyDocumentMenuState(viewState);   // 菜单记忆回读（先复位代码默认，再按键覆盖）
+        ApplyRestoredPageRotations(ParsePageRotations(viewState));
+
+        if (!viewAppliedInPhase1)
+        {
+            if (viewState.TryGetValue("pdf_zoom", out var zoomStr)
+                && double.TryParse(zoomStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var zoom))
+                ZoomLevel = zoom;
+            else
+                ZoomLevel = 1.0;
+            _ = Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (generation != _openGeneration || !HasPdf)
+                    return;
+                RestoreScrollFromViewState(viewState);
+            }));
+        }
+
+        // 恢复墨迹（订阅方分帧执行：PDF 页墨迹 + 画板槽位/页签；无侧车时以空数据触发，把画板重置为 1/1 防上一文档残留）
+        if (DocumentOpened != null)
+            await DocumentOpened(new InkRestoreData(store, pageInks, boardSlots, viewState));
+
+        if (generation == _openGeneration)
+            ConsoleLog.Write("PDF打开",
+                $"墨迹恢复完成: 页数={_pdf.PageCount}, 恢复墨迹页={pageInks.Count}, 画板槽={boardSlots.Count}, 视图键={viewState.Count}");
+    }
+
+    /// <summary>按 view_state 恢复缩放后的滚动位置（无偏移记录时回退到记录页码的页顶）。</summary>
+    private void RestoreScrollFromViewState(IReadOnlyDictionary<string, string> viewState)
+    {
+        double offset = 0;
+        bool hasOffset = viewState.TryGetValue("pdf_offset", out var offStr)
+                         && double.TryParse(offStr, NumberStyles.Float, CultureInfo.InvariantCulture, out offset);
+        int page = 1;
+        if (viewState.TryGetValue("pdf_page", out var pageStr))
+            int.TryParse(pageStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out page);
+        if (hasOffset && RequestRestoreScroll != null)
+            RequestRestoreScroll(offset, Math.Max(1, page));
+        else
+            GoToPage(Math.Max(1, page));   // 无墨迹文档：滚动复位到页顶，防止继承上一个 PDF 的滚动位置
+    }
+
+    /// <summary>解析 view_state 里的逐页旋转键 pdf_rot_{0-based页索引}（忽略旧版全局 pdf_rotation）。</summary>
+    private static Dictionary<int, int> ParsePageRotations(IReadOnlyDictionary<string, string> viewState)
+    {
+        var pageRotations = new Dictionary<int, int>();
+        foreach (var (key, value) in viewState)
+        {
+            if (!key.StartsWith("pdf_rot_", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!int.TryParse(key["pdf_rot_".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var index))
+                continue;
+            if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var deg))
+                continue;
+            int rotation = NormalizeRotation(deg);
+            if (index >= 0 && rotation != 0)
+                pageRotations[index] = rotation;
+        }
+        return pageRotations;
+    }
+
+    /// <summary>侧车到达后补做逐页旋转（首屏显示时还没有 view_state，页面先按未旋转建出来）：
+    /// 位图按新方向重渲染，槽位/缩略图/滚动前缀和同步刷新。</summary>
+    private void ApplyRestoredPageRotations(IReadOnlyDictionary<int, int> rotations)
+    {
+        if (!HasPdf || Pages.Count == 0)
+            return;
+        bool changed = false;
+        for (int i = 0; i < Pages.Count; i++)
+        {
+            int next = rotations.TryGetValue(i, out var deg) ? NormalizeRotation(deg) : 0;
+            var page = Pages[i];
+            bool thumbDiffers = i < Thumbnails.Count && Thumbnails[i].Rotation != next;
+            if (page.Rotation == next && !thumbDiffers)
+                continue;
+            if (page.Rotation != next)
+            {
+                page.Rotation = next;
+                ApplyPageRotation(page, next);
+                page.Image = null;   // 方向变了：按新旋转角重新渲染
+            }
+            if (next == 0)
+                _pageRotations.Remove(i);
+            else
+                _pageRotations[i] = next;
+            if (i < Thumbnails.Count)
+            {
+                var thumb = Thumbnails[i];
+                ApplyThumbnailRotation(thumb, next);
+                thumb.Image = null;
+                thumb.IsLoading = false;
+            }
+            changed = true;
+        }
+        if (!changed)
+            return;
+        RebuildPageTopDips();
+        RebuildThumbTopDips();
+        _thumbLoadedStartIndex = _thumbLoadedEndIndex = -1;   // 缩略图槽位尺寸变了：强制重载
+        if (_lastViewportHeight > 0)
+            UpdateVisiblePages(_lastVerticalOffset, _lastViewportHeight);
+    }
+
+    /// <summary>打开失败/密码路径：扔掉还在后台打开的侧车（不落盘、不占用文件）。</summary>
+    private static void DiscardPendingStore(Task<InkStoreService?>? storeTask)
+    {
+        if (storeTask == null)
+            return;
+        storeTask.ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully)
+                t.Result?.Discard();
+        }, TaskScheduler.Default);
     }
 
     /// <summary>PDF 打开失败的 iuwm 弹窗（替代系统 MessageBox）：确定=关闭，重试=同路径重开（再失败再次弹）。</summary>
@@ -1187,6 +1364,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>回到主页：关闭当前文档并清空页面/缩略图，回到启动时的空态（打开 PDF 页）。</summary>
     private void GoHome()
     {
+        _openGeneration++;   // 作废在途的侧车恢复（晚到时发现代际不符直接丢弃）
+        _preserveViewStateOnNextOpen = null;
         // 最开头 flush 旧库（Pages/滚动数据此时仍完整），随后置空防串写
         DocumentClosing?.Invoke();
         InkStore = null;
@@ -1316,6 +1495,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         InkTool.ClearHistory();   // 新文档：旧命令引用的 PageModel 已销毁，清空撤销/重做栈
 
         UpdateThumbnailHighlight();   // 初始高亮当前页（首次 first==0 不触发 UpdateVisiblePages 的变更分支）
+        UpdateMotionDraft();          // 新页模型同步当前移动清晰度状态（换文档时若仍在滚动/缩放态）
 
         if (_lastViewportHeight > 0)
             UpdateVisiblePages(_lastVerticalOffset, _lastViewportHeight);

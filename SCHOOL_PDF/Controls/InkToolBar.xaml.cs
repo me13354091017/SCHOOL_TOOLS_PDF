@@ -200,13 +200,17 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
         try
         {
             Rect barRect = Rect.Empty;
-            // 用 Viewbox 的视觉盒（含栏体上下留白）：点留白区同样不该把墨点落到页面上
-            if (!_barCollapsed && ViewboxFloatingBar.IsVisible && ViewboxFloatingBar.ActualWidth > 4)
+            // 用栏体（BorderFloatingBarMainControls）自身的视觉盒，不能用 Viewbox 的布局盒：
+            // Viewbox 靠 -2000 负边距做定位，实际布局宽 = 窗口宽 + 2000，拿它当命中框会得到一条横贯全屏的
+            // 36px 高“死带”——那一条带里任何短笔画都会被当成点按钮丢弃（板中板/PDF 同款）。
+            if (!_barCollapsed && BorderFloatingBarMainControls.IsVisible
+                && BorderFloatingBarMainControls.ActualWidth > 4 && BorderFloatingBarMainControls.ActualHeight > 4)
             {
-                var toTarget = ViewboxFloatingBar.TransformToVisual(target);
-                barRect = new Rect(
-                    toTarget.Transform(new Point(0, 0)),
-                    toTarget.Transform(new Point(ViewboxFloatingBar.ActualWidth, ViewboxFloatingBar.ActualHeight)));
+                var toTarget = BorderFloatingBarMainControls.TransformToVisual(target);
+                var tl = toTarget.Transform(new Point(0, 0));
+                var br = toTarget.Transform(new Point(
+                    BorderFloatingBarMainControls.ActualWidth, BorderFloatingBarMainControls.ActualHeight));
+                barRect = new Rect(tl, br);
             }
             // 独立拖动块也算栏的输入区：点它不该在页面上漏墨点，整笔落在它上面同样丢弃
             try
