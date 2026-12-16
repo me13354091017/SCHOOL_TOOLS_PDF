@@ -1,0 +1,29 @@
+name: Apply beta17b fix
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: contains(github.event.head_commit.message, 'apply beta17 fix')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(sha256sum .ci/q17b.b64 | awk '{print $1}')" = "433401f9d0d82c1110aaf7af37e7029d3eedba0904340bc9ddf5944ecd53609e"
+          base64 -d .ci/q17b.b64 | gunzip > /tmp/q17b.patch
+          test "$(sha256sum /tmp/q17b.patch | awk '{print $1}')" = "e033fc63394a7012288245e1e4da5e9ddb39cf4cc6046e156a0e6deb1d574350"
+          git apply -p1 /tmp/q17b.patch
+          git add SCHOOL_PDF/Controls/SettingsView.xaml
+          git rm -q .ci/q17b.b64
+          git config user.name 'ci'
+          git config user.email 'ci@local'
+          git commit -m 'fix: beta.17 valid Fluent icon for floating bar style'
+          git push origin HEAD:main
