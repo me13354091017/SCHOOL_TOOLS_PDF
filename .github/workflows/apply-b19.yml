@@ -1,0 +1,37 @@
+name: Apply beta19 patch
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: contains(github.event.head_commit.message, 'apply beta19')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch chunk and regenerate uink icon
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat .ci/q19_*.b64 > /tmp/q19.gz.b64
+          echo "b64 sha: $(sha256sum /tmp/q19.gz.b64 | awk '{print $1}')"
+          test "$(sha256sum /tmp/q19.gz.b64 | awk '{print $1}')" = "$(awk 'NR==1{print $1}' .ci/q19.sha)"
+          base64 -d /tmp/q19.gz.b64 | gunzip > /tmp/q19.patch
+          echo "patch sha: $(sha256sum /tmp/q19.patch | awk '{print $1}')"
+          test "$(sha256sum /tmp/q19.patch | awk '{print $1}')" = "$(awk 'NR==2{print $1}' .ci/q19.sha)"
+          git apply -p2 --binary /tmp/q19.patch
+          python3 -m pip install --quiet pillow
+          python3 .ci/make_uink_icon.py
+          file SCHOOL_PDF/Resources/uink.ico
+          git add -A SCHOOL_PDF
+          git rm -q .ci/q19_*.b64 .ci/q19.sha .ci/make_uink_icon.py
+          git config user.name 'ci'
+          git config user.email 'ci@local'
+          git commit -m 'release: STP 1.1.2-beta.19 source'
+          git push origin HEAD:main
