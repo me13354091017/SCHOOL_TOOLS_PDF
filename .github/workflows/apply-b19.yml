@@ -20,8 +20,9 @@ jobs:
         run: |
           set -euo pipefail
           cat .ci/q19_*.b64 > /tmp/q19.gz.b64
-          echo "b64 sha: $(sha256sum /tmp/q19.gz.b64 | awk '{print $1}')"
-          test "$(sha256sum /tmp/q19.gz.b64 | awk '{print $1}')" = "$(awk 'NR==1{print $1}' .ci/q19.sha)"
+          B64SHA=$(tr -d '\n' < /tmp/q19.gz.b64 | sha256sum | awk '{print $1}')
+          echo "b64 sha: $B64SHA"
+          test "$B64SHA" = "$(awk 'NR==1{print $1}' .ci/q19.sha)"
           base64 -d /tmp/q19.gz.b64 | gunzip > /tmp/q19.patch
           echo "patch sha: $(sha256sum /tmp/q19.patch | awk '{print $1}')"
           test "$(sha256sum /tmp/q19.patch | awk '{print $1}')" = "$(awk 'NR==2{print $1}' .ci/q19.sha)"
