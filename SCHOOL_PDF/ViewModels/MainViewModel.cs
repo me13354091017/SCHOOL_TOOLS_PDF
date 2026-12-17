@@ -186,6 +186,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         private set => SetField(ref _openProgressText, value);
     }
 
+    /// <summary>后台预热是否仍在进行（加载页已撤但剩余页还在预热）；冒烟自检用来等待整份预热收尾。</summary>
+    public bool IsPreloadingOpen => _isPreloadingOpen;
+
     public int TotalPages => Pages.Count;
 
     /// <summary>当前可见首页（1-based），滚动/跳页后更新。</summary>

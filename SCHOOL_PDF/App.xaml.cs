@@ -239,7 +239,7 @@ public partial class App : Application
         timer.Tick += (_, _) =>
         {
             waitedMs += 100;
-            bool ready = vm != null && vm.HasPdf && !vm.IsOpeningPdf && vm.Pages.Count > 0;
+            bool ready = vm != null && vm.HasPdf && !vm.IsOpeningPdf && !vm.IsPreloadingOpen && vm.Pages.Count > 0;
             if (!ready && waitedMs < 60000)
                 return;
             timer.Stop();
