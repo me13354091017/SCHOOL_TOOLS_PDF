@@ -1,4 +1,5 @@
 name: Release 1.2.0
+# retry: release notes at repo root
 
 on:
   push:
