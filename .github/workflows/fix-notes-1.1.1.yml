@@ -27,8 +27,8 @@ jobs:
       - name: Commit and push
         run: |
           set -e
-          git config user.name school-tools-bot
-          git config user.email bot@users.noreply.github.com
+          git config user.name "me13354091017"
+          git config user.email "13354091017@163.com"
           git add .github/release-notes-1.1.1.md
           git commit -m 'docs: 修正 1.1.1 发布说明（去掉实际早已存在的清晰度上限条目，补浮动栏范围与安装路径变更）'
           git push origin HEAD:main

@@ -69,8 +69,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          git config user.name 'school-tools-bot'
-          git config user.email 'bot@users.noreply.github.com'
+          git config user.name "me13354091017"
+          git config user.email "13354091017@163.com"
           git add -A -- . ':(exclude)SCHOOL_PDF/dist' ':(exclude)SCHOOL_PDF/Resources/Fonts' ':(exclude)SCHOOL_PDF/Resources/Ocr'
           git commit -m 'feat: 1.1.0 OCR 与转换导出正式版'
           if ($LASTEXITCODE -eq 0) {
