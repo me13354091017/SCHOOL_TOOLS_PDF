@@ -1,4 +1,4 @@
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 
 namespace SchoolPdf.Models;
 
@@ -179,9 +179,45 @@ public class AppSettings
     [JsonPropertyName("floatingBarStyle")]
     public int FloatingBarStyle { get; set; } = 0;
 
-    /// <summary>ClassIsland 联动：下课后自动保存墨迹到原 PDF 并在保存后关闭应用。</summary>
+    /// <summary>旧版 ClassIsland 联动开关（仅用于读取旧配置迁移，不再直接使用）。</summary>
     [JsonPropertyName("classIslandAutoSaveClose")]
     public bool ClassIslandAutoSaveClose { get; set; } = true;
+
+    /// <summary>ClassIsland 联动总开关：关闭后停止本地联动监听（端口 127.0.0.1:17890）。</summary>
+    [JsonPropertyName("classIslandEnabled")]
+    public bool ClassIslandEnabled { get; set; } = true;
+
+    /// <summary>ClassIsland 课表与时间同步：接收插件推送的课程状态与今日课表。</summary>
+    [JsonPropertyName("classIslandSyncSchedule")]
+    public bool ClassIslandSyncSchedule { get; set; } = true;
+
+    /// <summary>允许 ClassIsland 插件通过本地接口发送自动化命令控制 STP。</summary>
+    [JsonPropertyName("classIslandAllowAutomation")]
+    public bool ClassIslandAllowAutomation { get; set; } = true;
+
+    /// <summary>上课开始时自动打开板中板。</summary>
+    [JsonPropertyName("classIslandAutoOpenBoardOnClassStart")]
+    public bool ClassIslandAutoOpenBoardOnClassStart { get; set; } = false;
+
+    /// <summary>上课开始时自动切换到画笔工具。</summary>
+    [JsonPropertyName("classIslandAutoPenOnClassStart")]
+    public bool ClassIslandAutoPenOnClassStart { get; set; } = false;
+
+    /// <summary>上课开始时自动收起设置页。</summary>
+    [JsonPropertyName("classIslandCloseSettingsOnClassStart")]
+    public bool ClassIslandCloseSettingsOnClassStart { get; set; } = false;
+
+    /// <summary>ClassIsland 下课信号：自动保存墨迹到当前原 PDF（可与自动关闭分开开关）。</summary>
+    [JsonPropertyName("classIslandAutoSaveOnClassEnd")]
+    public bool ClassIslandAutoSaveOnClassEnd { get; set; } = true;
+
+    /// <summary>ClassIsland 下课信号：自动关闭应用（可与自动保存分开开关）。</summary>
+    [JsonPropertyName("classIslandAutoCloseOnClassEnd")]
+    public bool ClassIslandAutoCloseOnClassEnd { get; set; } = true;
+
+    /// <summary>ClassIsland 下课信号：自动退出板中板。</summary>
+    [JsonPropertyName("classIslandExitBoardOnClassEnd")]
+    public bool ClassIslandExitBoardOnClassEnd { get; set; } = false;
 
     /// <summary>PDF 墨迹栏显示背景色（抄 ICA isColorfulViewboxFloatingBar，渐变画刷）。</summary>
     [JsonPropertyName("isColorfulViewboxFloatingBar")]

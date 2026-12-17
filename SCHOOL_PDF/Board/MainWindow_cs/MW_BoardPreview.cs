@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,7 +11,7 @@ using BoardHelpers = SchoolPdf.Board.Helpers;
 
 namespace SchoolPdf.Board
 {
-    /// <summary>黑板页码预览：点击页码从左侧滑出缩略图栏（效果对齐本应用 PDF 界面预览），
+    /// <summary>黑板页码预览：点击页码从右侧滑出缩略图栏（效果对齐本应用 PDF 界面预览），
     /// 缩略图用当前黑板背景 + 实时笔画绘制，点击跳页、红色 × 删单页、删除全部清空。</summary>
     public partial class BoardView
     {

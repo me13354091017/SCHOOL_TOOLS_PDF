@@ -1,4 +1,4 @@
-<UserControl
+﻿<UserControl
     x:Class="SchoolPdf.Board.BoardView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -2767,7 +2767,7 @@
         </Border>
         <Grid x:Name="GridNotifications" Visibility="Collapsed" />
 
-        <!--  黑板页码预览：左侧缩略图栏，样式对齐本应用 PDF 缩略图预览（实时画笔缩略图 + 单页删除 + 删除全部）  -->
+        <!--  黑板页码预览：右侧缩略图栏，样式对齐本应用 PDF 缩略图预览（实时画笔缩略图 + 单页删除 + 删除全部）  -->
         <Grid
             x:Name="BoardPagePreviewOverlay"
             Panel.ZIndex="300"
@@ -2776,11 +2776,11 @@
             MouseLeftButtonDown="BoardPagePreviewOverlay_MouseLeftButtonDown">
             <Border
                 Width="200"
-                HorizontalAlignment="Left"
+                HorizontalAlignment="Right"
                 VerticalAlignment="Stretch"
                 Background="{DynamicResource ThumbnailPanelTranslucentBrush}"
                 BorderBrush="{DynamicResource ToolbarBorderBrush}"
-                BorderThickness="0,0,1,0"
+                BorderThickness="1,0,0,0"
                 MouseLeftButtonDown="BoardPagePreviewPanel_MouseLeftButtonDown">
                 <Grid Margin="8">
                     <Grid.RowDefinitions>

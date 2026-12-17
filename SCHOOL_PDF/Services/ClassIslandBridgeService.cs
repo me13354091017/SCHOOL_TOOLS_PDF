@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -45,18 +45,32 @@ public sealed class ClassIslandBridgeService : IDisposable
     public static ClassIslandBridgeService? Current { get; private set; }
 
     private readonly Dispatcher _dispatcher;
+    private readonly object _stateLock = new();
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private DateTime _lastScheduleUtc = DateTime.MinValue;
     private DateTime _lastClassEndUtc = DateTime.MinValue;
     private DateTime _lastClassEndEventUtc = DateTime.MinValue;
+    private DateTime _lastClassStartUtc = DateTime.MinValue;
     private ClassIslandSchedule _schedule = new();
+    private volatile bool _hasSchedule;
+    private bool _enabled = true;
 
     public ClassIslandSchedule Schedule => _schedule;
     public bool IsConnected => (DateTime.UtcNow - _lastScheduleUtc).TotalSeconds < 8;
+    /// <summary>联动总开关当前是否启用（关闭后停止监听端口）。</summary>
+    public bool Enabled => _enabled;
+    /// <summary>是否正在监听本地联动端口。</summary>
+    public bool IsRunning => _listener != null;
+    /// <summary>是否接收 ClassIsland 课表/时间同步。</summary>
+    public bool SyncScheduleEnabled { get; private set; } = true;
+    /// <summary>是否允许 ClassIsland 自动化命令控制 STP。</summary>
+    public bool AutomationEnabled { get; private set; } = true;
 
     /// <summary>课表/时间更新（UI 线程）。</summary>
     public event Action? ScheduleUpdated;
+    /// <summary>检测到开始上课（UI 线程）。</summary>
+    public event Action? ClassStarted;
     /// <summary>收到 ClassIsland 自动下课信号（UI 线程；同一节课去抖，最多每 15 秒一次）。</summary>
     public event Action? ClassEnded;
     /// <summary>收到外部自动化命令（UI 线程）：action + value。</summary>
@@ -65,10 +79,31 @@ public sealed class ClassIslandBridgeService : IDisposable
     public ClassIslandBridgeService(Dispatcher dispatcher)
     {
         _dispatcher = dispatcher;
+        Current = this;
+    }
+
+    /// <summary>应用设置页中的联动设置：总开关控制监听启停，其余开关即时生效。</summary>
+    public void ApplySettings(bool enabled, bool syncSchedule, bool automation)
+    {
+        SyncScheduleEnabled = syncSchedule;
+        AutomationEnabled = automation;
+        bool wasEnabled = _enabled;
+        _enabled = enabled;
+        if (!enabled)
+        {
+            StopListener();
+        }
+        else if (!wasEnabled || _listener == null)
+        {
+            Start();
+        }
+        _dispatcher.BeginInvoke(new Action(() => ScheduleUpdated?.Invoke()));
     }
 
     public bool Start(int port = DefaultPort)
     {
+        if (!_enabled)
+            return false;
         if (_listener != null)
             return true;
         try
@@ -85,7 +120,23 @@ public sealed class ClassIslandBridgeService : IDisposable
         {
             App.Log("ClassIslandBridge.Start", ex);
             _listener = null;
+            _cts = null;
             return false;
+        }
+    }
+
+    /// <summary>停止本地监听并清掉旧的连接/课表状态；保留 Current 以便设置页显示状态。</summary>
+    private void StopListener()
+    {
+        try { _cts?.Cancel(); } catch { }
+        try { _listener?.Stop(); } catch { }
+        _listener = null;
+        _cts = null;
+        lock (_stateLock)
+        {
+            _schedule = new ClassIslandSchedule();
+            _hasSchedule = false;
+            _lastScheduleUtc = DateTime.MinValue;
         }
     }
 
@@ -163,7 +214,16 @@ public sealed class ClassIslandBridgeService : IDisposable
                 }
                 else if (path.StartsWith("/schedule", StringComparison.OrdinalIgnoreCase) && body.Length > 0)
                 {
-                    ApplyScheduleJson(body);
+                    if (!SyncScheduleEnabled)
+                    {
+                        // 仍记录连接心跳，但不应用课表、不触发自动上下课检测。
+                        lock (_stateLock) { _lastScheduleUtc = DateTime.UtcNow; }
+                        response = "{\"ok\":true,\"sync\":false}";
+                    }
+                    else
+                    {
+                        ApplyScheduleJson(body);
+                    }
                 }
                 else if (path.StartsWith("/event/class-end", StringComparison.OrdinalIgnoreCase)
                          || path.StartsWith("/class-end", StringComparison.OrdinalIgnoreCase))
@@ -172,6 +232,12 @@ public sealed class ClassIslandBridgeService : IDisposable
                 }
                 else if (path.StartsWith("/command", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (!AutomationEnabled)
+                    {
+                        response = "{\"ok\":false,\"error\":\"automation-disabled\"}";
+                    }
+                    else
+                    {
                     string action = "";
                     string? value = null;
                     if (body.Length > 0 && body.TrimStart().StartsWith("{"))
@@ -209,12 +275,17 @@ public sealed class ClassIslandBridgeService : IDisposable
                         string? val = value;
                         _dispatcher.BeginInvoke(new Action(() => CommandReceived?.Invoke(act, val)));
                     }
+                    }
                 }
                 else if (path.StartsWith("/status", StringComparison.OrdinalIgnoreCase))
                 {
                     response = JsonSerializer.Serialize(new
                     {
                         ok = true,
+                        enabled = Enabled,
+                        running = IsRunning,
+                        syncSchedule = SyncScheduleEnabled,
+                        automation = AutomationEnabled,
                         connected = IsConnected,
                         schedule = _schedule,
                         statusText = BuildStatusText()
@@ -237,6 +308,9 @@ public sealed class ClassIslandBridgeService : IDisposable
         }
     }
 
+    private static bool IsOnClassState(string? state) =>
+        string.Equals(state, "OnClass", StringComparison.OrdinalIgnoreCase);
+
     private void ApplyScheduleJson(string body)
     {
         try
@@ -244,18 +318,28 @@ public sealed class ClassIslandBridgeService : IDisposable
             var incoming = JsonSerializer.Deserialize<ClassIslandSchedule>(body);
             if (incoming == null)
                 return;
-            string prevState = _schedule.State;
-            _schedule = incoming;
-            _lastScheduleUtc = DateTime.UtcNow;
+            string prevState;
+            bool hadSchedule;
+            lock (_stateLock)
+            {
+                prevState = _schedule.State;
+                hadSchedule = _hasSchedule;
+                _schedule = incoming;
+                _hasSchedule = true;
+                _lastScheduleUtc = DateTime.UtcNow;
+            }
             _dispatcher.BeginInvoke(new Action(() => ScheduleUpdated?.Invoke()));
 
-            // 自动检测上课→课间/放学；收到插件显式 /event/class-end 时由 TriggerClassEnded 去抖
-            bool wasOnClass = string.Equals(prevState, "OnClass", StringComparison.OrdinalIgnoreCase);
-            bool nowNotOnClass = !string.Equals(incoming.State, "OnClass", StringComparison.OrdinalIgnoreCase)
+            // 自动检测上课→课间/放学、课间/准备→上课；收到插件显式 /event/class-end 时由 TriggerClassEnded 去抖
+            bool wasOnClass = hadSchedule && IsOnClassState(prevState);
+            bool nowOnClass = IsOnClassState(incoming.State);
+            bool nowNotOnClass = !nowOnClass
                                  && (string.Equals(incoming.State, "Breaking", StringComparison.OrdinalIgnoreCase)
                                      || string.Equals(incoming.State, "AfterSchool", StringComparison.OrdinalIgnoreCase));
             if (wasOnClass && nowNotOnClass)
                 TriggerClassEnded();
+            else if (hadSchedule && !wasOnClass && nowOnClass)
+                TriggerClassStarted();
         }
         catch (Exception ex)
         {
@@ -263,10 +347,22 @@ public sealed class ClassIslandBridgeService : IDisposable
         }
     }
 
+    private void TriggerClassStarted()
+    {
+        var now = DateTime.UtcNow;
+        lock (_stateLock)
+        {
+            if ((now - _lastClassStartUtc).TotalSeconds < 3)
+                return;
+            _lastClassStartUtc = now;
+        }
+        _dispatcher.BeginInvoke(new Action(() => ClassStarted?.Invoke()));
+    }
+
     private void TriggerClassEnded()
     {
         var now = DateTime.UtcNow;
-        lock (_schedule)
+        lock (_stateLock)
         {
             if ((now - _lastClassEndUtc).TotalSeconds < 2)
                 return;
@@ -280,8 +376,12 @@ public sealed class ClassIslandBridgeService : IDisposable
 
     public string BuildStatusText()
     {
+        if (!_enabled)
+            return "联动已关闭\n（总开关已关闭，不接收 ClassIsland 消息）";
         if (!IsConnected)
             return "未连接 ClassIsland\n（请在 ClassIsland 安装并启用「SCHOOL_TOOLS PDF 联动」插件）";
+        if (!SyncScheduleEnabled)
+            return "已连接 ClassIsland\n（课表与时间同步已关闭）";
         var s = _schedule;
         string state = string.IsNullOrEmpty(s.StateLabel) ? s.State : s.StateLabel;
         string current = s.State == "OnClass"
@@ -301,9 +401,8 @@ public sealed class ClassIslandBridgeService : IDisposable
 
     public void Dispose()
     {
-        try { _cts?.Cancel(); } catch { }
-        try { _listener?.Stop(); } catch { }
-        _listener = null;
+        StopListener();
+        _enabled = false;
         if (ReferenceEquals(Current, this))
             Current = null;
     }

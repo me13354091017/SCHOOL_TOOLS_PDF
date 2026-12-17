@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Windows;
@@ -222,8 +222,8 @@ namespace SchoolPdf.Board
             return scaled;
         }
 
-        /// <summary>窗口化专属布局（希沃板中板同款）：工具条浮到画板上方，左下只留 收起/窗口化/保存，
-        /// 右上只留 上一页/页码/加页；退出时恢复原样。</summary>
+        /// <summary>窗口化专属布局（希沃板中板同款）：不再显示画板自带的顶部批注工具条
+        /// （窗口化时使用 PDF 浮动批注栏），左下只留 收起/窗口化/保存，右上只留 上一页/页码/加页；退出时恢复原样。</summary>
         private void ApplyMiniToolBarMode(bool on)
         {
             if (on == _miniToolBarOn)
@@ -235,8 +235,8 @@ namespace SchoolPdf.Board
             {
                 _savedCenterAlign = ViewboxBlackboardCenterSide.VerticalAlignment;
                 _savedCenterMargin = ViewboxBlackboardCenterSide.Margin;
-                ViewboxBlackboardCenterSide.VerticalAlignment = VerticalAlignment.Top;
-                ViewboxBlackboardCenterSide.Margin = new Thickness(0, 10, 0, 0);
+                // 窗口化板中板不显示顶部批注栏（使用 PDF 浮动栏），避免和浮动栏重复。
+                ViewboxBlackboardCenterSide.Visibility = Visibility.Collapsed;
                 BtnBoardOpenFileHost.Visibility = Visibility.Collapsed;
                 BtnBoardAddPageHost.Visibility = Visibility.Collapsed;
                 BoardMiniTitle.Visibility = Visibility.Visible;
@@ -245,6 +245,7 @@ namespace SchoolPdf.Board
             {
                 ViewboxBlackboardCenterSide.VerticalAlignment = _savedCenterAlign;
                 ViewboxBlackboardCenterSide.Margin = _savedCenterMargin;
+                ViewboxBlackboardCenterSide.Visibility = Visibility.Visible;
                 BtnBoardOpenFileHost.Visibility = Visibility.Visible;
                 BtnBoardAddPageHost.Visibility = Visibility.Visible;
                 BoardMiniTitle.Visibility = Visibility.Collapsed;

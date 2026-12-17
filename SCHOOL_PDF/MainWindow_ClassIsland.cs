@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
@@ -14,17 +14,47 @@ public partial class MainWindow
     private ClassIslandBridgeService? _classIslandBridge;
     private bool _classIslandAutoSaveRunning;
 
-    /// <summary>启动 ClassIsland 本地联动桥（127.0.0.1:17890）：接收课表/时间、下课自动保存信号与自动化命令。</summary>
+    /// <summary>启动 ClassIsland 本地联动桥（127.0.0.1:17890）：接收课表/时间、上下课事件与自动化命令。
+    /// 是否监听、是否同步课表/命令由设置页「联动设置」里的开关决定。</summary>
     private void InitClassIslandBridge()
     {
         if (_classIslandBridge != null)
             return;
         _classIslandBridge = new ClassIslandBridgeService(Dispatcher);
         _classIslandBridge.ScheduleUpdated += () => SettingsView.RefreshClassIslandStatus();
+        _classIslandBridge.ClassStarted += OnClassIslandClassStarted;
         _classIslandBridge.ClassEnded += OnClassIslandClassEnded;
         _classIslandBridge.CommandReceived += OnClassIslandCommand;
-        _classIslandBridge.Start();
+        SettingsView.ClassIslandSettingsChanged += ApplyClassIslandSettings;
+        ApplyClassIslandSettings();
+    }
+
+    /// <summary>把设置页里的联动开关推给本地联动桥（总开关控制监听启停）并刷新状态显示。</summary>
+    private void ApplyClassIslandSettings()
+    {
+        var s = _viewModel.Settings;
+        _classIslandBridge?.ApplySettings(s.ClassIslandEnabled, s.ClassIslandSyncSchedule, s.ClassIslandAllowAutomation);
         SettingsView.RefreshClassIslandStatus();
+    }
+
+    private void OnClassIslandClassStarted()
+    {
+        try
+        {
+            var s = _viewModel.Settings;
+            if (!s.ClassIslandEnabled)
+                return;
+            if (s.ClassIslandCloseSettingsOnClassStart && _viewModel.IsSettingsVisible)
+                _viewModel.IsSettingsVisible = false;
+            if (s.ClassIslandAutoOpenBoardOnClassStart && !_isBoardMode)
+                SetBoardMode(true);
+            if (s.ClassIslandAutoPenOnClassStart)
+                ApplyAutomationTool("pen");
+        }
+        catch (Exception ex)
+        {
+            App.Log("ClassIsland.ClassStart", ex);
+        }
     }
 
     private async void OnClassIslandClassEnded()
@@ -32,30 +62,56 @@ public partial class MainWindow
         await HandleClassIslandClassEndedAsync();
     }
 
-    /// <summary>ClassIsland 下课信号：自动保存墨迹到原 PDF，保存完成后关闭应用（可在设置中关闭）。</summary>
+    /// <summary>ClassIsland 下课信号：按设置分别执行「退出板中板 / 保存墨迹到原 PDF / 关闭应用」，
+    /// 保存与关闭互相独立，可只保存不关闭，也可只关闭不保存。</summary>
     private async Task HandleClassIslandClassEndedAsync()
     {
         if (_classIslandAutoSaveRunning)
             return;
-        if (!_viewModel.Settings.ClassIslandAutoSaveClose)
+        var s = _viewModel.Settings;
+        if (!s.ClassIslandEnabled)
             return;
-        if (!_viewModel.HasPdf)
-            return;   // 没打开 PDF 时不打断当前黑板/主页状态
+        bool doSave = s.ClassIslandAutoSaveOnClassEnd;
+        bool doClose = s.ClassIslandAutoCloseOnClassEnd;
+        bool doExitBoard = s.ClassIslandExitBoardOnClassEnd;
+        if (!doSave && !doClose && !doExitBoard)
+            return;
 
         _classIslandAutoSaveRunning = true;
         var caption = FindOpeningCaption();
         string? prevCaption = caption?.Text;
         try
         {
-            if (caption != null)
-                caption.Text = SavingCaption;
-            ApplySavingTitle();
-            PrepareInkForSave();
-            int savedPages = await _viewModel.SaveAnnotationsToOriginalPdfAsync();
-            try { SettingsService.Save(_viewModel.Settings); } catch { }
-            ShowFloatingTip($"ClassIsland 下课：已将 {savedPages} 页墨迹保存到原 PDF，应用即将关闭", InfoBarSeverity.Success);
-            await Task.Delay(300);
-            Close();
+            if (doExitBoard && _isBoardMode)
+                SetBoardMode(false);
+
+            if (doSave && _viewModel.HasPdf)
+            {
+                caption = FindOpeningCaption();
+                prevCaption = caption?.Text;
+                if (caption != null)
+                    caption.Text = SavingCaption;
+                ApplySavingTitle();
+                PrepareInkForSave();
+                int savedPages = await _viewModel.SaveAnnotationsToOriginalPdfAsync();
+                try { SettingsService.Save(_viewModel.Settings); } catch { }
+                if (doClose)
+                {
+                    ShowFloatingTip($"ClassIsland 下课：已将 {savedPages} 页墨迹保存到原 PDF，应用即将关闭", InfoBarSeverity.Success);
+                    await Task.Delay(300);
+                }
+                else
+                {
+                    ShowFloatingTip($"ClassIsland 下课：已将 {savedPages} 页墨迹保存到原 PDF", InfoBarSeverity.Success);
+                }
+            }
+
+            if (doClose)
+            {
+                if (!doSave || !_viewModel.HasPdf)
+                    await Task.Delay(100);
+                Close();
+            }
         }
         catch (Exception ex)
         {
@@ -76,6 +132,9 @@ public partial class MainWindow
     {
         try
         {
+            var s = _viewModel.Settings;
+            if (!s.ClassIslandEnabled || !s.ClassIslandAllowAutomation)
+                return;
             var act = (action ?? "").Trim().ToLowerInvariant();
             if (act.StartsWith("tool:"))
             {

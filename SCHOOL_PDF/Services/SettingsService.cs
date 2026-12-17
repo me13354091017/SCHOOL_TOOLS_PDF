@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 using SchoolPdf.Models;
 
@@ -41,6 +41,7 @@ public static class SettingsService
                 {
                     var json = File.ReadAllText(SettingsPath);
                     _current = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+                    MigrateClassIslandSettings(json, _current);
                 }
             }
             catch
@@ -48,6 +49,44 @@ public static class SettingsService
                 _current = new AppSettings();
             }
             return _current;
+        }
+    }
+
+    /// <summary>旧版只有一个「下课自动保存并关闭」开关：首次读到新版字段缺失时，
+    /// 把旧值迁移到拆分后的「自动保存」「自动关闭」两个独立开关。</summary>
+    private static void MigrateClassIslandSettings(string json, AppSettings settings)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return;
+            bool hasSave = false, hasClose = false, hasEnabled = false;
+            bool legacyValue = true;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.NameEquals("classIslandAutoSaveOnClassEnd")) hasSave = true;
+                else if (prop.NameEquals("classIslandAutoCloseOnClassEnd")) hasClose = true;
+                else if (prop.NameEquals("classIslandEnabled")) hasEnabled = true;
+                else if (prop.NameEquals("classIslandAutoSaveClose")
+                         && (prop.Value.ValueKind == JsonValueKind.True || prop.Value.ValueKind == JsonValueKind.False))
+                    legacyValue = prop.Value.GetBoolean();
+            }
+            if (!hasEnabled && !hasSave && !hasClose)
+            {
+                // 完全旧配置：沿用旧版行为（下课保存并关闭）。
+                settings.ClassIslandAutoSaveOnClassEnd = legacyValue;
+                settings.ClassIslandAutoCloseOnClassEnd = legacyValue;
+            }
+            else
+            {
+                if (!hasSave) settings.ClassIslandAutoSaveOnClassEnd = legacyValue;
+                if (!hasClose) settings.ClassIslandAutoCloseOnClassEnd = legacyValue;
+            }
+        }
+        catch
+        {
+            // 迁移失败时保留默认值。
         }
     }
 

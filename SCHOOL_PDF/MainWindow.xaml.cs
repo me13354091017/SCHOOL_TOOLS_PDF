@@ -1,4 +1,4 @@
-using System.Collections.Specialized;
+﻿using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
@@ -766,11 +766,19 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>板中板窗口化/还原：画板内一律隐藏 PDF 浮动栏（板中板用自己的底栏），退出画板时再恢复。</summary>
+    /// <summary>板中板窗口化/还原：窗口化时 PDF 浮动栏浮到画板之上供写字（画板自带顶栏已隐藏），
+    /// 还原全屏纯黑板后压回黑板之下。</summary>
     private void OnBoardMiniToolBarModeChanged(bool windowed)
     {
-        Panel.SetZIndex(InkBar, 10);
-        InkBar.Visibility = _isBoardMode ? Visibility.Collapsed : Visibility.Visible;
+        Panel.SetZIndex(InkBar, windowed ? 90 : 10);
+        InkBar.Visibility = Visibility.Visible;
+        if (!windowed)
+            return;
+        Board.ApplyFloatBarPen(_viewModel.InkTool.DrawingAttributes, _viewModel.InkTool.DisplayScale, true);
+        if (_viewModel.InkTool.ActiveTool == InkToolMode.None)
+            InkBar.SetToolExternal(InkToolMode.Pen);
+        else
+            Board.ApplyFloatBarTool((int)_viewModel.InkTool.ActiveTool);
     }
 
     /// <summary>进入/退出画板：BoardView 顶到标题栏覆盖全窗口（墨迹栏被覆盖不可见），滑入/滑出动画。
@@ -779,9 +787,10 @@ public partial class MainWindow : Window
     {
         if (_isBoardMode == enter) return;
         _isBoardMode = enter;
-        // 画板（全屏或窗口化）一律用画板自己的底栏，隐藏 PDF 上方浮动栏；退出画板再恢复。
-        Panel.SetZIndex(InkBar, 10);
-        InkBar.Visibility = enter ? Visibility.Collapsed : Visibility.Visible;
+        // 全屏纯黑板用画板自带底栏，PDF 浮动栏压在黑板（ZIndex 50）之下不显示；
+        // 只有窗口化「板中板」才把浮动栏浮到最上层（由 MiniToolBarModeChanged 切换到 90）。
+        Panel.SetZIndex(InkBar, enter && Board.IsMiniToolBarMode ? 90 : 10);
+        InkBar.Visibility = Visibility.Visible;
         InkBar.IsBoardActive = enter;
         Board.ApplyFloatBarPen(_viewModel.InkTool.DrawingAttributes, _viewModel.InkTool.DisplayScale, enter);
         if (enter)

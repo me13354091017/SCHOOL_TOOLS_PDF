@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -41,6 +41,9 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     /// <summary>「选择笔锋样式」变更时触发（由 MainWindow 同步画板侧 InkStyle 并落盘）。</summary>
     public event Action<int>? PenStyleChanged;
+
+    /// <summary>ClassIsland 联动设置任一开关变更时触发（由 MainWindow 应用到本地联动桥）。</summary>
+    public event Action? ClassIslandSettingsChanged;
 
     /// <summary>"选择笔锋样式"下拉框索引 → InkStyle 内部值（时间笔锋显示在第一位，但内部值仍为 3，兼容已保存的设置）。</summary>
     private static readonly int[] PenStyleMap = { 3, 0, 1, 2 };
@@ -135,6 +138,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
                 RefreshDefaultPdfControls();
                 RefreshDefaultBoardControls();
                 UpdateDefaultEraserSizeVisibility();
+                ClassIslandOptionsPanel.IsEnabled = vm.Settings.ClassIslandEnabled;
+                RefreshClassIslandStatus();
                 ApplyUpdateState();
             }
         };
@@ -230,7 +235,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         ScrollViewer? scrollViewer = null;
         FrameworkElement[] sections =
         [
-            WritingSection, AppearanceSection, PdfBarSection, BoardBarSection,
+            WritingSection, AppearanceSection, PdfBarSection, BoardBarSection, ClassIslandSection,
             InkRecognitionSection, PalmEraseSection, DataStorageSection, UpdateSection, AboutSection
         ];
         foreach (var section in sections)
@@ -262,13 +267,14 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         return null;
     }
 
-    /// <summary>依导航选择切换右侧设置区（writing=墨迹书写，appearance=应用主题，pdfbar=PDF阅读，boardbar=画板书写，inkrecog=墨迹识别，about=关于应用）。</summary>
+    /// <summary>依导航选择切换右侧设置区（writing=墨迹书写，appearance=应用主题，pdfbar=PDF阅读，boardbar=画板书写，classisland=联动设置，inkrecog=墨迹识别，about=关于应用）。</summary>
     private void ShowSection(string tag)
     {
         WritingSection.Visibility = tag == "writing" ? Visibility.Visible : Visibility.Collapsed;
         AppearanceSection.Visibility = tag == "appearance" ? Visibility.Visible : Visibility.Collapsed;
         PdfBarSection.Visibility = tag == "pdfbar" ? Visibility.Visible : Visibility.Collapsed;
         BoardBarSection.Visibility = tag == "boardbar" ? Visibility.Visible : Visibility.Collapsed;
+        ClassIslandSection.Visibility = tag == "classisland" ? Visibility.Visible : Visibility.Collapsed;
         InkRecognitionSection.Visibility = tag == "inkrecog" ? Visibility.Visible : Visibility.Collapsed;
         PalmEraseSection.Visibility = tag == "palmerase" ? Visibility.Visible : Visibility.Collapsed;
         DataStorageSection.Visibility = tag == "datastorage" ? Visibility.Visible : Visibility.Collapsed;
@@ -581,11 +587,16 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SettingsService.Save(vm.Settings);
     }
 
-    private void ClassIslandAutoSaveCloseToggle_Toggled(object sender, RoutedEventArgs e)
+    private void ClassIslandSettingsToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (Vm is not { } vm)
             return;
+        if (ReferenceEquals(sender, ClassIslandEnabledToggle))
+            vm.Settings.ClassIslandEnabled = ClassIslandEnabledToggle.IsOn;
+        ClassIslandOptionsPanel.IsEnabled = vm.Settings.ClassIslandEnabled;
         SettingsService.Save(vm.Settings);
+        ClassIslandSettingsChanged?.Invoke();
+        RefreshClassIslandStatus();
     }
 
     private void FloatingBarScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

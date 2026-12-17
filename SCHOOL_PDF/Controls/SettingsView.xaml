@@ -1,4 +1,4 @@
-<UserControl x:Class="SchoolPdf.Controls.SettingsView"
+﻿<UserControl x:Class="SchoolPdf.Controls.SettingsView"
              PreviewMouseWheel="SettingsView_PreviewMouseWheel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -43,6 +43,11 @@
                 <ui:NavigationViewItem Content="画板书写" Tag="boardbar">
                     <ui:NavigationViewItem.Icon>
                         <ic:FluentIcon Icon="Whiteboard" IconVariant="Regular" FontSize="20"/>
+                    </ui:NavigationViewItem.Icon>
+                </ui:NavigationViewItem>
+                <ui:NavigationViewItem Content="联动设置" Tag="classisland">
+                    <ui:NavigationViewItem.Icon>
+                        <ic:FluentIcon Icon="Clock" IconVariant="Regular" FontSize="20"/>
                     </ui:NavigationViewItem.Icon>
                 </ui:NavigationViewItem>
                 <ui:NavigationViewItem Content="墨迹纠正" Tag="inkrecog">
@@ -225,18 +230,33 @@
                                     <ComboBoxItem Content="跟随系统"/>
                                 </ComboBox>
                             </ui:SettingsCard>
+                        </ikw:SimpleStackPanel>
+                    </ScrollViewer>
+                </Grid>
 
-                            <ui:SettingsCard Header="ClassIsland 下课后自动保存并关闭" Description="收到 ClassIsland 下课信号后自动把墨迹保存到原 PDF，保存完成后关闭应用；本地联动端口 127.0.0.1:17890">
+                <!-- ═══ ClassIsland 联动设置页 ═══ -->
+                <Grid x:Name="ClassIslandSection" Visibility="Collapsed" Grid.Row="0" Grid.RowSpan="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,20,0,20">
+                        <ic:FluentIcon Icon="Clock" IconVariant="Regular" IconSize="Resizable" FontSize="32" VerticalAlignment="Center"/>
+                        <TextBlock Text="联动设置" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource ToolbarForegroundBrush}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <ikw:SimpleStackPanel Spacing="4" Margin="0,0,24,24">
+                            <ui:SettingsCard Header="启用 ClassIsland 联动" Description="总开关：关闭后停止监听本地联动端口 127.0.0.1:17890，不再接收课表、上下课事件与自动化命令">
                                 <ui:SettingsCard.HeaderIcon>
                                     <ic:FluentIcon Icon="Clock" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
                                 </ui:SettingsCard.HeaderIcon>
-                                <ui:ToggleSwitch x:Name="ClassIslandAutoSaveCloseToggle"
-                                                 IsOn="{Binding Settings.ClassIslandAutoSaveClose, Mode=TwoWay}"
+                                <ui:ToggleSwitch x:Name="ClassIslandEnabledToggle"
+                                                 IsOn="{Binding Settings.ClassIslandEnabled, Mode=TwoWay}"
                                                  OffContent="关" OnContent="开"
-                                                 Toggled="ClassIslandAutoSaveCloseToggle_Toggled"/>
+                                                 Toggled="ClassIslandSettingsToggle_Toggled"/>
                             </ui:SettingsCard>
 
-                            <ui:SettingsCard Header="ClassIsland 时间与课表" Description="通过 ClassIsland 联动插件实时同步；安装 SchoolTools.StpClassIslandPlugin 后自动显示">
+                            <ui:SettingsCard Header="ClassIsland 连接状态" Description="通过 ClassIsland 联动插件显示当前课程、剩余时间与今日课表；安装 SchoolTools.StpClassIslandPlugin 后自动连接">
                                 <ui:SettingsCard.HeaderIcon>
                                     <ic:FluentIcon Icon="Calendar" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
                                 </ui:SettingsCard.HeaderIcon>
@@ -247,6 +267,88 @@
                                            TextAlignment="Right"
                                            Foreground="{DynamicResource ToolbarForegroundBrush}"/>
                             </ui:SettingsCard>
+
+                            <ikw:SimpleStackPanel x:Name="ClassIslandOptionsPanel" Spacing="4">
+                                <ui:SettingsCard Header="同步时间与课表" Description="接收 ClassIsland 推送的当前课程、剩余时间和今日课表，并据此自动检测上课与下课">
+                                    <ui:SettingsCard.HeaderIcon>
+                                        <ic:FluentIcon Icon="ArrowSync" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                    </ui:SettingsCard.HeaderIcon>
+                                    <ui:ToggleSwitch x:Name="ClassIslandSyncScheduleToggle"
+                                                     IsOn="{Binding Settings.ClassIslandSyncSchedule, Mode=TwoWay}"
+                                                     OffContent="关" OnContent="开"
+                                                     Toggled="ClassIslandSettingsToggle_Toggled"/>
+                                </ui:SettingsCard>
+
+                                <ui:SettingsCard Header="允许自动化命令控制 STP" Description="允许 ClassIsland 插件通过本地联动接口执行打开黑板、切页、保存、打开 PDF 等自动化命令">
+                                    <ui:SettingsCard.HeaderIcon>
+                                        <ic:FluentIcon Icon="Options" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                    </ui:SettingsCard.HeaderIcon>
+                                    <ui:ToggleSwitch x:Name="ClassIslandAllowAutomationToggle"
+                                                     IsOn="{Binding Settings.ClassIslandAllowAutomation, Mode=TwoWay}"
+                                                     OffContent="关" OnContent="开"
+                                                     Toggled="ClassIslandSettingsToggle_Toggled"/>
+                                </ui:SettingsCard>
+
+                                <ui:SettingsCard Header="上课开始时自动打开板中板" Description="检测到进入上课状态时自动打开板中板">
+                                    <ui:SettingsCard.HeaderIcon>
+                                        <ic:FluentIcon Icon="Whiteboard" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                    </ui:SettingsCard.HeaderIcon>
+                                    <ui:ToggleSwitch x:Name="ClassIslandAutoOpenBoardToggle"
+                                                     IsOn="{Binding Settings.ClassIslandAutoOpenBoardOnClassStart, Mode=TwoWay}"
+                                                     OffContent="关" OnContent="开"
+                                                     Toggled="ClassIslandSettingsToggle_Toggled"/>
+                                </ui:SettingsCard>
+
+                                <ui:SettingsCard Header="上课开始时自动切换到画笔" Description="检测到进入上课状态时自动选择画笔工具，方便直接书写">
+                                    <ui:SettingsCard.HeaderIcon>
+                                        <ic:FluentIcon Icon="Pen" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                    </ui:SettingsCard.HeaderIcon>
+                                    <ui:ToggleSwitch x:Name="ClassIslandAutoPenToggle"
+                                                     IsOn="{Binding Settings.ClassIslandAutoPenOnClassStart, Mode=TwoWay}"
+                                                     OffContent="关" OnContent="开"
+                                                     Toggled="ClassIslandSettingsToggle_Toggled"/>
+                                </ui:SettingsCard>
+
+                                <ui:SettingsCard Header="上课开始时自动收起设置" Description="检测到进入上课状态时自动关闭设置页，回到书写界面">
+                                    <ui:SettingsCard.HeaderIcon>
+                                        <ic:FluentIcon Icon="ArrowMinimize" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                    </ui:SettingsCard.HeaderIcon>
+                                    <ui:ToggleSwitch x:Name="ClassIslandCloseSettingsToggle"
+                                                     IsOn="{Binding Settings.ClassIslandCloseSettingsOnClassStart, Mode=TwoWay}"
+                                                     OffContent="关" OnContent="开"
+                                                     Toggled="ClassIslandSettingsToggle_Toggled"/>
+                                </ui:SettingsCard>
+
+                                <ui:SettingsCard Header="下课自动保存墨迹到原 PDF" Description="收到下课信号时自动把墨迹保存回当前打开的 PDF；与「下课自动关闭」互不影响">
+                                    <ui:SettingsCard.HeaderIcon>
+                                        <ic:FluentIcon Icon="Save" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                    </ui:SettingsCard.HeaderIcon>
+                                    <ui:ToggleSwitch x:Name="ClassIslandAutoSaveToggle"
+                                                     IsOn="{Binding Settings.ClassIslandAutoSaveOnClassEnd, Mode=TwoWay}"
+                                                     OffContent="关" OnContent="开"
+                                                     Toggled="ClassIslandSettingsToggle_Toggled"/>
+                                </ui:SettingsCard>
+
+                                <ui:SettingsCard Header="下课自动关闭 STP" Description="收到下课信号时自动关闭应用；若同时开启自动保存，会先保存完成再关闭">
+                                    <ui:SettingsCard.HeaderIcon>
+                                        <ic:FluentIcon Icon="SaveArrowRight" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                    </ui:SettingsCard.HeaderIcon>
+                                    <ui:ToggleSwitch x:Name="ClassIslandAutoCloseToggle"
+                                                     IsOn="{Binding Settings.ClassIslandAutoCloseOnClassEnd, Mode=TwoWay}"
+                                                     OffContent="关" OnContent="开"
+                                                     Toggled="ClassIslandSettingsToggle_Toggled"/>
+                                </ui:SettingsCard>
+
+                                <ui:SettingsCard Header="下课后自动退出板中板" Description="收到下课信号时自动退出板中板，回到 PDF 或主页">
+                                    <ui:SettingsCard.HeaderIcon>
+                                        <ic:FluentIcon Icon="Whiteboard" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                    </ui:SettingsCard.HeaderIcon>
+                                    <ui:ToggleSwitch x:Name="ClassIslandExitBoardToggle"
+                                                     IsOn="{Binding Settings.ClassIslandExitBoardOnClassEnd, Mode=TwoWay}"
+                                                     OffContent="关" OnContent="开"
+                                                     Toggled="ClassIslandSettingsToggle_Toggled"/>
+                                </ui:SettingsCard>
+                            </ikw:SimpleStackPanel>
                         </ikw:SimpleStackPanel>
                     </ScrollViewer>
                 </Grid>
