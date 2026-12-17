@@ -1,0 +1,32 @@
+name: Apply STP 1.2.0
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: contains(github.event.head_commit.message, 'apply stp120')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply 1.2.0 patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 120 -o /tmp/stp120.patch 'https://aka.doubaocdn.com/s/FMdOexAjTI'
+          echo "b80b1d50671d05fc9af0f9605ef4e0b8645fbbab14211d8dc6dcc81b20399105  /tmp/stp120.patch" | sha256sum -c -
+          git apply -p1 --binary /tmp/stp120.patch
+          test -f SCHOOL_PDF/.github/release-notes-1.2.0.md
+          grep -q '<InformationalVersion>1.2.0</InformationalVersion>' SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj
+          grep -q 'classIslandAutoSaveOnClassEnd' SCHOOL_PDF/Models/AppSettings.cs
+          git add -A SCHOOL_PDF
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git commit -m 'feat: STP 1.2.0 正式版源码（板中板/预览/联动设置/版本）'
+          git push origin HEAD:main
