@@ -154,7 +154,7 @@ namespace SchoolPdf.Board
         private void inkCanvas_EditingModeChanged(object sender, RoutedEventArgs e)
         {
             // 停顿强制识别提交在绘笔画时会瞬时切模式：内部切换不触发本处理器的副作用
-            if (_pauseCommitSwitchingMode || _multiTouchModeGuard) return;
+            if (_pauseCommitSwitchingMode || _multiTouchModeGuard || _reapplyingEraserShape) return;
             // 多触摸画笔模式：固定 None，让时间笔锋叠加层成为唯一收墨管线。
             // 否则每根手指 TouchDown 切模式都会让 InkCanvas 释放笔捕获 → LostStylusCapture 误杀活会话，
             // 湿墨丢失后退回等宽 StrokeVisual 预览（"落笔即最终粗细"、"只有一根有笔锋"、偶发丢一根）。

@@ -80,7 +80,7 @@ namespace SchoolPdf.Board
                 // 尺寸 = 触点接触面积 ÷3（判定仍按触点宽度阈值）；光标与洞同源
                 double footprint = PalmEraseMetrics.GetTouchFootprintSize(e);
                 _palmEraseWidth = footprint;
-                inkCanvas.EraserShape = new RectangleStylusShape(footprint, InkCircleCursor.EraserBoardHeight(footprint));
+                SetPointEraserShape(footprint);
                 TouchDownPointsList[e.TouchDevice.Id] = InkCanvasEditingMode.EraseByPoint;
                 inkCanvas.EditingMode = InkCanvasEditingMode.EraseByPoint;
                 ApplyEraserCursor();   // 已处于 EraseByPoint 时 EditingModeChanged 不触发，显式刷新光标
@@ -283,7 +283,7 @@ namespace SchoolPdf.Board
                 {
                     double footprint = PalmEraseMetrics.GetTouchFootprintSize(e);
                     _palmEraseWidth = footprint;   // 光标与洞同源
-                    inkCanvas.EraserShape = new RectangleStylusShape(footprint, InkCircleCursor.EraserBoardHeight(footprint));
+                    SetPointEraserShape(footprint);
                     inkCanvas.EditingMode = InkCanvasEditingMode.EraseByPoint;   // 手掌擦除 = 仅面积擦
                     ApplyEraserCursor();
                 }
@@ -294,7 +294,7 @@ namespace SchoolPdf.Board
                 if (forcePointEraser)
                 {
                     double width = CurrentEraserWidth;   // 统一真源：笔速擦头 / 手掌洞 / 用户设置
-                    inkCanvas.EraserShape = new RectangleStylusShape(width, InkCircleCursor.EraserBoardHeight(width));
+                    SetPointEraserShape(width);
                 }
                 else
                 {
@@ -427,9 +427,10 @@ namespace SchoolPdf.Board
             {
                 _eraseGestureBatchGuard = false;
                 RevertEraseBatchForGesture();   // 兜底：回滚手势期间漏网的擦除（Preview 先于冒泡 MouseUp，提交时批处理已空）
-                inkCanvas.EraserShape = forcePointEraser
-                    ? new RectangleStylusShape(EraserDiameter, InkCircleCursor.EraserBoardHeight(EraserDiameter))
-                    : new EllipseStylusShape(5, 5);   // 恢复真实橡皮形状（同 Main_Grid_TouchDown 公式）
+                if (forcePointEraser)
+                    SetPointEraserShape(CurrentEraserWidth);
+                else
+                    inkCanvas.EraserShape = new EllipseStylusShape(5, 5);   // 恢复真实橡皮形状（同 Main_Grid_TouchDown 公式）
             }
             // 延迟清标记：被中断的那一笔在本 Preview 之后才由 InkCanvas 输入管线提交，
             // 立即清会让"丢弃"守卫漏删（同 PDF 侧 Background 手法）

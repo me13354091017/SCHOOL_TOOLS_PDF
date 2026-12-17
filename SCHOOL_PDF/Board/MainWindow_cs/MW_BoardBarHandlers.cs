@@ -169,7 +169,7 @@ namespace SchoolPdf.Board
             forcePointEraser = true;
             // 直径取 SchoolPdf 设置（EraserSizeSetting 经 15+3.5x 换算，由 MainWindow 注入），与 PDF 批注侧一致；黑板擦 38:56 矩形
             double eraserWidth = CurrentEraserWidth;   // 统一真源：笔速擦头 / 手掌洞 / 用户设置
-            inkCanvas.EraserShape = new RectangleStylusShape(eraserWidth, InkCircleCursor.EraserBoardHeight(eraserWidth));
+            SetPointEraserShape(eraserWidth);
             inkCanvas.EditingMode = InkCanvasEditingMode.EraseByPoint;
             drawingShapeMode = 0;
 

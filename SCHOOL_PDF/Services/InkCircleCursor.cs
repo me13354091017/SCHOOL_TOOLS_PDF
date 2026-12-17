@@ -70,19 +70,16 @@ internal sealed class InkCircleCursor : IDisposable
             // 设计基准 38×56，所有尺寸按设计单位归一后乘缩放（矩形等比，sx == sy）
             double sx = rect.Width / 38.0;
             double sy = rect.Height / 56.0;
-            double r = 4 * sx;                          // 圆角半径（设计 r=4）
-
-            // 1. 主体：米白填充圆角矩形
+            // 1. 主体：米白填充直角矩形（与 WPF RectangleStylusShape 的擦除范围严格同为直角矩形）
             dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0xF2, 0xEE, 0xEB)), null,
-                new RectangleGeometry(rect, r, r));
+                new RectangleGeometry(rect));
 
             // 2. 灰描边（设计厚 1）：内缩半个笔宽，可见外缘 = 擦除矩形边界
             double stroke = sx;
             var inset = new Rect(rect.Left + stroke / 2, rect.Top + stroke / 2,
                 rect.Width - stroke, rect.Height - stroke);
-            double ir = Math.Max(0, r - stroke / 2);
             dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromRgb(0xCD, 0xCD, 0xCD)), stroke),
-                new RectangleGeometry(inset, ir, ir));
+                new RectangleGeometry(inset));
 
             // 3. 双竖条纹：胶囊，x 中心 14.5/23.5、y 17→39（设计单位），浅灰填充 + 25% 灰细描边
             var stripeBrush = new SolidColorBrush(Color.FromRgb(0xD1, 0xCF, 0xCD));

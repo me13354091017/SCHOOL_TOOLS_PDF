@@ -26,8 +26,6 @@ namespace SchoolPdf.Board
         /// <summary>窗口化/全屏底栏模式切换后触发；MainWindow 据此决定 PDF 浮动栏是否浮到画板之上。</summary>
         internal event Action<bool>? MiniToolBarModeChanged;
 
-        /// <summary>画板底栏「全屏」按钮请求切换主窗口全屏（由 MainWindow 统一处理）。</summary>
-        internal event Action? FullScreenToggleRequested;
         private VerticalAlignment _savedCenterAlign;
         private Thickness _savedCenterMargin;
         private System.Windows.Media.Effects.DropShadowEffect? _windowShadow;
@@ -324,24 +322,6 @@ namespace SchoolPdf.Board
                 UpdateToggleWindowChrome(false);
                 ShowNotificationAsync("已还原全屏画板");
             }
-        }
-
-        private void BtnBoardFullScreen_Click(object sender, RoutedEventArgs e)
-        {
-            FullScreenToggleRequested?.Invoke();
-        }
-
-        /// <summary>同步画板底栏「全屏/退出全屏」按钮的图标、文字与提示。</summary>
-        internal void UpdateFullScreenChrome(bool fullScreen)
-        {
-            if (BoardFullScreenIcon != null)
-                BoardFullScreenIcon.Icon = fullScreen
-                    ? FluentIcons.Common.Icon.FullScreenMinimize
-                    : FluentIcons.Common.Icon.FullScreenMaximize;
-            if (BoardFullScreenLabel != null)
-                BoardFullScreenLabel.Text = fullScreen ? "还原" : "全屏";
-            if (BtnBoardFullScreen != null)
-                BtnBoardFullScreen.ToolTip = fullScreen ? "退出全屏（F11）" : "全屏（F11）";
         }
 
         /// <summary>窗口化切换按钮的图标/文字/提示：浮窗态显示"放大"，全屏态显示"窗口化"。</summary>

@@ -804,40 +804,6 @@
                             </Border>
                         </Button>
                         <Button
-                            x:Name="BtnBoardFullScreen"
-                            Width="55"
-                            Height="55"
-                            Margin="0,0,5,0"
-                            Padding="0"
-                            BorderThickness="0"
-                            Click="BtnBoardFullScreen_Click"
-                            ToolTip="全屏（F11）">
-                            <Border
-                                Width="55"
-                                Height="55"
-                                Background="{DynamicResource BoardBarBackground}"
-                                BorderBrush="{DynamicResource BoardBarBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="3">
-                                <Grid Margin="5">
-                                    <ic:FluentIcon
-                                        x:Name="BoardFullScreenIcon"
-                                        Icon="FullScreenMaximize"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Top"
-                                        FontSize="24"
-                                        Foreground="{DynamicResource BoardBarForeground}" />
-                                    <TextBlock
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Bottom"
-                                        FontSize="12"
-                                        Foreground="{DynamicResource BoardBarForeground}"
-                                        x:Name="BoardFullScreenLabel"
-                                        Text="全屏" />
-                                </Grid>
-                            </Border>
-                        </Button>
-                        <Button
                             Width="55"
                             Height="55"
                             Margin="0,0,5,0"
@@ -2801,60 +2767,60 @@
         </Border>
         <Grid x:Name="GridNotifications" Visibility="Collapsed" />
 
-        <!--  黑板页码预览（点击页码打开；对齐希沃白板授课/本应用 PDF 预览）：页面缩略图 + 单页删除 + 删除全部  -->
+        <!--  黑板页码预览：左侧缩略图栏，样式对齐本应用 PDF 缩略图预览（实时画笔缩略图 + 单页删除 + 删除全部）  -->
         <Grid
             x:Name="BoardPagePreviewOverlay"
             Panel.ZIndex="300"
-            Background="#C8000000"
+            Background="#33000000"
             Visibility="Collapsed"
             MouseLeftButtonDown="BoardPagePreviewOverlay_MouseLeftButtonDown">
             <Border
-                MaxWidth="1180"
-                MaxHeight="780"
-                Margin="40"
-                Padding="18"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Background="#F22B2B2B"
-                CornerRadius="14"
+                Width="200"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Stretch"
+                Background="{DynamicResource ThumbnailPanelTranslucentBrush}"
+                BorderBrush="{DynamicResource ToolbarBorderBrush}"
+                BorderThickness="0,0,1,0"
                 MouseLeftButtonDown="BoardPagePreviewPanel_MouseLeftButtonDown">
-                <Grid>
+                <Grid Margin="8">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                    <DockPanel Grid.Row="0" Margin="0,4,0,8">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <Button
                                 x:Name="BtnBoardPreviewDeleteAll"
-                                Margin="0,0,8,0"
-                                Padding="12,6"
+                                Padding="6,2"
                                 Background="#D13438"
                                 BorderThickness="0"
                                 Foreground="White"
+                                FontSize="11"
                                 Content="删除全部"
                                 Click="BtnBoardPreviewDeleteAll_Click" />
                             <Button
-                                Margin="0"
-                                Padding="12,6"
-                                Background="#3D3D3D"
+                                Margin="4,0,0,0"
+                                Padding="6,2"
                                 BorderThickness="0"
-                                Foreground="White"
+                                Foreground="{DynamicResource PrimaryForegroundBrush}"
+                                Background="Transparent"
+                                FontSize="11"
                                 Content="关闭"
                                 Click="BtnBoardPreviewClose_Click" />
                         </StackPanel>
                         <TextBlock
                             x:Name="BoardPreviewTitle"
                             VerticalAlignment="Center"
-                            FontSize="18"
+                            FontSize="12"
                             FontWeight="SemiBold"
-                            Foreground="White"
-                            Text="白板页预览" />
+                            Foreground="{DynamicResource PrimaryForegroundBrush}"
+                            Text="白板页预览"
+                            TextTrimming="CharacterEllipsis" />
                     </DockPanel>
                     <ScrollViewer
                         Grid.Row="1"
                         HorizontalScrollBarVisibility="Disabled"
-                        VerticalScrollBarVisibility="Auto">
+                        VerticalScrollBarVisibility="Hidden">
                         <WrapPanel
                             x:Name="BoardPreviewWrapPanel"
                             HorizontalAlignment="Center"

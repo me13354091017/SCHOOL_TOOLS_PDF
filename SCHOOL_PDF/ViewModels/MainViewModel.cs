@@ -242,6 +242,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>文档打开代际：每次打开/回主页自增；后台侧车晚到时按它校验，换文档后丢弃不串数据。</summary>
     private int _openGeneration;
+    private TaskCompletionSource<bool>? _openFirstScreenSignal;   // 首屏就绪信号：侧车哈希/尺寸全量扫描都等首屏后再跑
 
     /// <summary>最近一次打开流程的“墨迹/侧车恢复”任务（首屏 PDF 先显示，侧车在后台继续恢复）。</summary>
     private Task _sidecarRestoreTask = Task.CompletedTask;
@@ -532,7 +533,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Settings = SettingsService.Load();
         ApplyDefaultInkOptions();   // 「默认选项」作为启动初始值（打开文档后由 ApplyDocumentMenuState 按文档记忆覆盖）
         InkTool.IsStrokeEraser = Settings.EraserModeByStrokeSetting;   // 橡皮模式（面积擦/墨迹擦）恢复
-        InkTool.IsSpeedEraser = Settings.SpeedEraserEnabled;            // 笔速橡皮开关恢复
+        InkTool.IsSpeedEraser = false;                                  // 笔速橡皮已移除：强制关闭（兼容旧设置残留）
+        Settings.SpeedEraserEnabled = false;
         // 恢复上次批注墨迹选项（LoadFromSettings：装入各类型记忆并按记忆页签类型装入活动值）
         InkTool.FitToCurve = Settings.IsFitToCurve;
         InkTool.IsUselightThemeColor = Settings.UseLightThemeColor;
@@ -767,7 +769,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var keepState = _preserveViewStateOnNextOpen;
         _preserveViewStateOnNextOpen = null;
         IReadOnlyDictionary<string, string> initialViewState = keepState ?? EmptyViewState;
-        Task<InkStoreService?>? storeTask = null;
+        string? storePathToOpen = null;
+        var firstScreenSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _openFirstScreenSignal = firstScreenSignal;
         try
         {
             ConsoleLog.Write("PDF打开", $"开始: {path}");
@@ -787,23 +791,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             // 关闭"自动保存"= 完全停用：不建库不恢复（E1）；打开 .uink 时也禁用侧车保存（避免在旁边生成/写入侧车）
             bool autoSave = Settings.IsAutoSaveInk && !disableSidecar;
 
-            // 侧车（算内容哈希、定位/迁移、整份解析）与 PDF 打开互不相干：先在后台开起来，
-            // 但不等待它——阶段一只等 PDF 本体，墨迹与菜单记忆随后由阶段二恢复。
+            // 侧车（算内容哈希、定位/迁移、整份解析）不放在首屏关键路径上（借鉴 ViewPDF）：先只记路径，
+            // 等首屏页位图就绪后再在后台打开侧车，避免大 PDF 首屏被整份哈希抢占磁盘/CPU。
             if (autoSave)
-            {
-                string storePath = inkStorePath ?? path;
-                storeTask = Task.Run(() => InkStoreService.TryOpen(storePath));
-            }
+                storePathToOpen = inkStorePath ?? path;
             else
-            {
                 ConsoleLog.Write("PDF打开", "墨迹恢复: 自动保存关闭，跳过哈希验证");
-            }
 
-            // 阶段一：背景打开 PDF 并一次持锁取完页面/缩略图尺寸（只等 PDF，不等侧车）
+            // 阶段一：背景打开 PDF，首屏只读第 1 页真实尺寸、其余页先按第 1 页比例估算（后台扫描后回填）
             var (pageSizes, thumbSizes) = await Task.Run(() =>
             {
                 _pdf.OpenDocument(path, password);
-                return _pdf.GetPageSizes(targetWidth, ThumbnailWidth);
+                return _pdf.GetPageSizesQuick(targetWidth, ThumbnailWidth);
             });
 
             // 回 UI 线程：先把 PDF 页面建出来显示（菜单先按保留/默认状态，侧车到达后再覆盖）
@@ -838,20 +837,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 BeginOpenPreload();
             }));
 
-            // 阶段二：侧车到达后恢复菜单记忆 / 旋转 / 缩放滚动位置 / 画板槽位 / 页墨迹（不阻塞首屏）
-            var restoreTask = ContinueOpenSidecarAsync(generation, storeTask, pageSizes, initialViewState, viewAppliedInPhase1);
+            // 阶段二：等首屏就绪→后台打开侧车→恢复菜单记忆 / 旋转 / 缩放滚动位置 / 画板槽位 / 页墨迹
+            var restoreTask = ContinueOpenSidecarAsync(generation, storePathToOpen, pageSizes, initialViewState, viewAppliedInPhase1);
             _sidecarRestoreTask = restoreTask;
             await restoreTask;
         }
         catch (PdfRenderService.PasswordRequiredException)
         {
-            DiscardPendingStore(storeTask);
+            firstScreenSignal.TrySetResult(false);
             ConsoleLog.Write("PDF打开", "需要密码");
             await ShowPasswordDialog(path);   // 加载页保持打开，密码框盖在其上；撤页在弹窗放弃出口做
         }
         catch (Exception ex)
         {
-            DiscardPendingStore(storeTask);
+            firstScreenSignal.TrySetResult(false);
             IsOpeningPdf = false;   // 失败路径撤加载页（成功路径由首屏就绪轮询撤），再弹错误框
             ConsoleLog.Write("PDF打开", $"打开失败: {ex}");
             App.Log("OpenPdfFile", ex);
@@ -861,18 +860,27 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>阶段二：等侧车就绪后恢复菜单状态、逐页旋转、缩放/滚动位置、画板与页墨迹。
     /// 若期间已切换文档/回主页（代际不符）则丢弃侧车，不碰当前界面。</summary>
-    private async Task ContinueOpenSidecarAsync(int generation, Task<InkStoreService?>? storeTask,
+    private async Task ContinueOpenSidecarAsync(int generation, string? storePath,
         PageSize[] pageSizes, IReadOnlyDictionary<string, string> initialViewState, bool viewAppliedInPhase1)
     {
         InkStoreService? store = null;
-        try
+        if (storePath != null)
         {
-            if (storeTask != null)
-                store = await storeTask;
-        }
-        catch (Exception ex)
-        {
-            App.Log("OpenPdfFile.Sidecar", ex);
+            var firstScreen = _openFirstScreenSignal;
+            if (firstScreen != null)
+            {
+                try { await firstScreen.Task; } catch { }
+            }
+            if (generation != _openGeneration || !HasPdf)
+                return;
+            try
+            {
+                store = await Task.Run(() => InkStoreService.TryOpen(storePath));
+            }
+            catch (Exception ex)
+            {
+                App.Log("OpenPdfFile.Sidecar", ex);
+            }
         }
         if (generation != _openGeneration || !HasPdf)
         {
@@ -1273,9 +1281,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         try
         {
-            if (!IsOpeningPdf)
+            if (!IsOpeningPdf && !_isPreloadingOpen)
             {
-                _openReadyTimer?.Stop();   // 加载页已撤（被别的路径提前收尾）：停轮询即可
+                _openReadyTimer?.Stop();   // 预热已结束（被别的路径提前收尾）：停轮询即可
                 return;
             }
             if (!HasPdf || Pages.Count == 0 || _openPreloadTotal <= 0)
@@ -1313,6 +1321,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (advanced)
                 OpenProgressText = FormatPreloadProgress(_openPreloadIndex);
 
+            // 首屏（第 1 页）位图就绪即撤加载页，剩余页继续在后台预热（借鉴 ViewPDF 首屏优先）
+            if (IsOpeningPdf && _openPreloadIndex >= 1)
+                DismissOpenLoadingOverlay();
+
             if (_openPreloadIndex >= _openPreloadTotal)
             {
                 FinishOpenPreload();
@@ -1337,6 +1349,67 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private bool PreloadGaveUp(int index) =>
         _preloadAttempts.TryGetValue(index, out int tries) && tries >= 3;
 
+    /// <summary>撤加载页：只撤遮罩，不打断后台预热；同时放行侧车哈希与真实页尺寸的后台扫描。</summary>
+    private void DismissOpenLoadingOverlay()
+    {
+        if (!IsOpeningPdf)
+            return;
+        IsOpeningPdf = false;
+        _openFirstScreenSignal?.TrySetResult(true);
+        _ = ScanActualPageSizesAsync(_openGeneration);
+    }
+
+    /// <summary>后台扫描全部页真实尺寸（首屏时其它页按首页比例估算），有差异再回填，防止混合横竖页尺寸错误。</summary>
+    private async Task ScanActualPageSizesAsync(int generation)
+    {
+        try
+        {
+            int targetWidth = _targetPageWidth;
+            var (actualPages, actualThumbs) = await Task.Run(() => _pdf.GetPageSizes(targetWidth, ThumbnailWidth));
+            if (generation != _openGeneration || !HasPdf)
+                return;
+            if (Pages.Count != actualPages.Length || Thumbnails.Count != actualThumbs.Length)
+                return;
+            bool changed = false;
+            for (int i = 0; i < actualPages.Length; i++)
+            {
+                var page = Pages[i];
+                var ap = actualPages[i];
+                if (page.ContentWidth != ap.Width || page.ContentHeight != ap.Height)
+                {
+                    page.ContentWidth = ap.Width;
+                    page.ContentHeight = ap.Height;
+                    ApplyPageRotation(page, page.Rotation);
+                    page.Image = null;   // 槽位变了：按正确尺寸重渲染
+                    changed = true;
+                }
+                var thumb = Thumbnails[i];
+                var at = actualThumbs[i];
+                if (thumb.NaturalWidth != at.Width || thumb.NaturalHeight != at.Height)
+                {
+                    thumb.NaturalWidth = at.Width;
+                    thumb.NaturalHeight = at.Height;
+                    ApplyThumbnailRotation(thumb, thumb.Rotation);
+                    thumb.Image = null;
+                    thumb.IsLoading = false;
+                    changed = true;
+                }
+            }
+            if (!changed)
+                return;
+            RebuildPageTopDips();
+            RebuildThumbTopDips();
+            _loadedStartIndex = _loadedEndIndex = -1;
+            _thumbLoadedStartIndex = _thumbLoadedEndIndex = -1;
+            if (_lastViewportHeight > 0)
+                UpdateVisiblePages(_lastVerticalOffset, _lastViewportHeight);
+        }
+        catch (Exception ex)
+        {
+            App.Log("OpenPdfFile.ActualPageSizes", ex);
+        }
+    }
+
     /// <summary>收尾：停轮询、清文案、撤加载页，并把可见页交回常规渲染策略（放大补清晰位图）。</summary>
     private void FinishOpenPreload()
     {
@@ -1348,7 +1421,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _isPreloadingOpen = false;
         _openProgressText = string.Empty;
         OnPropertyChanged(nameof(OpenProgressText));
-        IsOpeningPdf = false;
+        DismissOpenLoadingOverlay();
 
         if (HasPdf && _lastViewportHeight > 0)
         {

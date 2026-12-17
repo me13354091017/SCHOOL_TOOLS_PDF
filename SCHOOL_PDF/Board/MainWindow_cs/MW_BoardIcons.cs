@@ -184,7 +184,7 @@ namespace SchoolPdf.Board
             if (forcePointEraser)
             {
                 double width = CurrentEraserWidth;   // 统一真源：笔速擦头 / 手掌洞 / 用户设置
-                inkCanvas.EraserShape = new RectangleStylusShape(width, InkCircleCursor.EraserBoardHeight(width));
+                SetPointEraserShape(width);
             }
             else
                 inkCanvas.EraserShape = new EllipseStylusShape(5, 5);

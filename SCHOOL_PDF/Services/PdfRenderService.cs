@@ -412,6 +412,37 @@ public sealed class PdfRenderService : IDisposable
         }
     }
 
+    /// <summary>首屏快速尺寸：只读第 1 页真实尺寸，其余页先按第 1 页宽高比估算（借鉴 ViewPDF 首屏优化）。
+    /// 真实逐页尺寸由后台扫描完成后通过 ApplyActualPageSizes 回填，避免几百页文档打开时逐页阻塞首屏。</summary>
+    public (PageSize[] PageSizes, PageSize[] ThumbSizes) GetPageSizesQuick(int targetWidth, int thumbWidth)
+    {
+        lock (PdfiumInterop.PdfiumLock)
+        {
+            var doc = _doc;
+            if (doc == IntPtr.Zero)
+                throw new InvalidOperationException("文档未打开");
+            int count = Math.Max(0, _pageCount);
+            var pages = new PageSize[count];
+            var thumbs = new PageSize[count];
+            int pw = Math.Max(1, targetWidth);
+            int tw = Math.Max(1, thumbWidth);
+            if (count == 0)
+                return (pages, thumbs);
+            var first = GetPageSizeCachedLocked(doc, 0);
+            double ratio = first.W > 0 && first.H > 0 ? first.H / first.W : 1.0;
+            if (ratio <= 0 || double.IsNaN(ratio) || double.IsInfinity(ratio))
+                ratio = 1.0;
+            int pageH = Math.Max(1, (int)Math.Round(ratio * pw));
+            int thumbH = Math.Max(1, (int)Math.Round(ratio * tw));
+            for (int i = 0; i < count; i++)
+            {
+                pages[i] = new PageSize(pw, pageH);
+                thumbs[i] = new PageSize(tw, thumbH);
+            }
+            return (pages, thumbs);
+        }
+    }
+
     /// <summary>页原生尺寸（pt）带缓存：打开文档逐页取尺寸、随后缩略图逐张渲染时都要 LoadPage，
     /// 缓存后同一页只解析一次（每页密度高的文档省上百次 LoadPage/ClosePage）。调用方须持 PdfiumLock。</summary>
     private (double W, double H) GetPageSizeCachedLocked(IntPtr doc, int pageIndex)

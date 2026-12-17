@@ -114,7 +114,6 @@ namespace SchoolPdf.Board
             CheckEnableTwoFingerGestureBtnColorPrompt();   // ICA MW_SettingsToLoad.cs:404 同款调用
 
             InitBoardCore();   // MW_BoardCore：撤销/重做状态订阅 + 笔画历史跟踪
-            HookBoardSpeedEraser();   // 笔速橡皮：Preview 阶段按速度改 EraserShape
             InitializePauseInkToShape();   // MW_InkToShape：停顿强制识别追踪器挂到 inkCanvas（配置由 MainWindow 推送）
         }
 
@@ -610,13 +609,36 @@ namespace SchoolPdf.Board
 
         /// <summary>橡皮粗细变化时按 EraserDiameter 重建面积擦 EraserShape（光标由 ApplyEraserCursor 同步；
         /// 仅面积擦激活时应用，墨迹擦保持 5×5，与 EraserIcon_Click / ApplyBoardEraserMode 同款 38:56 黑板擦矩形）。</summary>
+        private bool _reapplyingEraserShape;
+
         public void ApplyEraserShape()
         {
             if (forcePointEraser && inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint)
+                SetPointEraserShape(CurrentEraserWidth);
+        }
+
+        /// <summary>设置面积擦矩形并强制重进 EraseByPoint：WPF 在进入编辑模式时缓存擦除形状，
+        /// 只改 EraserShape 时自定义光标会立刻变大/变小，但真实擦除仍用旧尺寸（表现为擦除范围与橡皮不符）。</summary>
+        private void SetPointEraserShape(double width)
+        {
+            var shape = new RectangleStylusShape(width, InkCircleCursor.EraserBoardHeight(width));
+            if (inkCanvas.EditingMode != InkCanvasEditingMode.EraseByPoint || _reapplyingEraserShape)
             {
-                double width = CurrentEraserWidth;
-                inkCanvas.EraserShape = new RectangleStylusShape(width, InkCircleCursor.EraserBoardHeight(width));
+                inkCanvas.EraserShape = shape;
+                return;
             }
+            _reapplyingEraserShape = true;
+            try
+            {
+                inkCanvas.EditingMode = InkCanvasEditingMode.None;
+                inkCanvas.EraserShape = shape;
+                inkCanvas.EditingMode = InkCanvasEditingMode.EraseByPoint;
+            }
+            finally
+            {
+                _reapplyingEraserShape = false;
+            }
+            ApplyInkCursor();
         }
 
         /// <summary>墨迹平滑（FitToCurve，主设置 isFitToCurve；由 MainWindow 注入，作用于新笔画）。</summary>

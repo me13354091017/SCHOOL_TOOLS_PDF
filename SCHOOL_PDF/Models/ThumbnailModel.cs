@@ -8,11 +8,22 @@ public sealed class ThumbnailModel : ViewModelBase
 {
     public int PageIndex { get; init; }
 
+    private int _naturalWidth;
+    private int _naturalHeight;
+
     /// <summary>打开文档时未旋转的缩略图内容尺寸（用于按宽高比推算旋转后的显示尺寸）。</summary>
-    public int NaturalWidth { get; init; }
+    public int NaturalWidth
+    {
+        get => _naturalWidth;
+        set => SetField(ref _naturalWidth, value);
+    }
 
     /// <summary>未旋转的缩略图内容高。</summary>
-    public int NaturalHeight { get; init; }
+    public int NaturalHeight
+    {
+        get => _naturalHeight;
+        set => SetField(ref _naturalHeight, value);
+    }
 
     private int _rotation;
 

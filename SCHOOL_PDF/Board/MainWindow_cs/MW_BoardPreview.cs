@@ -6,16 +6,18 @@ using System.Windows.Ink;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using BoardHelpers = SchoolPdf.Board.Helpers;
 
 namespace SchoolPdf.Board
 {
-    /// <summary>黑板页码预览：点击页码弹出页面缩略图（对齐希沃白板授课 / 本应用 PDF 预览），
-    /// 支持点击缩略图跳页、右上角红色 × 删除单页、顶部「删除全部」清空所有页面。</summary>
+    /// <summary>黑板页码预览：点击页码从左侧滑出缩略图栏（效果对齐本应用 PDF 界面预览），
+    /// 缩略图用当前黑板背景 + 实时笔画绘制，点击跳页、红色 × 删单页、删除全部清空。</summary>
     public partial class BoardView
     {
-        private const double PreviewThumbW = 240;
-        private const double PreviewThumbH = 135;
+        private const double PreviewThumbWidth = 140;
+
+        private DispatcherTimer? _previewRefreshTimer;
 
         /// <summary>打开/关闭黑板页预览。</summary>
         public void ToggleBoardPagePreview()
@@ -29,14 +31,36 @@ namespace SchoolPdf.Board
         /// <summary>显示黑板页预览并刷新缩略图。</summary>
         public void ShowBoardPagePreview()
         {
-            RefreshBoardPagePreview();
             BoardPagePreviewOverlay.Visibility = Visibility.Visible;
+            RefreshBoardPagePreview();
+            inkCanvas.Strokes.StrokesChanged -= BoardPreview_StrokesChanged;
+            inkCanvas.Strokes.StrokesChanged += BoardPreview_StrokesChanged;
         }
 
         /// <summary>关闭黑板页预览。</summary>
         public void HideBoardPagePreview()
         {
+            inkCanvas.Strokes.StrokesChanged -= BoardPreview_StrokesChanged;
+            _previewRefreshTimer?.Stop();
             BoardPagePreviewOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void BoardPreview_StrokesChanged(object sender, StrokeCollectionChangedEventArgs e)
+        {
+            if (BoardPagePreviewOverlay.Visibility != Visibility.Visible)
+                return;
+            _previewRefreshTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _previewRefreshTimer.Stop();
+            _previewRefreshTimer.Tick -= BoardPreviewRefreshTick;
+            _previewRefreshTimer.Tick += BoardPreviewRefreshTick;
+            _previewRefreshTimer.Start();
+        }
+
+        private void BoardPreviewRefreshTick(object? sender, EventArgs e)
+        {
+            _previewRefreshTimer?.Stop();
+            if (BoardPagePreviewOverlay.Visibility == Visibility.Visible)
+                RefreshBoardPagePreview();
         }
 
         private void BtnBoardPagePreview_Click(object sender, RoutedEventArgs e) => ToggleBoardPagePreview();
@@ -48,28 +72,49 @@ namespace SchoolPdf.Board
         }
         private void BoardPagePreviewPanel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => e.Handled = true;
 
+        private (double W, double H) GetPreviewThumbSize()
+        {
+            double boardW = inkCanvas.ActualWidth > 1 ? inkCanvas.ActualWidth : 16;
+            double boardH = inkCanvas.ActualHeight > 1 ? inkCanvas.ActualHeight : 9;
+            double h = Math.Round(PreviewThumbWidth * boardH / Math.Max(1, boardW));
+            return (PreviewThumbWidth, Math.Clamp(h, 60, 220));
+        }
+
+        /// <summary>缩略图背景取真实黑板底色（暗色 #1F1F1F / 白板 #F2F2F2），不再硬编码深绿。</summary>
+        private Brush GetBoardPreviewBackgroundBrush()
+        {
+            if (GridBackgroundCover?.Background is Brush source)
+            {
+                Brush copy = source.Clone();
+                copy.Opacity = 1;
+                copy.Freeze();
+                return copy;
+            }
+            var fallback = new SolidColorBrush(Color.FromRgb(0x1F, 0x1F, 0x1F));
+            fallback.Freeze();
+            return fallback;
+        }
+
         private void RefreshBoardPagePreview()
         {
             BoardPreviewWrapPanel.Children.Clear();
             int total = Math.Max(1, WhiteboardTotalCount);
-            BoardPreviewTitle.Text = $"白板页预览（第 {CurrentWhiteboardIndex} / {total} 页）";
+            BoardPreviewTitle.Text = $"白板页预览 {CurrentWhiteboardIndex}/{total}";
             BtnBoardPreviewDeleteAll.IsEnabled = true;
+            var size = GetPreviewThumbSize();
 
             for (int page = 1; page <= total; page++)
-            {
-                var card = BuildPreviewCard(page, total);
-                BoardPreviewWrapPanel.Children.Add(card);
-            }
+                BoardPreviewWrapPanel.Children.Add(BuildPreviewCard(page, total, size.W, size.H));
         }
 
-        private UIElement BuildPreviewCard(int page, int total)
+        private UIElement BuildPreviewCard(int page, int total, double thumbW, double thumbH)
         {
             bool isCurrent = page == CurrentWhiteboardIndex;
             var container = new Grid
             {
-                Width = PreviewThumbW + 16,
-                Height = PreviewThumbH + 46,
-                Margin = new Thickness(8)
+                Width = thumbW + 12,
+                Height = thumbH + 42,
+                Margin = new Thickness(0, 0, 0, 10)
             };
 
             var previewBtn = new Button
@@ -85,28 +130,36 @@ namespace SchoolPdf.Board
             var stack = new StackPanel();
             var thumbBorder = new Border
             {
-                Width = PreviewThumbW,
-                Height = PreviewThumbH,
+                Width = thumbW,
+                Height = thumbH,
                 CornerRadius = new CornerRadius(6),
                 ClipToBounds = true,
-                BorderThickness = new Thickness(isCurrent ? 3 : 1),
-                BorderBrush = isCurrent
-                    ? new SolidColorBrush(Color.FromRgb(0x60, 0xCD, 0xFF))
-                    : new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
-                Background = new SolidColorBrush(Color.FromRgb(0x1B, 0x2E, 0x24))
+                BorderThickness = new Thickness(isCurrent ? 2 : 1)
             };
-            var thumbnail = RenderPageThumbnail(page);
+            thumbBorder.SetResourceReference(Border.BackgroundProperty, "CardBackgroundBrush");
+            if (isCurrent)
+                thumbBorder.SetResourceReference(Border.BorderBrushProperty, iNKORE.UI.WPF.Modern.ThemeKeys.AccentFillColorDefaultBrushKey);
+            else
+                thumbBorder.SetResourceReference(Border.BorderBrushProperty, "CardBorderBrush");
+
+            var thumbnail = RenderPageThumbnail(page, thumbW, thumbH);
             if (thumbnail != null)
-                thumbBorder.Child = new Image { Source = thumbnail, Stretch = Stretch.UniformToFill };
+            {
+                var image = new Image { Source = thumbnail, Stretch = Stretch.UniformToFill };
+                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+                thumbBorder.Child = image;
+            }
             stack.Children.Add(thumbBorder);
-            stack.Children.Add(new TextBlock
+            var label = new TextBlock
             {
                 Text = $"第 {page} 页" + (isCurrent ? "（当前）" : ""),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 4, 0, 0),
-                Foreground = isCurrent ? new SolidColorBrush(Color.FromRgb(0x60, 0xCD, 0xFF)) : Brushes.White,
-                FontSize = 13
-            });
+                FontSize = 11
+            };
+            label.SetResourceReference(TextBlock.ForegroundProperty,
+                isCurrent ? iNKORE.UI.WPF.Modern.ThemeKeys.AccentFillColorDefaultBrushKey : "SecondaryForegroundBrush");
+            stack.Children.Add(label);
             previewBtn.Content = stack;
             previewBtn.Click += (_, _) =>
             {
@@ -119,14 +172,14 @@ namespace SchoolPdf.Board
             // 右上角红色小 ×：删除这一页
             var deleteBtn = new Button
             {
-                Width = 24,
-                Height = 24,
+                Width = 18,
+                Height = 18,
                 Padding = new Thickness(0),
-                Margin = new Thickness(0, 4, 4, 0),
+                Margin = new Thickness(0, 2, 2, 0),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
-                Content = "✕",
-                FontSize = 12,
+                Content = "×",
+                FontSize = 11,
                 FontWeight = FontWeights.Bold,
                 Foreground = Brushes.White,
                 Background = new SolidColorBrush(Color.FromRgb(0xD1, 0x34, 0x38)),
@@ -309,52 +362,37 @@ namespace SchoolPdf.Board
             return result;
         }
 
-        /// <summary>把一页笔画渲染成缩略图位图。</summary>
-        private ImageSource? RenderPageThumbnail(int page)
+        /// <summary>把一页笔画用 DrawingVisual 直接绘制成缩略图（不依赖离屏 InkCanvas 的 Loaded/布局，
+        /// 墨迹实时可见；背景与黑板当前底色一致）。</summary>
+        private ImageSource? RenderPageThumbnail(int page, double thumbW, double thumbH)
         {
             try
             {
                 double boardW = inkCanvas.ActualWidth > 1 ? inkCanvas.ActualWidth : 1920;
                 double boardH = inkCanvas.ActualHeight > 1 ? inkCanvas.ActualHeight : 1080;
-                double scale = Math.Min(PreviewThumbW / boardW, PreviewThumbH / boardH);
-                double offsetX = (PreviewThumbW - boardW * scale) / 2;
-                double offsetY = (PreviewThumbH - boardH * scale) / 2;
+                double scale = Math.Min(thumbW / boardW, thumbH / boardH);
+                double offsetX = (thumbW - boardW * scale) / 2;
+                double offsetY = (thumbH - boardH * scale) / 2;
+                var background = GetBoardPreviewBackgroundBrush();
 
-                var root = new Grid
+                var visual = new DrawingVisual();
+                RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+                using (var dc = visual.RenderOpen())
                 {
-                    Width = PreviewThumbW,
-                    Height = PreviewThumbH,
-                    Background = new SolidColorBrush(Color.FromRgb(0x1B, 0x2E, 0x24)),
-                    ClipToBounds = true
-                };
-                var canvas = new InkCanvas
-                {
-                    Width = boardW,
-                    Height = boardH,
-                    Background = Brushes.Transparent,
-                    EditingMode = InkCanvasEditingMode.None,
-                    RenderTransform = new TransformGroup
-                    {
-                        Children =
-                        {
-                            new ScaleTransform(scale, scale),
-                            new TranslateTransform(offsetX, offsetY)
-                        }
-                    }
-                };
-                var strokes = BuildPreviewStrokes(page);
-                foreach (var stroke in strokes)
-                {
-                    // 克隆后放入离屏 InkCanvas，避免共享同一 Stroke 实例导致渲染异常
-                    canvas.Strokes.Add(new Stroke(stroke.StylusPoints.Clone(), stroke.DrawingAttributes.Clone()));
+                    dc.DrawRectangle(background, null, new Rect(0, 0, thumbW, thumbH));
+                    var transform = new TransformGroup();
+                    transform.Children.Add(new ScaleTransform(scale, scale));
+                    transform.Children.Add(new TranslateTransform(offsetX, offsetY));
+                    dc.PushTransform(transform);
+                    foreach (var stroke in BuildPreviewStrokes(page))
+                        stroke.Draw(dc);
+                    dc.Pop();
                 }
-                root.Children.Add(canvas);
-                root.Measure(new Size(PreviewThumbW, PreviewThumbH));
-                root.Arrange(new Rect(0, 0, PreviewThumbW, PreviewThumbH));
-                root.UpdateLayout();
 
-                var rtb = new RenderTargetBitmap((int)(PreviewThumbW * 2), (int)(PreviewThumbH * 2), 192, 192, PixelFormats.Pbgra32);
-                rtb.Render(root);
+                int pixelW = Math.Max(1, (int)Math.Round(thumbW * 2));
+                int pixelH = Math.Max(1, (int)Math.Round(thumbH * 2));
+                var rtb = new RenderTargetBitmap(pixelW, pixelH, 192, 192, PixelFormats.Pbgra32);
+                rtb.Render(visual);
                 rtb.Freeze();
                 return rtb;
             }
