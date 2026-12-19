@@ -17,7 +17,7 @@ SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF �
 | 仓库 | 说明 |
 | --- | --- |
 | [SCHOOL_TOOLS_PDF](https://github.com/me13354091017/SCHOOL_TOOLS_PDF) | 主仓库：正式版源码与正式 Release，当前为 v1.2.0 |
-| [SCHOOL_TOOLS_PDF_TEST](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST) | 测试仓库：发布 `1.2.1-beta.N` 等测试版 Pre-release，不存放源码；在 STP「设置 → 应用更新 → 选择更新通道 → 测试通道」即可接收测试版更新 |
+| [SCHOOL_TOOLS_PDF_TEST](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST) | 测试仓库：发布 `1.N.N-beta.N` 等测试版 Pre-release，不存放源码；在 STP「设置 → 应用更新 → 选择更新通道 → 测试通道」即可接收测试版更新 |
 | [SCHOOL_TOOLS_PDF_ClassIsland](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_ClassIsland) | ClassIsland 联动插件：把 ClassIsland 的课程、时间与今日课表推送到 STP，并在 ClassIsland「自动化 → 行动」中提供 SCHOOL_TOOLS PDF 分组；仅支持 ClassIsland 2.1.0.1，下载 `.cipx` 安装后在 STP「设置 → 联动设置」开启总开关 |
 
 ## 为什么是 STP
