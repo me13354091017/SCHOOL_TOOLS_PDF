@@ -298,6 +298,35 @@ public sealed class InkStoreService : IDisposable
         return null;
     }
 
+    /// <summary>只读取同目录侧车里的显示位置键（页码/缩放/偏移/旋转），用于打开首屏前确定上次关闭页。
+    /// 不计算 PDF 哈希、不解析墨迹，找不到/损坏时返回 null。</summary>
+    public static Dictionary<string, string>? TryReadQuickViewState(string pdfPath)
+    {
+        try
+        {
+            string sidecar = SidecarPathFor(pdfPath);
+            if (!File.Exists(sidecar))
+                return null;
+            byte[] data = File.ReadAllBytes(sidecar);
+            if (!UInkSidecarCodec.TryReadViewStateOnly(data, out var all) || all.Count == 0)
+                return null;
+            var view = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (k, v) in all)
+            {
+                if (k.Equals("pdf_page", StringComparison.OrdinalIgnoreCase)
+                    || k.Equals("pdf_zoom", StringComparison.OrdinalIgnoreCase)
+                    || k.Equals("pdf_offset", StringComparison.OrdinalIgnoreCase)
+                    || k.StartsWith("pdf_rot_", StringComparison.OrdinalIgnoreCase))
+                    view[k] = v;
+            }
+            return view.Count > 0 ? view : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>读出全部画板槽位墨迹（key=槽位 1..99）。</summary>
     public Dictionary<int, byte[]> LoadBoardSlots()
     {

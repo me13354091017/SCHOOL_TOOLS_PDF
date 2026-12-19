@@ -228,7 +228,7 @@ public sealed class ClassIslandBridgeService : IDisposable
                 else if (path.StartsWith("/event/class-end", StringComparison.OrdinalIgnoreCase)
                          || path.StartsWith("/class-end", StringComparison.OrdinalIgnoreCase))
                 {
-                    TriggerClassEnded();
+                    TriggerClassEnded("explicit-event");
                 }
                 else if (path.StartsWith("/command", StringComparison.OrdinalIgnoreCase))
                 {
@@ -330,14 +330,18 @@ public sealed class ClassIslandBridgeService : IDisposable
             }
             _dispatcher.BeginInvoke(new Action(() => ScheduleUpdated?.Invoke()));
 
-            // 自动检测上课→课间/放学、课间/准备→上课；收到插件显式 /event/class-end 时由 TriggerClassEnded 去抖
+            // 自动检测上课→离开上课状态、课间/准备→上课；收到插件显式 /event/class-end 时由 TriggerClassEnded 去抖。
+            // 不限定只认 Breaking/AfterSchool：ClassIsland 换课/放学/进入预备等都可能离开 OnClass，
+            // 只要从 OnClass 退出且新状态非空就视为下课（比只认两种状态更不容易漏触发自动保存）。
             bool wasOnClass = hadSchedule && IsOnClassState(prevState);
             bool nowOnClass = IsOnClassState(incoming.State);
-            bool nowNotOnClass = !nowOnClass
-                                 && (string.Equals(incoming.State, "Breaking", StringComparison.OrdinalIgnoreCase)
-                                     || string.Equals(incoming.State, "AfterSchool", StringComparison.OrdinalIgnoreCase));
-            if (wasOnClass && nowNotOnClass)
-                TriggerClassEnded();
+            bool hasValidState = !string.IsNullOrWhiteSpace(incoming.State);
+            bool leftOnClass = wasOnClass && !nowOnClass && hasValidState;
+            if (leftOnClass)
+            {
+                ConsoleLog.Write("ClassIsland", $"课表状态检测到下课: {prevState} -> {incoming.State}");
+                TriggerClassEnded("schedule-state");
+            }
             else if (hadSchedule && !wasOnClass && nowOnClass)
                 TriggerClassStarted();
         }
@@ -359,18 +363,20 @@ public sealed class ClassIslandBridgeService : IDisposable
         _dispatcher.BeginInvoke(new Action(() => ClassStarted?.Invoke()));
     }
 
-    private void TriggerClassEnded()
+    private void TriggerClassEnded(string source)
     {
         var now = DateTime.UtcNow;
         lock (_stateLock)
         {
-            if ((now - _lastClassEndUtc).TotalSeconds < 2)
+            if ((now - _lastClassEndUtc).TotalSeconds < 2 || (now - _lastClassEndEventUtc).TotalSeconds < 2)
+            {
+                ConsoleLog.Write("ClassIsland", $"下课信号已去抖忽略: 来源={source}, 距上次={(now - _lastClassEndUtc).TotalSeconds:F1}s");
                 return;
-            if ((now - _lastClassEndEventUtc).TotalSeconds < 15)
-                return;
+            }
             _lastClassEndUtc = now;
             _lastClassEndEventUtc = now;
         }
+        ConsoleLog.Write("ClassIsland", $"触发下课事件: 来源={source}");
         _dispatcher.BeginInvoke(new Action(() => ClassEnded?.Invoke()));
     }
 

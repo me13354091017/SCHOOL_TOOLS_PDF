@@ -587,16 +587,42 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         SettingsService.Save(vm.Settings);
     }
 
+    private bool _classIslandToggleSyncQueued;
+
     private void ClassIslandSettingsToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (Vm is not { } vm)
             return;
-        if (ReferenceEquals(sender, ClassIslandEnabledToggle))
-            vm.Settings.ClassIslandEnabled = ClassIslandEnabledToggle.IsOn;
-        ClassIslandOptionsPanel.IsEnabled = vm.Settings.ClassIslandEnabled;
-        SettingsService.Save(vm.Settings);
-        ClassIslandSettingsChanged?.Invoke();
-        RefreshClassIslandStatus();
+        if (!ClassIslandEnabledToggle.IsLoaded)
+            return;
+        // 总开关 UI 可用性即时反馈（是否写盘等绑定同步完再统一处理）
+        ClassIslandOptionsPanel.IsEnabled = ClassIslandEnabledToggle.IsOn;
+        // 延后到所有 TwoWay 绑定完成后再统一读取所有开关并保存：
+        // 1) 避免 Toggled 早于绑定源更新，存下旧值（之前导致「下课自动保存」等重启后回退）；
+        // 2) 避免初始化/换 DataContext 时个别开关还没赋上绑定值就把默认 false 写回设置。
+        if (_classIslandToggleSyncQueued)
+            return;
+        _classIslandToggleSyncQueued = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            _classIslandToggleSyncQueued = false;
+            if (Vm is not { } current)
+                return;
+            var s = current.Settings;
+            s.ClassIslandEnabled = ClassIslandEnabledToggle.IsOn;
+            s.ClassIslandSyncSchedule = ClassIslandSyncScheduleToggle.IsOn;
+            s.ClassIslandAllowAutomation = ClassIslandAllowAutomationToggle.IsOn;
+            s.ClassIslandAutoOpenBoardOnClassStart = ClassIslandAutoOpenBoardToggle.IsOn;
+            s.ClassIslandAutoPenOnClassStart = ClassIslandAutoPenToggle.IsOn;
+            s.ClassIslandCloseSettingsOnClassStart = ClassIslandCloseSettingsToggle.IsOn;
+            s.ClassIslandAutoSaveOnClassEnd = ClassIslandAutoSaveToggle.IsOn;
+            s.ClassIslandAutoCloseOnClassEnd = ClassIslandAutoCloseToggle.IsOn;
+            s.ClassIslandExitBoardOnClassEnd = ClassIslandExitBoardToggle.IsOn;
+            ClassIslandOptionsPanel.IsEnabled = s.ClassIslandEnabled;
+            SettingsService.Save(s);
+            ClassIslandSettingsChanged?.Invoke();
+            RefreshClassIslandStatus();
+        }));
     }
 
     private void FloatingBarScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

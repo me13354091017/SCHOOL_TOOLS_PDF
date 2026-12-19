@@ -25,8 +25,8 @@ public sealed record InkRestoreData(InkStoreService? Store, Dictionary<int, byte
 public sealed class MainViewModel : ViewModelBase, IDisposable
 {
     private const int PageBufferSize = 2;              // 视口两侧的清晰 base 缓冲（±2 页）
-    private const int PagePrefetchPages = 15;          // 视口前后预取页数（远景草稿精度）：文档内最多约 40 页位图
-    private const int PagePrefetchPagesBigFile = 8;    // ≥200MB 超大文件收窄预取，给文件本体的分块读取留内存
+    private const int PagePrefetchPages = 18;          // 视口前后预取页数（远景草稿精度）：打开后围绕所在页上下各 18 页
+    private const int PagePrefetchPagesBigFile = 18;   // 超大文件同样按用户要求预取上下各 18 页（远景页为草稿宽度，内存可控）
     private const int DraftRenderWidth = 1024;         // 远景预取页草稿宽度：先占位不白屏，进入视口再升级
     private const int FullPreloadMaxPages = 100;       // ≤100 页且预算内才整份预热，更大一律窗口懒加载
     private const long LargeFileBytes = 200L * 1024 * 1024;   // 超过 200MB：分块读取 + 收窄预取 + 禁整份预热
@@ -43,7 +43,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private const int MaxRenderWidth = 4096;
     private const int MaxBaseWidth = 2048;   // KillerPDF 连续 base 预算
     private const int ScrollDebounceMs = 50;
-    private const int ScrollIdleMs = 260;   // 滚动停止多久后恢复 HighQuality 重采样   // 滚动停止：只补 base，不清晰
+    private const int ScrollIdleMs = 180;   // 滚动停止多久后恢复 HighQuality 重采样（比原来更快恢复清晰）
+    private const double ScrollDraftThresholdPx = 24.0;   // 移动累计超过该距离才进入低清晰度拖动模式（小幅度移动不降清晰度）
+    private const int ScrollAnchorGapMs = 180;            // 两次滚动间隔超过该值视为新一轮小移动，重新累计
     private const int SharpenDebounceMs = 200;  // 缩放停止后清晰延迟
     private const int ReleaseIdleMs = 1000;    // 无缩放/滚动空闲多久释放内存
     private const int OpenReadyPollMs = 100;      // 首屏就绪轮询间隔
@@ -82,7 +84,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private int _openPreloadTotal;                   // 预热总页数（打开时的页数快照）
     private int _openPreloadKeep;                    // 超预算时保留最近多少页位图（0 = 不留，按常规滚动策略释放）
     private int _preloadPinnedCount;                 // 预算内整份留存的页数：这些页滚出缓冲区也不释放
-    private int _openPreloadWindow;                  // 本次预热覆盖的页数（整份 = Pages.Count；大文档 = 首页窗口）
+    private int _openPreloadWindow;                  // 本次预热覆盖的页数（整份 = Pages.Count；大文档 = 目标页上下各 18 页窗口）
+    private readonly List<int> _openPreloadOrder = new();   // 打开预热顺序：目标页优先，其后上下各 18 页
+    private readonly HashSet<int> _openPreloadPageSet = new();   // 本次预热涉及的页索引（完成回调识别用）
+    private int _openPreloadRangeStart;              // 预热覆盖的连续页范围（0-based，含）
+    private int _openPreloadRangeEnd;                // 预热覆盖的连续页范围（0-based，含）
     private int _prefetchPages = PagePrefetchPages;   // 当前预取半径（超大文件收窄）
     private bool _isBigDocument;                      // ≥200MB：禁整份预热，走分块读取
     private int _lastCoreFirst = -1;                  // 最近一次 LoadPageImages 的"清晰区"范围（视口 ±2）
@@ -96,7 +102,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private bool _zoomActive;                        // 缩放操作进行中（缩放引发的 ScrollChanged 不取消清晰）
     private bool _isZooming;                         // 缩放交互进行中：页面位图用 Linear 插值保证帧率
     private bool _isScrolling;                       // 滚动交互进行中（含惯性）：页面位图同样走 Linear 插值
-    private DispatcherTimer? _scrollIdleTimer;       // 滚动停止 260ms：恢复 HighQuality
+    private DispatcherTimer? _scrollIdleTimer;       // 滚动停止 180ms：恢复 HighQuality
+    private bool _hasScrollAnchor;                   // 本轮滚动累计起点是否有效
+    private double _scrollAnchorHorizontal;          // 本轮滚动累计起点（水平）
+    private double _scrollAnchorVertical;            // 本轮滚动累计起点（垂直）
+    private long _scrollAnchorTick;                  // 上次滚动时刻（Environment.TickCount64）
+    private int _motionDraftLo = -1;                 // 当前挂移动草稿缓存的连续页范围（只给视口附近挂，避免全文档建缓存卡顿）
+    private int _motionDraftHi = -1;                 // 同上
+    private int _highlightedThumbIndex = -1;         // 当前缩略图高亮索引（增量更新，避免每次遍历全部缩略图）
+    private readonly HashSet<int> _loadedBlockPages = new();   // 已实例化墨迹层的页（避免每帧遍历全部 Pages）
     private int _lastRangeFirst = -1;                // 上次可见范围（检测"有页退出视口"）
     private int _lastRangeLast = -1;
     private double[] _pageTopDips = Array.Empty<double>();   // 页面顶部 DIP 前缀和（未缩放，供二分找可见页）
@@ -123,6 +137,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>应用设置（加载自用户数据目录 Settings.json，由设置面板绑定修改）。</summary>
     public AppSettings Settings { get; }
+
+    /// <summary>当前打开的 PDF 完整路径（无文档时为 null）。供“上次关闭位置”记忆使用。</summary>
+    public string? DocumentPath => _pdf.DocumentPath;
 
     private bool _hasPdf;
 
@@ -324,26 +341,103 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>缩放或滚动任一进行中：XAML 据此在 HighQuality / Linear 之间切换位图重采样质量。</summary>
     public bool IsInteracting => _isZooming || _isScrolling;
 
-    /// <summary>移动期间降低显示清晰度：把各页 IsMotionDraft 与 IsInteracting 同步，
-    /// XAML 据此挂/撤低分辨率 BitmapCache（移动时模糊但流畅，静止后恢复高清）。</summary>
+    /// <summary>移动期间降低显示清晰度：只给视口上下各 2 页挂低分辨率 BitmapCache（原有实现遍历整份文档，
+    /// 几百页文档每次拖动开始/结束都要改数百个绑定并创建缓存，是拖动卡顿与反应慢的主因）。
+    /// XAML 据此挂/撤缓存，移动时流畅，静止后恢复高清。</summary>
     private void UpdateMotionDraft()
     {
-        bool draft = IsInteracting;
-        for (int i = 0; i < Pages.Count; i++)
+        if (!IsInteracting || !HasPdf || Pages.Count == 0)
         {
-            if (Pages[i].IsMotionDraft != draft)
-                Pages[i].IsMotionDraft = draft;
+            ClearMotionDraftRange();
+            return;
         }
+        int first = 0, last = 0;
+        if (_lastViewportHeight > 0)
+            (first, last) = GetVisiblePageRange(_lastVerticalOffset, _lastViewportHeight);
+        int lo = Math.Max(0, Math.Min(first, Pages.Count - 1) - 2);
+        int hi = Math.Min(Pages.Count - 1, Math.Max(last, 0) + 2);
+        ApplyMotionDraftRange(lo, hi);
     }
 
-    /// <summary>滚动活动打点：每次真实位移刷新 260ms 空闲计时，停下即恢复高质量重采样。</summary>
+    private void ApplyMotionDraftRange(int lo, int hi)
+    {
+        if (lo == _motionDraftLo && hi == _motionDraftHi)
+            return;
+        if (_motionDraftLo >= 0)
+        {
+            int oldHi = Math.Min(_motionDraftHi, Pages.Count - 1);
+            for (int i = _motionDraftLo; i <= oldHi; i++)
+            {
+                if ((i < lo || i > hi) && Pages[i].IsMotionDraft)
+                    Pages[i].IsMotionDraft = false;
+            }
+        }
+        for (int i = lo; i <= hi; i++)
+        {
+            bool was = _motionDraftLo >= 0 && i >= _motionDraftLo && i <= _motionDraftHi;
+            if (!was && !Pages[i].IsMotionDraft)
+                Pages[i].IsMotionDraft = true;
+        }
+        _motionDraftLo = lo;
+        _motionDraftHi = hi;
+    }
+
+    private void ClearMotionDraftRange()
+    {
+        if (_motionDraftLo >= 0 && Pages.Count > 0)
+        {
+            int hi = Math.Min(_motionDraftHi, Pages.Count - 1);
+            for (int i = _motionDraftLo; i <= hi; i++)
+            {
+                if (Pages[i].IsMotionDraft)
+                    Pages[i].IsMotionDraft = false;
+            }
+        }
+        _motionDraftLo = _motionDraftHi = -1;
+    }
+
+    /// <summary>滚动活动打点：真实拖动（累计位移越过阈值）才进入低清晰度模式，并刷新 180ms 空闲计时。</summary>
     private void MarkScrollActivity()
     {
         if (!_isScrolling)
             IsScrolling = true;
+        RefreshScrollIdle();
+    }
+
+    private void RefreshScrollIdle()
+    {
         _scrollIdleTimer ??= CreateScrollIdleTimer();
         _scrollIdleTimer.Stop();
         _scrollIdleTimer.Start();
+    }
+
+    /// <summary>ScrollChanged 上报：累计位移超过 ScrollDraftThresholdPx 才触发降清晰度，小幅度移动不模糊；
+    /// 越过阈值的那一帧立即生效，不额外等待，保证拖动响应的及时性。</summary>
+    public void NotifyViewportMotion(double horizontalOffset, double verticalOffset)
+    {
+        if (!HasPdf)
+            return;
+        // 缩放补偿/打开恢复/换页定位产生的 ScrollChanged 不算拖动；清空起点，避免后续小移动误累计。
+        if (_zoomActive || IsOpeningPdf)
+        {
+            _hasScrollAnchor = false;
+            return;
+        }
+        long now = Environment.TickCount64;
+        if (!_hasScrollAnchor || now - _scrollAnchorTick > ScrollAnchorGapMs)
+        {
+            _hasScrollAnchor = true;
+            _scrollAnchorHorizontal = horizontalOffset;
+            _scrollAnchorVertical = verticalOffset;
+        }
+        _scrollAnchorTick = now;
+        double dx = horizontalOffset - _scrollAnchorHorizontal;
+        double dy = verticalOffset - _scrollAnchorVertical;
+        double distance = Math.Sqrt(dx * dx + dy * dy);
+        if (_isScrolling)
+            RefreshScrollIdle();
+        else if (distance >= ScrollDraftThresholdPx)
+            MarkScrollActivity();
     }
 
     private DispatcherTimer CreateScrollIdleTimer()
@@ -352,6 +446,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         timer.Tick += (_, _) =>
         {
             timer.Stop();
+            _hasScrollAnchor = false;
+            _scrollAnchorTick = 0;
             IsScrolling = false;
         };
         return timer;
@@ -389,20 +485,32 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         for (int i = keepLo; i <= keepHi; i++)
         {
             if (!Pages[i].IsBlockLoaded)
+            {
                 Pages[i].IsBlockLoaded = true;      // 触发模板切换 → 建 InkCanvas（绑定同一份 Strokes）
+                _loadedBlockPages.Add(i);
+            }
         }
 
         int releaseLo = Math.Max(0, first - PageBlockRelease);
         int releaseHi = Math.Min(Pages.Count - 1, last + PageBlockRelease);
-        for (int i = 0; i < Pages.Count; i++)
+        if (_loadedBlockPages.Count > 0)
         {
-            if ((i < releaseLo || i > releaseHi) && Pages[i].IsBlockLoaded)
-                Pages[i].IsBlockLoaded = false;     // 释放：墨水在 PageModel.Strokes 里，画布只是视图
+            foreach (int i in _loadedBlockPages.ToArray())
+            {
+                if (i >= 0 && i < Pages.Count && (i < releaseLo || i > releaseHi))
+                {
+                    if (Pages[i].IsBlockLoaded)
+                        Pages[i].IsBlockLoaded = false;     // 释放：墨水在 PageModel.Strokes 里，画布只是视图
+                    _loadedBlockPages.Remove(i);
+                }
+            }
         }
     }
 
     private void ScheduleScrollRender(bool pageExited)
     {
+        if (IsOpeningPdf)
+            return;
         // 缩放引发的变化：滚动 debounce 与 1s 释放交给缩放路径（sharpen/release），此处不重复处理，
         // 避免缩放每 tick 重启计时器并叠加 base 补渲染。
         if (_zoomActive)
@@ -412,17 +520,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // 有页面退出视口才计 1s 释放；否则不重启（避免无谓释放/计时）。
         if (pageExited)
             RestartReleaseTimer();
-        _scrollDebounceTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ScrollDebounceMs) };
+        if (_scrollDebounceTimer == null)
+        {
+            _scrollDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ScrollDebounceMs) };
+            _scrollDebounceTimer.Tick += OnScrollDebounceTick;
+        }
         _scrollDebounceTimer.Stop();
-        _scrollDebounceTimer.Tick -= OnScrollDebounceTick;
-        _scrollDebounceTimer.Tick += OnScrollDebounceTick;
         _scrollDebounceTimer.Start();
     }
 
     private void OnScrollDebounceTick(object? sender, EventArgs e)
     {
         _scrollDebounceTimer!.Stop();
-        _scrollDebounceTimer.Tick -= OnScrollDebounceTick;
         if (!HasPdf || Pages.Count == 0 || _lastViewportHeight <= 0)
             return;
         var (first, last) = GetVisiblePageRange(_lastVerticalOffset, _lastViewportHeight);
@@ -462,17 +571,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>重启 1s 空闲释放计时：无缩放/滚动后把 hi 换回 base，释放大图内存。</summary>
     private void RestartReleaseTimer()
     {
-        _releaseTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ReleaseIdleMs) };
+        if (_releaseTimer == null)
+        {
+            _releaseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ReleaseIdleMs) };
+            _releaseTimer.Tick += OnReleaseTick;
+        }
         _releaseTimer.Stop();
-        _releaseTimer.Tick -= OnReleaseTick;
-        _releaseTimer.Tick += OnReleaseTick;
         _releaseTimer.Start();
     }
 
     private void OnReleaseTick(object? sender, EventArgs e)
     {
         _releaseTimer!.Stop();
-        _releaseTimer.Tick -= OnReleaseTick;
         // 低优先级：等 UI 空闲再执行释放，避免阻塞渲染帧（WPF Dispatcher 支持该优先级）。
         Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,
             new Action(ReleaseVisibleHiToBase));
@@ -771,8 +881,16 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // 保存后重开：本次打开沿用保存前的菜单/显示状态（不消费就作废，仅对紧接着的这一次打开有效）
         var keepState = _preserveViewStateOnNextOpen;
         _preserveViewStateOnNextOpen = null;
-        IReadOnlyDictionary<string, string> initialViewState = keepState ?? EmptyViewState;
         string? storePathToOpen = null;
+        // 打开前轻量定位上次关闭页：优先本机 LastPdfViews 缓存（不读大文件），没有则并行轻量读同目录侧车 view_state；
+        // 这样首屏直接加载上次所在页，不再先加载第 1 页再跳过去。
+        var fastViewState = keepState == null
+            ? PdfViewMemoryService.TryLoadViewState(path)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Task<Dictionary<string, string>?>? quickSidecarTask = null;
+        if (keepState == null && fastViewState.Count == 0 && Settings.IsAutoSaveInk && !disableSidecar)
+            quickSidecarTask = Task.Run(() => InkStoreService.TryReadQuickViewState(path));
+        IReadOnlyDictionary<string, string> initialViewState = keepState ?? fastViewState;
         var firstScreenSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _openFirstScreenSignal = firstScreenSignal;
         try
@@ -801,23 +919,45 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             else
                 ConsoleLog.Write("PDF打开", "墨迹恢复: 自动保存关闭，跳过哈希验证");
 
-            // 阶段一：背景打开 PDF，首屏只读第 1 页真实尺寸、其余页先按第 1 页比例估算（后台扫描后回填）
+            // 阶段一：背景打开 PDF，首屏只读目标页附近的真实尺寸、其余页先按首页比例估算（后台扫描后回填）
             var (pageSizes, thumbSizes) = await Task.Run(() =>
             {
                 _pdf.OpenDocument(path, password);
                 return _pdf.GetPageSizesQuick(targetWidth, ThumbnailWidth);
             });
 
+            if (keepState == null && fastViewState.Count == 0 && quickSidecarTask != null)
+            {
+                try
+                {
+                    var quick = await quickSidecarTask;
+                    if (quick is { Count: > 0 })
+                    {
+                        fastViewState = quick;
+                        initialViewState = quick;
+                    }
+                }
+                catch { /* 快速定位失败按默认第 1 页打开，侧车恢复阶段仍会补上 */ }
+            }
+
+            int initialPage = 1;
+            if (initialViewState.TryGetValue("pdf_page", out var pageStr)
+                && int.TryParse(pageStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedPage))
+                initialPage = parsedPage;
+            initialPage = Math.Clamp(initialPage, 1, Math.Max(1, pageSizes.Length));
+            int initialPageIndex = initialPage - 1;
+
             // 回 UI 线程：先把 PDF 页面建出来显示（菜单先按保留/默认状态，侧车到达后再覆盖）
-            ApplyDocumentMenuState(initialViewState);
+            // 注意：普通打开时 initialViewState 只含页码/缩放/偏移/旋转，不用于菜单记忆，避免把菜单重置成默认后不恢复。
+            ApplyDocumentMenuState(keepState ?? EmptyViewState);
             PdfName = displayName ?? Path.GetFileNameWithoutExtension(path);
             HasPdf = true;
             _pageRotations.Clear();   // 旋转态必须先于 ReloadPages 生效（槽位尺寸按各页旋转角交换）
             foreach (var (index, rotation) in ParsePageRotations(initialViewState))
                 _pageRotations[index] = rotation;
-            await ReloadPages(pageSizes, thumbSizes);
+            await ReloadPages(pageSizes, thumbSizes, initialPageIndex);
 
-            // 显示位置：保存重开用保存前的位置；普通打开先用默认（1.0 / 第 1 页），侧车到达后再恢复
+            // 显示位置：保存重开/上次关闭位置优先；无记录时默认 1.0 / 第 1 页
             bool viewAppliedInPhase1 = initialViewState.Count > 0;
             if (initialViewState.TryGetValue("pdf_zoom", out var zoomStr)
                 && double.TryParse(zoomStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var zoom))
@@ -832,16 +972,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     IsOpeningPdf = false;   // 文档已不在：直接撤加载页，不留死等
                     return;
                 }
-                RestoreScrollFromViewState(initialViewState);
+                RestoreScrollFromViewState(initialViewState, initialPage);
                 // 首屏可见页位图就位即撤加载页（不等墨迹/侧车）；含超时兜底
                 stopwatch.Stop();
                 ConsoleLog.Write("PDF打开",
-                    $"PDF 首屏就绪: 页数={_pdf.PageCount}, 耗时={stopwatch.ElapsedMilliseconds}ms（墨迹后台继续恢复）");
-                BeginOpenPreload();
+                    $"PDF 首屏就绪: 页数={_pdf.PageCount}, 起始页={initialPage}, 耗时={stopwatch.ElapsedMilliseconds}ms（墨迹后台继续恢复）");
+                BeginOpenPreload(initialPageIndex);
             }));
 
-            // 阶段二：等首屏就绪→后台打开侧车→恢复菜单记忆 / 旋转 / 缩放滚动位置 / 画板槽位 / 页墨迹
-            var restoreTask = ContinueOpenSidecarAsync(generation, storePathToOpen, pageSizes, initialViewState, viewAppliedInPhase1);
+            // 阶段二：等首屏就绪→后台打开侧车→恢复菜单记忆 / 旋转 / 画板槽位 / 页墨迹
+            var restoreTask = ContinueOpenSidecarAsync(generation, storePathToOpen, pageSizes,
+                keepState ?? EmptyViewState, fastViewState, viewAppliedInPhase1);
             _sidecarRestoreTask = restoreTask;
             await restoreTask;
         }
@@ -864,7 +1005,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>阶段二：等侧车就绪后恢复菜单状态、逐页旋转、缩放/滚动位置、画板与页墨迹。
     /// 若期间已切换文档/回主页（代际不符）则丢弃侧车，不碰当前界面。</summary>
     private async Task ContinueOpenSidecarAsync(int generation, string? storePath,
-        PageSize[] pageSizes, IReadOnlyDictionary<string, string> initialViewState, bool viewAppliedInPhase1)
+        PageSize[] pageSizes, IReadOnlyDictionary<string, string> keepState,
+        IReadOnlyDictionary<string, string> fastViewState, bool viewAppliedInPhase1)
     {
         InkStoreService? store = null;
         if (storePath != null)
@@ -911,11 +1053,22 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var viewState = store?.LoadViewState() ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         // 保存后重开：以保存前抓的状态为准（画笔颜色/粗细/页签等不被侧车旧值改回去）
-        if (initialViewState.Count > 0)
+        if (keepState.Count > 0)
         {
             var merged = new Dictionary<string, string>(viewState, StringComparer.OrdinalIgnoreCase);
-            foreach (var (k, v) in initialViewState)
+            foreach (var (k, v) in keepState)
                 merged[k] = v;
+            viewState = merged;
+        }
+        else if (fastViewState.Count > 0)
+        {
+            // 首屏前已应用的显示位置（缓存/侧车快读）：并入侧车状态，保留最新页码/缩放/旋转，不覆盖菜单键
+            var merged = new Dictionary<string, string>(viewState, StringComparer.OrdinalIgnoreCase);
+            foreach (var (k, v) in fastViewState)
+            {
+                if (IsRestoredViewKey(k))
+                    merged[k] = v;
+            }
             viewState = merged;
         }
 
@@ -946,19 +1099,29 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 $"墨迹恢复完成: 页数={_pdf.PageCount}, 恢复墨迹页={pageInks.Count}, 画板槽={boardSlots.Count}, 视图键={viewState.Count}");
     }
 
+    private static bool IsRestoredViewKey(string key) =>
+        key.Equals("pdf_page", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("pdf_zoom", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("pdf_offset", StringComparison.OrdinalIgnoreCase)
+        || key.StartsWith("pdf_rot_", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>按 view_state 恢复缩放后的滚动位置（无偏移记录时回退到记录页码的页顶）。</summary>
-    private void RestoreScrollFromViewState(IReadOnlyDictionary<string, string> viewState)
+    private void RestoreScrollFromViewState(IReadOnlyDictionary<string, string> viewState, int fallbackPage = 0)
     {
         double offset = 0;
         bool hasOffset = viewState.TryGetValue("pdf_offset", out var offStr)
                          && double.TryParse(offStr, NumberStyles.Float, CultureInfo.InvariantCulture, out offset);
-        int page = 1;
-        if (viewState.TryGetValue("pdf_page", out var pageStr))
-            int.TryParse(pageStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out page);
+        int page = fallbackPage > 0 ? fallbackPage : 1;
+        if (viewState.TryGetValue("pdf_page", out var pageStr)
+            && int.TryParse(pageStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedPage))
+            page = parsedPage;
+        page = Math.Clamp(page, 1, Math.Max(1, TotalPages));
         if (hasOffset && RequestRestoreScroll != null)
-            RequestRestoreScroll(offset, Math.Max(1, page));
+            RequestRestoreScroll(offset, page);
+        else if (RequestRestoreScroll != null)
+            RequestRestoreScroll(0, page);   // 无偏移：RequestRestoreScroll 回退到页顶
         else
-            GoToPage(Math.Max(1, page));   // 无墨迹文档：滚动复位到页顶，防止继承上一个 PDF 的滚动位置
+            GoToPage(page);
     }
 
     /// <summary>解析 view_state 里的逐页旋转键 pdf_rot_{0-based页索引}（忽略旧版全局 pdf_rotation）。</summary>
@@ -1018,6 +1181,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         RebuildPageTopDips();
         RebuildThumbTopDips();
         _thumbLoadedStartIndex = _thumbLoadedEndIndex = -1;   // 缩略图槽位尺寸变了：强制重载
+        // 旋转改变槽位并清掉已渲染位图：若还在打开预热，从头补齐这些页
+        if (_isPreloadingOpen)
+        {
+            _openPreloadIndex = 0;
+            _preloadAttempts.Clear();
+        }
         if (_lastViewportHeight > 0)
             UpdateVisiblePages(_lastVerticalOffset, _lastViewportHeight);
     }
@@ -1198,14 +1367,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         InkTool.LoadFromSettings(Settings);   // 装入各类型记忆并按记忆页签装入活动值
     }
 
-    /// <summary>打开预热：逐页渲染 base 位图，加载页上实时显示“已加载 k / N 页”，全部页都就绪后才撤加载页。
-    /// 预算内（≤512MB 像素）整份留在内存，滚动时不再出现空白页；超预算只留最近若干页，超大文档最多等 12 秒。</summary>
-    private void BeginOpenPreload()
+    /// <summary>打开预热：先渲染“上次关闭时所在的页面”，随后按上下各 18 页展开预取；
+    /// 加载页上实时显示“已加载 k / N 页”，目标页就绪即撤加载页，其余页继续在后台预热。
+    /// 预算内（≤100 页）整份留在内存；更大文档保留目标页上下各 18 页的预取窗口，更远页滚动时按需加载。</summary>
+    private void BeginOpenPreload(int targetIndex)
     {
         _openReadyElapsedMs = 0;
         _openPreloadIndex = 0;
         _preloadAttempts.Clear();
-        PlanPreload();
+        PlanPreload(targetIndex);
         _openPreloadTotal = _openPreloadWindow;
 
         if (_openPreloadTotal == 0)
@@ -1225,35 +1395,71 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _openReadyTimer.Start();
     }
 
-    /// <summary>预热策略：≤100 页且内存预算内整份预热（滚动不再闪白）；更大或 ≥200MB 只预热首页窗口，
-    /// 其余按视口 ±15 页懒加载，远景页降精度占位。</summary>
-    private void PlanPreload()
+    /// <summary>预热策略：先排目标页（上次关闭所在页），再上下交替排到半径 18 页；
+    /// ≤100 页且内存预算内随后把其余页也预热（整份留存）；更大或 ≥200MB 只保留目标页上下 18 页窗口，
+    /// 其余按视口 ±18 页懒加载，远景页降精度占位。</summary>
+    private void PlanPreload(int targetIndex)
     {
+        int count = Pages.Count;
+        targetIndex = Math.Clamp(targetIndex, 0, Math.Max(0, count - 1));
+        int radius = _prefetchPages;
+        int rangeStart = Math.Max(0, targetIndex - radius);
+        int rangeEnd = Math.Min(count - 1, targetIndex + radius);
+
+        var order = new List<int>();
+        if (count > 0)
+        {
+            order.Add(targetIndex);
+            for (int d = 1; d <= radius; d++)
+            {
+                if (targetIndex - d >= 0) order.Add(targetIndex - d);
+                if (targetIndex + d < count) order.Add(targetIndex + d);
+            }
+        }
+
         long estimate = EstimatePreloadBytes();
-        bool full = Pages.Count <= FullPreloadMaxPages
+        bool full = count <= FullPreloadMaxPages
                     && estimate <= OpenPreloadBudgetBytes
                     && !_isBigDocument;
 
         if (full)
         {
-            _preloadPinnedCount = Pages.Count;   // 预算内：整份留存
+            // 目标页及上下 18 页优先加载，其余页按离目标页由近到远随后补入。
+            for (int d = radius + 1; order.Count < count; d++)
+            {
+                bool added = false;
+                if (targetIndex - d >= 0) { order.Add(targetIndex - d); added = true; }
+                if (targetIndex + d < count) { order.Add(targetIndex + d); added = true; }
+                if (!added) break;
+            }
+            _preloadPinnedCount = count;   // 预算内：整份留存
             _openPreloadKeep = 0;
-            _openPreloadWindow = Pages.Count;
+            _openPreloadWindow = count;
+            _openPreloadRangeStart = 0;
+            _openPreloadRangeEnd = count - 1;
             _lastCoreFirst = 0;
-            _lastCoreLast = Pages.Count - 1;
+            _lastCoreLast = count - 1;
         }
         else
         {
-            _preloadPinnedCount = 0;             // 大文档：滚出预取窗口就释放
+            _preloadPinnedCount = 0;       // 大文档：滚出预取窗口就释放
             _openPreloadKeep = 0;
-            _openPreloadWindow = Math.Min(Pages.Count, _prefetchPages + PageBufferSize + 1);
-            _lastCoreFirst = 0;                  // 预热只把首页 ±2 渲染成 base，其余先草稿占位
-            _lastCoreLast = Math.Min(Pages.Count - 1, PageBufferSize);
+            _openPreloadWindow = order.Count;   // 目标页 + 上下各 18 页（最多 37 页）
+            _openPreloadRangeStart = rangeStart;
+            _openPreloadRangeEnd = rangeEnd;
+            _lastCoreFirst = Math.Max(0, targetIndex - PageBufferSize);   // 只把目标页 ±2 渲染成 base
+            _lastCoreLast = Math.Min(count - 1, targetIndex + PageBufferSize);
         }
 
+        _openPreloadOrder.Clear();
+        _openPreloadOrder.AddRange(order);
+        _openPreloadPageSet.Clear();
+        foreach (int index in order)
+            _openPreloadPageSet.Add(index);
+
         ConsoleLog.Write("PDF打开",
-            $"预热计划: 页={Pages.Count}, 估算={estimate / 1024 / 1024}MB, 整份预热={(full ? "是" : "否")}, " +
-            $"首页窗口={_openPreloadWindow}, 预取半径=±{_prefetchPages}, 大文件={_isBigDocument}");
+            $"预热计划: 页={count}, 起始页={targetIndex + 1}, 估算={estimate / 1024 / 1024}MB, 整份预热={(full ? "是" : "否")}, " +
+            $"预热窗口={_openPreloadWindow}, 预取半径=±{_prefetchPages}, 大文件={_isBigDocument}");
     }
 
     /// <summary>整份 base 位图的像素字节估算（按各页真实宽高）。</summary>
@@ -1274,7 +1480,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         return estimate;
     }
 
-    /// <summary>加载页文案：整份预热报总数，大文档报首页窗口进度。</summary>
+    /// <summary>加载页文案：整份预热报总数，大文档报目标页上下窗口进度。</summary>
     private string FormatPreloadProgress(int loaded) =>
         _openPreloadWindow < Pages.Count
             ? $"正在准备页面 {loaded} / {_openPreloadWindow}"
@@ -1289,42 +1495,52 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 _openReadyTimer?.Stop();   // 预热已结束（被别的路径提前收尾）：停轮询即可
                 return;
             }
-            if (!HasPdf || Pages.Count == 0 || _openPreloadTotal <= 0)
+            if (!HasPdf || Pages.Count == 0 || _openPreloadTotal <= 0 || _openPreloadOrder.Count != _openPreloadTotal)
             {
                 FinishOpenPreload();   // 文档被关掉/换掉：直接放行
                 return;
             }
 
-            // 提前几页一起请求：渲染在后台线程，轮询只负责确认“已就绪”的连续页
+            // 提前几页一起请求：渲染在后台线程，轮询只负责确认“已就绪”的页
             int requestEnd = Math.Min(_openPreloadTotal, _openPreloadIndex + OpenPreloadAhead);
             for (int i = _openPreloadIndex; i < requestEnd; i++)
             {
-                if (Pages[i].Image != null || _pendingPageRenders.Contains(i))
+                int pageIndex = _openPreloadOrder[i];
+                if (pageIndex < 0 || pageIndex >= Pages.Count)
                     continue;
-                _preloadAttempts.TryGetValue(i, out int tries);
+                if (Pages[pageIndex].Image != null || _pendingPageRenders.Contains(pageIndex))
+                    continue;
+                _preloadAttempts.TryGetValue(pageIndex, out int tries);
                 if (tries >= 3)
                     continue;   // 这一页连续渲染失败：不再白渲染，进度直接跳过（坏页不拖死整个打开）
-                _preloadAttempts[i] = tries + 1;
-                StartPageRender(i, wantHi: false);
+                _preloadAttempts[pageIndex] = tries + 1;
+                StartPageRender(pageIndex, wantHi: false);
             }
 
             bool advanced = false;
-            while (_openPreloadIndex < _openPreloadTotal
-                   && (Pages[_openPreloadIndex].Image != null || PreloadGaveUp(_openPreloadIndex)))
+            while (_openPreloadIndex < _openPreloadTotal)
             {
-                int ready = _openPreloadIndex;
+                int pageIndex = _openPreloadOrder[_openPreloadIndex];
+                bool ready = pageIndex >= 0 && pageIndex < Pages.Count
+                             && (Pages[pageIndex].Image != null || PreloadGaveUp(pageIndex));
+                if (!ready)
+                    break;
                 _openPreloadIndex++;
                 advanced = true;
                 // 超预算：只留最近 keep 页，滚太远的照旧释放
-                int release = ready - _openPreloadKeep;
-                if (_openPreloadKeep > 0 && release >= 0 && release < Pages.Count)
-                    Pages[release].Image = null;
+                int release = _openPreloadIndex - 1 - _openPreloadKeep;
+                if (_openPreloadKeep > 0 && release >= 0 && release < _openPreloadOrder.Count)
+                {
+                    int releasePage = _openPreloadOrder[release];
+                    if (releasePage >= 0 && releasePage < Pages.Count)
+                        Pages[releasePage].Image = null;
+                }
             }
 
             if (advanced)
                 OpenProgressText = FormatPreloadProgress(_openPreloadIndex);
 
-            // 首屏（第 1 页）位图就绪即撤加载页，剩余页继续在后台预热（借鉴 ViewPDF 首屏优先）
+            // 目标页（预热顺序第 1 项）位图就绪即撤加载页，剩余页继续在后台预热
             if (IsOpeningPdf && _openPreloadIndex >= 1)
                 DismissOpenLoadingOverlay();
 
@@ -1349,8 +1565,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>该页预热已放弃（连续 3 次渲染失败）：按“已处理”跳过，不让故障页卡住打开进度。</summary>
-    private bool PreloadGaveUp(int index) =>
-        _preloadAttempts.TryGetValue(index, out int tries) && tries >= 3;
+    private bool PreloadGaveUp(int pageIndex) =>
+        _preloadAttempts.TryGetValue(pageIndex, out int tries) && tries >= 3;
 
     /// <summary>撤加载页：只撤遮罩，不打断后台预热；同时放行侧车哈希与真实页尺寸的后台扫描。</summary>
     private void DismissOpenLoadingOverlay()
@@ -1404,6 +1620,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             RebuildThumbTopDips();
             _loadedStartIndex = _loadedEndIndex = -1;
             _thumbLoadedStartIndex = _thumbLoadedEndIndex = -1;
+            // 真实尺寸回填会清掉尺寸变化的页位图：若打开预热还在跑，重置进度让缺失页重新补齐
+            if (_isPreloadingOpen)
+            {
+                _openPreloadIndex = 0;
+                _preloadAttempts.Clear();
+            }
             if (_lastViewportHeight > 0)
                 UpdateVisiblePages(_lastVerticalOffset, _lastViewportHeight);
         }
@@ -1428,10 +1650,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         if (HasPdf && _lastViewportHeight > 0)
         {
-            // 预热位图是直接塞进页模型的：把记账范围设成"刚预热的这一段"，
-            // 随后的常规加载只会释放预热窗口外多渲染的那几页（整份预热时全 pin，不会释放）。
-            _loadedStartIndex = 0;
-            _loadedEndIndex = Math.Max(0, _openPreloadTotal - 1);
+            // 预热位图是直接塞进页模型的：记账范围设成"刚预热的这一段"，避免常规策略误判为未加载
+            _loadedStartIndex = _openPreloadRangeStart;
+            _loadedEndIndex = _openPreloadRangeEnd;
             UpdateVisiblePages(_lastVerticalOffset, _lastViewportHeight);
         }
     }
@@ -1450,6 +1671,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _pdf.CloseDocument();
         Pages.Clear();
         Thumbnails.Clear();
+        _loadedBlockPages.Clear();
+        _highlightedThumbIndex = -1;
+        _motionDraftLo = _motionDraftHi = -1;
+        _openPreloadOrder.Clear();
         _pageTopDips = Array.Empty<double>();
         _thumbTopDips = Array.Empty<double>();
         _loadedStartIndex = _loadedEndIndex = -1;
@@ -1471,7 +1696,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>按当前视口宽度重建全部页面模型，并加载可见页（尺寸由后台线程预算好传入）。
     /// 容器拆除/填充按 8ms 时间片分批、批间让帧：非虚拟化 ItemsControl 的全量容器实现若集中在一个
     /// 布局帧会冻结 ProgressRing 动画——分批 = 每帧只实现一批，总成本不变只摊薄。</summary>
-    private async Task ReloadPages(PageSize[] pageSizes, PageSize[] thumbSizes)
+    private async Task ReloadPages(PageSize[] pageSizes, PageSize[] thumbSizes, int initialPageIndex)
     {
         _isRebuildingPages = true;   // 中间态抑制 UpdateVisiblePages（Pages 与 _pageTopDips 暂不一致）
         // 换文档：作废上一份文档的渲染取消源（在途任务回调里发现页模型已换会自行丢弃）
@@ -1483,6 +1708,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _scrollDebounceTimer?.Stop();
         _sharpenTimer?.Stop();
         _releaseTimer?.Stop();
+        _scrollIdleTimer?.Stop();
+        _zoomActive = false;
+        _hasScrollAnchor = false;
+        _scrollAnchorTick = 0;
+        if (_isZooming) IsZooming = false;
+        if (_isScrolling) IsScrolling = false;
 
         _pdf.ClearCache();
         _openReadyTimer?.Stop();   // 换文档：上一份的预热轮询作废
@@ -1496,7 +1727,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _loadedEndIndex = -1;
         _thumbLoadedStartIndex = -1;
         _thumbLoadedEndIndex = -1;
-        _firstVisiblePageIndex = 0;
+        _loadedBlockPages.Clear();
+        _motionDraftLo = _motionDraftHi = -1;
+        _highlightedThumbIndex = -1;
+        _openPreloadOrder.Clear();
+        _openPreloadPageSet.Clear();
+        _lastRangeFirst = _lastRangeLast = -1;
+        _lastVerticalOffset = 0;
+        initialPageIndex = Math.Clamp(initialPageIndex, 0, Math.Max(0, pageSizes.Length - 1));
+        _firstVisiblePageIndex = initialPageIndex;
         _targetPageWidth = Math.Max(400, _viewportWidth - 40);
         _widthFit = 1.0;   // 新文档：宽度适配复位（页面尺寸固定，宽度变化只改此系数）
 
@@ -1548,8 +1787,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 Rotation = rotation,
             };
             ApplyPageRotation(page, rotation);
-            // 块级懒加载：打开时只给首屏几页建墨迹层，其余页留空占位（滚动/跳页时再补）
-            page.IsBlockLoaded = i <= PageBlockPreload;
+            // 块级懒加载：打开时只给上次所在页附近建墨迹层，其余页留空占位（滚动/跳页时再补）
+            page.IsBlockLoaded = Math.Abs(i - initialPageIndex) <= PageBlockPreload;
+            if (page.IsBlockLoaded)
+                _loadedBlockPages.Add(i);
             Pages.Add(page);
             if (sw.ElapsedMilliseconds - lastSlice >= RebuildPageSliceMs)
             {
@@ -1566,28 +1807,24 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         OnPropertyChanged(nameof(TotalPages));
         OnPropertyChanged(nameof(CurrentPage));
+        SyncPageNumberText();
 
         InkTool.ClearHistory();   // 新文档：旧命令引用的 PageModel 已销毁，清空撤销/重做栈
 
-        UpdateThumbnailHighlight();   // 初始高亮当前页（首次 first==0 不触发 UpdateVisiblePages 的变更分支）
+        UpdateThumbnailHighlight();   // 初始高亮上次所在页
         UpdateMotionDraft();          // 新页模型同步当前移动清晰度状态（换文档时若仍在滚动/缩放态）
 
-        if (_lastViewportHeight > 0)
-            UpdateVisiblePages(_lastVerticalOffset, _lastViewportHeight);
-        else
-            LoadPageImages(0, Math.Min(PageBufferSize, Pages.Count - 1), needHiInViewport: false);   // 初始只补 base
+        // 首屏位图不在 ReloadPages 里抢跑：由 OpenPdfFile 完成滚动定位后调用 BeginOpenPreload(initialPageIndex)，
+        // 优先渲染上次关闭页，再加载该页上下各 18 页。
     }
 
     /// <summary>滚动/内容位置变化时：实时更新当前页指示与缩略图高亮，位图渲染走去抖（滚动期间不刷新位图）。</summary>
     public void UpdateVisiblePages(double verticalOffset, double viewportHeight)
     {
-        bool moved = Math.Abs(verticalOffset - _lastVerticalOffset) > 0.5;
         _lastVerticalOffset = verticalOffset;
         _lastViewportHeight = viewportHeight;
-        if (moved)
-            MarkScrollActivity();   // 真实位移才降采样；缩放引发的重复回调不触发
 
-        if (_isRebuildingPages)   // 重建中间态：Pages 与 _pageTopDips 不一致，跳过本轮（末尾 ReloadPages 会补调一次）
+        if (_isRebuildingPages)   // 重建中间态：Pages 与 _pageTopDips 不一致，跳过本轮
             return;
         if (!HasPdf || Pages.Count == 0 || viewportHeight <= 0)
             return;
@@ -1607,6 +1844,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             SyncPageNumberText();
         }
 
+        // 移动草稿缓存只覆盖视口附近页：滚动换页时增量换挂，避免新进入视口的页仍是高清而反复缓存重建。
+        if (IsInteracting)
+            UpdateMotionDraft();
+
+        // 打开预热阶段由 BeginOpenPreload 按目标页上下 ±18 页统一调度，不走常规滚动加载。
+        if (IsOpeningPdf)
+            return;
+
         // 块级懒加载：滚动中不建画布（避免每帧搭 InkCanvas 卡手），停下后由 OnScrollDebounceTick 补
         if (!IsScrolling)
             UpdateLoadedBlocks(first, last);
@@ -1625,8 +1870,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>更新缩略图当前页高亮。</summary>
     private void UpdateThumbnailHighlight()
     {
-        for (int i = 0; i < Thumbnails.Count; i++)
-            Thumbnails[i].IsCurrent = i == _firstVisiblePageIndex;
+        int idx = _firstVisiblePageIndex;
+        if (_highlightedThumbIndex == idx)
+            return;
+        if (_highlightedThumbIndex >= 0 && _highlightedThumbIndex < Thumbnails.Count)
+            Thumbnails[_highlightedThumbIndex].IsCurrent = false;
+        if (idx >= 0 && idx < Thumbnails.Count)
+            Thumbnails[idx].IsCurrent = true;
+        _highlightedThumbIndex = idx;
     }
 
     /// <summary>页面顶部/底部的缩放后坐标（前缀和 O(1)，整层等比）。</summary>
@@ -2066,6 +2317,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var page = Pages[index];
         _pendingPageRenders.Add(index);
         int rotation = page.Rotation;   // 位图按该页旋转角原生渲染；完成回调校验方向未变
+        double slotWidth = page.Width, slotHeight = page.Height;   // 完成回调校验槽位尺寸未变（真实页尺寸回填后重渲染）
         int width = ResolveRenderWidth(index, wantHi);
         int baseWidth = GetBaseWidth(page.Width);
         // 每页一个取消源：快速滚动时被跳过的页不再白渲染整张 ≈20MB 位图（PDFium 调用本身不可中断，
@@ -2082,21 +2334,22 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 : _pdf.RenderPageBaseAsync(index, width, page.Width, page.Height, rotation, cts.Token);
         task.ContinueWith(t => Application.Current?.Dispatcher.BeginInvoke(
             DispatcherPriority.Background,
-            new Action(() => CompletePageRender(index, page, rotation, t))));
+            new Action(() => CompletePageRender(index, page, rotation, slotWidth, slotHeight, t))));
     }
 
     /// <summary>后台渲染完成回填（UI 线程，Background 优先级——不与输入/湿墨抢帧）：
     /// 校验页模型仍有效、方向未变后按当前期望宽度决定：赋值 / 丢弃（尺寸过期且已滚出缓冲）/ 按当前期望重发。</summary>
-    private void CompletePageRender(int index, PageModel page, int rotation, Task<ImageSource> task)
+    private void CompletePageRender(int index, PageModel page, int rotation, double slotWidth, double slotHeight, Task<ImageSource> task)
     {
         _pendingPageRenders.Remove(index);
         if (_pageRenderCancels.Remove(index, out var cts))
             cts.Dispose();
         if (index >= Pages.Count || !ReferenceEquals(Pages[index], page))
             return;   // 文档已重建，丢弃
-        if (page.Rotation != rotation)
+        if (page.Rotation != rotation
+            || Math.Abs(page.Width - slotWidth) > 0.01 || Math.Abs(page.Height - slotHeight) > 0.01)
         {
-            StartPageRender(index, _lastRequestNeedHi && index >= _lastRequestFirst && index <= _lastRequestLast);   // 旋转角已变：按新方向重发
+            StartPageRender(index, _lastRequestNeedHi && index >= _lastRequestFirst && index <= _lastRequestLast);   // 方向/槽位尺寸已变：按新尺寸重发
             return;
         }
         if (task.IsCanceled)
@@ -2109,7 +2362,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         if (task.Result is not BitmapSource bmp)
             return;
 
-        if (_isPreloadingOpen && index < _openPreloadTotal)
+        if (_isPreloadingOpen && _openPreloadPageSet.Contains(index))
         {
             page.Image = bmp;   // 打开预热：与滚动窗口记账无关，位图直接落位（进度由轮询推进）
             return;

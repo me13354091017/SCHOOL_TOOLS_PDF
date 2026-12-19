@@ -326,6 +326,44 @@ internal static class UInkSidecarCodec
         return true;
     }
 
+    /// <summary>只读取状态块中的视图状态（跳过每页 ISF 二进制内容，不复制墨迹数据）。
+    /// 用于打开 PDF 前快速确定“上次关闭时所在的页面”，避免首屏先加载第 1 页再跳页。</summary>
+    internal static bool TryReadViewStateOnly(byte[] data, out Dictionary<string, string> view)
+    {
+        view = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        int pos = 0;
+        try
+        {
+            ReadLeading(data, ref pos, new Parsed(), out _);
+            while (pos < data.Length)
+            {
+                object? block;
+                try { block = MpReader.Read(data, ref pos, materializeBinary: false); }
+                catch { break; }
+                var map = MpValues.AsMap(block);
+                if (map is null)
+                    continue;
+                int type = MpValues.AsInt(map.TryGetValue("type", out var tv) ? tv : null) ?? -1;
+                if (type != StateBlockType)
+                    continue;
+                if (MpValues.AsMap(map.TryGetValue("view", out var vv) ? vv : null) is { } stateView)
+                {
+                    foreach (var (k, v) in stateView)
+                    {
+                        if (MpValues.AsString(v) is { } text)
+                            view[k] = text;
+                    }
+                }
+                break;   // 状态块在文件末尾
+            }
+            return view.Count > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>解析整份侧车文件。失败返回 false（调用方按损坏处理：改名留底后当空文档）。</summary>
     internal static bool TryParse(byte[] data, out Parsed parsed, out string error)
     {

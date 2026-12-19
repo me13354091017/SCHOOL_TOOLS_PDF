@@ -74,6 +74,7 @@ public partial class MainWindow
         bool doSave = s.ClassIslandAutoSaveOnClassEnd;
         bool doClose = s.ClassIslandAutoCloseOnClassEnd;
         bool doExitBoard = s.ClassIslandExitBoardOnClassEnd;
+        ConsoleLog.Write("ClassIsland", $"收到下课信号: 总开关={s.ClassIslandEnabled}, 自动保存={doSave}, 自动关闭={doClose}, 退出板中板={doExitBoard}, 有PDF={_viewModel.HasPdf}, 运行中={_classIslandAutoSaveRunning}");
         if (!doSave && !doClose && !doExitBoard)
             return;
 
@@ -94,6 +95,7 @@ public partial class MainWindow
                 ApplySavingTitle();
                 PrepareInkForSave();
                 int savedPages = await _viewModel.SaveAnnotationsToOriginalPdfAsync();
+                ConsoleLog.Write("ClassIsland", $"下课自动保存完成: 保存页数={savedPages}, 将关闭={doClose}");
                 try { SettingsService.Save(_viewModel.Settings); } catch { }
                 if (doClose)
                 {
@@ -116,6 +118,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             App.Log("ClassIsland.AutoSaveClose", ex);
+            ConsoleLog.Write("ClassIsland", $"下课自动保存异常: {ex.GetType().Name}: {ex.Message}");
             ShowFloatingTip("ClassIsland 下课自动保存失败，应用未关闭。请查看错误日志。", InfoBarSeverity.Error);
         }
         finally

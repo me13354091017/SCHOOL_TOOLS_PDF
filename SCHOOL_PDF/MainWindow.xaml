@@ -597,7 +597,7 @@
                               ScrollChanged="ScrollViewer_ScrollChanged"
                               Visibility="{Binding HasPdf, Converter={StaticResource BoolToVisibility}}">
                     <Border Padding="12" HorizontalAlignment="Center" VerticalAlignment="Top">
-                        <Grid HorizontalAlignment="Center" VerticalAlignment="Top">
+                        <Grid x:Name="PagesScaleRoot" HorizontalAlignment="Center" VerticalAlignment="Top">
                             <!-- 整层等比缩放（槽位固定）：DisplayScale = 用户缩放 × 宽度适配。
                                  页面尺寸固定不重建 → 宽度变化无占位闪动 -->
                             <Grid.LayoutTransform>
