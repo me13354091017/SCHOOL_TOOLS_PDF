@@ -1,0 +1,133 @@
+=== publish ===
+  Determining projects to restore...
+  Restored D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj (in 26.5 sec).
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\MainWindow.xaml.cs(106,12): warning CS8618: Non-nullable field '_fullScreenSavedChrome' must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring the field as nullable. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Services\ClassIslandBridgeService.cs(276,25): warning CS4014: Because this call is not awaited, execution of the current method continues before the call is completed. Consider applying the 'await' operator to the result of the call. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(42,51): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(42,57): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(44,42): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(44,48): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(47,40): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(47,46): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(50,44): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(50,50): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(56,57): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(56,63): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(58,57): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(58,63): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardPreview.cs(227,43): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardPreview.cs(244,66): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardPreview.cs(248,66): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardPreview.cs(266,58): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\BoardView.xaml.cs(29,38): warning CS0067: The event 'BoardView.PdfOpenRequested' is never used [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF_vvv0iu32_wpftmp.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(42,51): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(42,57): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(44,42): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(44,48): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(47,40): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(47,46): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(50,44): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(50,50): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(56,57): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(56,63): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(58,57): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardFloatBar.cs(58,63): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardPreview.cs(227,43): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardPreview.cs(244,66): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardPreview.cs(248,66): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\MainWindow_cs\MW_BoardPreview.cs(266,58): warning CS8625: Cannot convert null literal to non-nullable reference type. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Services\ClassIslandBridgeService.cs(276,25): warning CS4014: Because this call is not awaited, execution of the current method continues before the call is completed. Consider applying the 'await' operator to the result of the call. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\MainWindow.xaml.cs(106,12): warning CS8618: Non-nullable field '_fullScreenSavedChrome' must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring the field as nullable. [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\Board\BoardView.xaml.cs(29,38): warning CS0067: The event 'BoardView.PdfOpenRequested' is never used [D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\SCHOOL_TOOLS_PDF.csproj]
+  SCHOOL_TOOLS_PDF -> D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\bin\Release\net10.0-windows10.0.19041.0\win-x64\SCHOOL_TOOLS_PDF.dll
+  SCHOOL_TOOLS_PDF -> D:\a\SCHOOL_TOOLS_PDF\SCHOOL_TOOLS_PDF\SCHOOL_PDF\bin\Release\net10.0-windows10.0.19041.0\win-x64\publish\
+build exit=0
+exe exists=True
+store exit=0
+侧车自检开始 2026-12-19 09:14:21
+── 用例 1：保存 → 关闭 → 重开 → 逐项比对
+  ✓ 侧车路径为 文档名.uink
+  ✓ TryOpen 返回非空
+  ✓ 新文档首次打开不产生侧车文件
+  ✓ Flush 后侧车文件存在
+   侧车大小 1931 字节
+  ✓ 文件头页数 = 5
+  ✓ 文件头宽高 = 800×1200
+  ✓ 文件头带侧车标记
+  ✓ 文件头 pdfHash 与文档一致
+  ✓ 重开返回非空
+  ✓ 墨迹页数 = 2（第 1 页空白不落盘）
+  ✓ 第 1 页笔画数 = 2
+  ✓ 普通笔：点数 3
+  ✓ 普通笔：颜色黑
+  ✓ 普通笔：线宽 3
+  ✓ 普通笔：坐标还原（ISF 精度内）
+  ✓ 普通笔：压感精确还原
+  ✓ 荧光笔：标记为荧光
+  ✓ 荧光笔：α 保留
+  ✓ 画板槽位 1 存在
+  ✓ 槽位 1 笔画数 = 1
+  ✓ 视图状态 pdf_zoom = 1.25
+  ✓ 视图状态 pdf_rot_2 = 90
+  ✓ 视图状态 board_current = 2
+── 用例 2：槽位增删位移 / 过期裁剪 / 关闭兜底
+  ✓ 中间加页后槽位 = 1,3,4
+  ✓ 删页后槽位 = 1,3
+  ✓ 裁剪后槽位 = 1
+  ✓ Dispose 不 Flush 也已落盘
+  ✓ 重开后槽位仍是 1
+── 用例 3：侧车文件损坏
+  ✓ 损坏侧车不影响打开
+  ✓ 损坏侧车按空数据处理
+  ✓ 损坏文件改名留底 .bad
+── 用例 4：同名 .uink 不是本程序侧车（防止覆盖用户另存的墨迹）
+  ✓ 外部 UInk 也能打开（不崩）
+  ✓ 用户文件未被覆盖
+── 用例 5：旧版 .db 自动迁移
+  ✓ 迁移后侧车非空
+  ✓ 旧库第 1 页墨迹已导入
+  ✓ 迁移墨迹笔画数 = 1
+  ✓ 旧 .db 已改名 .migrated
+  ✓ 迁移后 PDF 旁生成 .uink
+  ✓ 重开仍能读到迁移墨迹
+── 用例 6：文档指纹稳定性
+  ✓ 同文件两次哈希一致
+  ✓ 哈希为 16 位十六进制
+  ✓ 不同内容哈希不同
+── 用例 7：过期墨迹清理
+  ✓ 过期文件被删除
+  ✓ 未过期文件保留
+── 用例 8：保存 / 重开耗时（50 页 × 60 笔）
+   编码 50 页 39ms，落盘 2ms，文件 1334KB
+  ✓ 编码后仍能从页段回读 50 页
+  ✓ 50 页全部读回
+   重开+解析 18ms
+  ✓ 保存总耗时 < 5000ms
+  ✓ 重开耗时 < 2000ms
+── 用例 9：文档改名后按内容哈希认回侧车
+  ✓ 旧侧车还在原处
+  ✓ 改名后仍读到墨迹
+  ✓ 侧车已改名为新文档名
+  ✓ 旧名侧车已不在
+侧车自检结束：通过 52 / 失败 0，耗时 370ms
+open12 exit=0
+OPEN-READY
+Mode=full
+Pages=12
+LoadedPages=12
+ProgressText=正在打开
+WaitedMs=400
+Title=stp-smoke-692afd69f5154d0a9539038fcaef656a - SCHOOL_TOOLS_PDF
+PASS
+
+open300 exit=0
+OPEN-READY
+Mode=window
+Pages=300
+LoadedPages=19
+ProgressText=正在打开
+WaitedMs=500
+Title=stp-smoke-db0ecb2c172c4bb2800f24219b0f5ef1 - SCHOOL_TOOLS_PDF
+PASS
+
+OVERALL_OK=True
