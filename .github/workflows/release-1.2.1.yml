@@ -43,7 +43,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Fonts' | Out-Null
           New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Ocr' | Out-Null
           $font = 'SCHOOL_PDF/Resources/Fonts/NotoSansCJKsc-Regular.otf'
-          Invoke-WebRequest -Uri 'https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf' -OutFile $font -UseBasicParsing
+          Invoke-WebRequest -Uri 'https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf' -OutFile $font -UseBasicParsing -TimeoutSec 180
           if ((Get-FileHash $font -Algorithm SHA256).Hash.ToLower() -ne '2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b') { throw 'font hash mismatch' }
           $models = @{
             'eng.traineddata' = '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
@@ -51,7 +51,7 @@ jobs:
           }
           foreach ($name in $models.Keys) {
             $dest = "SCHOOL_PDF/Resources/Ocr/$name"
-            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/$name" -OutFile $dest -UseBasicParsing
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/$name" -OutFile $dest -UseBasicParsing -TimeoutSec 180
             if ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -ne $models[$name]) { throw "$name hash mismatch" }
           }
 
@@ -72,32 +72,47 @@ jobs:
           $exe = Join-Path $PWD 'SCHOOL_PDF/bin/Release/net10.0-windows10.0.19041.0/win-x64/publish/SCHOOL_TOOLS_PDF.exe'
           if (-not (Test-Path $exe)) { throw "exe missing: $exe" }
 
+          function Run-WithTimeout([string]$name, [string[]]$arguments, [int]$timeoutSec) {
+            $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -WindowStyle Hidden
+            if (-not $p.WaitForExit($timeoutSec * 1000)) {
+              try { $p.Kill($true) } catch {}
+              throw "$name TIMEOUT after $timeoutSec s"
+            }
+            Write-Host "$name exit=$($p.ExitCode) elapsed=$([math]::Round($p.ExitTime.Subtract($p.StartTime).TotalSeconds, 1))s"
+            if ($p.ExitCode -ne 0) { Get-Content $arguments[1] -ErrorAction SilentlyContinue; throw "$name exit $($p.ExitCode)" }
+          }
+
           $store = Join-Path $env:RUNNER_TEMP 'store.txt'
-          $s = Start-Process -FilePath $exe -ArgumentList '--self-test-store', $store -Wait -PassThru
-          Write-Host "store exit=$($s.ExitCode)"
-          if ($s.ExitCode -ne 0) { Get-Content $store -ErrorAction SilentlyContinue; throw "store selftest exit $($s.ExitCode)" }
+          Run-WithTimeout 'store' @('--self-test-store', $store) 120
 
           $open12 = Join-Path $env:RUNNER_TEMP 'open12.txt'
-          $o1 = Start-Process -FilePath $exe -ArgumentList '--smoke-open', $open12 -Wait -PassThru
-          Write-Host "open12 exit=$($o1.ExitCode)"
-          if ($o1.ExitCode -ne 0) { Get-Content $open12 -ErrorAction SilentlyContinue; throw "open12 exit $($o1.ExitCode)" }
+          Run-WithTimeout 'open12' @('--smoke-open', $open12) 120
 
           $open300 = Join-Path $env:RUNNER_TEMP 'open300.txt'
-          $o2 = Start-Process -FilePath $exe -ArgumentList '--smoke-open', $open300, '300' -Wait -PassThru
-          Write-Host "open300 exit=$($o2.ExitCode)"
-          if ($o2.ExitCode -ne 0) { Get-Content $open300 -ErrorAction SilentlyContinue; throw "open300 exit $($o2.ExitCode)" }
+          Run-WithTimeout 'open300' @('--smoke-open', $open300, '300') 120
 
+      - name: UInk samples self test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $PWD 'SCHOOL_PDF/bin/Release/net10.0-windows10.0.19041.0/win-x64/publish/SCHOOL_TOOLS_PDF.exe'
           $zip = Join-Path $env:RUNNER_TEMP 'uink-samples.zip'
           $samplesRoot = Join-Path $env:RUNNER_TEMP 'uink-samples'
-          Invoke-WebRequest -Uri 'https://aka.doubaocdn.com/s/hkbzdIGOCU' -OutFile $zip -UseBasicParsing
+          & curl.exe -fsSL --retry 2 --connect-timeout 20 --max-time 180 -o $zip 'https://aka.doubaocdn.com/s/hkbzdIGOCU'
+          if ($LASTEXITCODE -ne 0) { throw "UInk samples curl exit $LASTEXITCODE" }
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne 'f430157eae763fe5d193f50c898637d7fd5e277de52687e5b648b6efc455009e') { throw 'UInk samples zip hash mismatch' }
           Expand-Archive -Path $zip -DestinationPath $samplesRoot -Force
           $fixtures = Get-ChildItem $samplesRoot -Recurse -Filter fixtures.json | Select-Object -First 1
           if (-not $fixtures) { throw 'fixtures.json missing in samples zip' }
           $uinkReport = Join-Path $env:RUNNER_TEMP 'uink.txt'
-          $u = Start-Process -FilePath $exe -ArgumentList '--self-test-uink', $fixtures.DirectoryName, $uinkReport -Wait -PassThru
-          Write-Host "uink exit=$($u.ExitCode)"
-          if ($u.ExitCode -ne 0) { Get-Content $uinkReport -ErrorAction SilentlyContinue; throw "UInk selftest exit $($u.ExitCode)" }
+          $p = Start-Process -FilePath $exe -ArgumentList @('--self-test-uink', $fixtures.DirectoryName, $uinkReport) -PassThru -WindowStyle Hidden
+          if (-not $p.WaitForExit(180000)) {
+            try { $p.Kill($true) } catch {}
+            throw 'UInk selftest TIMEOUT after 180 s'
+          }
+          Write-Host "uink exit=$($p.ExitCode) elapsed=$([math]::Round($p.ExitTime.Subtract($p.StartTime).TotalSeconds, 1))s"
+          if ($p.ExitCode -ne 0) { Get-Content $uinkReport -ErrorAction SilentlyContinue; throw "UInk selftest exit $($p.ExitCode)" }
+          Get-Content $uinkReport -ErrorAction SilentlyContinue | Select-Object -Last 15
 
       - name: Compile installer
         run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DArch=x64 /DUseEnglishOnly=1 /DMyAppVersion=1.2.1 SCHOOL_PDF\installer.iss'
