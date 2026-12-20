@@ -21,24 +21,22 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Download and apply 1.2.1 patch
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download and apply 1.2.1 code patch
         run: |
           set -euo pipefail
-          curl -fL 'https://aka.doubaocdn.com/s/2gqU97xoxh' -o /tmp/patch.zip
-          echo '1891e28f400bdd4715b4d6e391cdc5f60af85c320833c81762f9132c8347bb5e  /tmp/patch.zip' | sha256sum -c -
-          rm -rf /tmp/patch && mkdir -p /tmp/patch
-          unzip -q /tmp/patch.zip -d /tmp/patch
-          cp -a /tmp/patch/. .
+          curl -fsSL --retry 3 --max-time 180 -o /tmp/code.zip 'https://aka.doubaocdn.com/s/3oOpDYKFyk'
+          echo 'd329bf69d4debb6151b090f3b4325c9d17d2bccdc8834b1dbe053f2b6ce2c013  /tmp/code.zip' | sha256sum -c -
+          rm -rf /tmp/stp-patch && mkdir -p /tmp/stp-patch
+          unzip -q /tmp/code.zip -d /tmp/stp-patch
+          find /tmp/stp-patch -type f | sort
+          cp -a /tmp/stp-patch/. .
+          test -f .github/workflows/release-1.2.1.yml
+          if [ -n "$(git status --porcelain -- .github/workflows)" ]; then echo 'workflow files unexpectedly modified'; git status --short; exit 1; fi
           git config user.name 'me13354091017'
           git config user.email '13354091017@163.com'
           git status --short
-          git add -A
-          git commit --author='me13354091017 <13354091017@163.com>' -m 'release: 发布 STP 1.2.1（UInk 核心级读写与侧车图形持久化） trigger release 1.2.1'
-          git push origin HEAD:main
-          git rm .github/workflows/apply-1.2.1.yml
-          git commit --author='me13354091017 <13354091017@163.com>' -m 'chore: 清理临时发布辅助 workflow'
+          git add -A -- . ':!.github/workflows'
+          git commit --author='me13354091017 <13354091017@163.com>' -m 'fix(uink): 统一侧车图形持久化与导入缩放，发布 1.2.1'
           git push origin HEAD:main
           echo 'main updated:'
           git log -3 --format='%H %an <%ae> %s'
