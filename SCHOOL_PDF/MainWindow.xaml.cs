@@ -1906,7 +1906,8 @@ public partial class MainWindow : Window
             return false;
         var page = _viewModel.Pages[_viewModel.CurrentPage - 1];
         var removed = new StrokeCollection(page.Strokes);
-        if (removed.Count == 0)
+        bool hadShapes = page.Shapes.Count > 0;
+        if (removed.Count == 0 && !hadShapes)
             return false;
         // 橡皮激活时 StrokesChanged 会入面积擦累加器（只在页面 MouseUp/TouchUp 提交，Popup 内不会触发）→
         // 用 CodeInput 门早退绕开（笔画订阅簿记在其之前仍会完成），清完手动提交同款擦除历史（可撤销）
@@ -1914,13 +1915,17 @@ public partial class MainWindow : Window
         _currentCommitType = CommitReason.CodeInput;
         try
         {
-            page.Strokes.Clear();
+            if (removed.Count > 0)
+                page.Strokes.Clear();
+            if (hadShapes)
+                page.Shapes.Clear();   // UInk 图形与笔画同属页面墨迹，清空页时一并移除
         }
         finally
         {
             _currentCommitType = prev;
         }
-        _viewModel.InkTool.TimeMachine.CommitStrokeEraseHistory(removed, targetStrokes: page.Strokes);
+        if (removed.Count > 0)
+            _viewModel.InkTool.TimeMachine.CommitStrokeEraseHistory(removed, targetStrokes: page.Strokes);
         return true;
     }
 
@@ -3228,8 +3233,8 @@ public partial class MainWindow : Window
         store.SaveViewState(BuildViewState());
     }
 
-    /// <summary>烘焙保存成功后（DocumentBaked 订阅）：墨迹已栅格化进 PDF 文件，清掉内存页模型里的旧矢量笔画
-    /// 与撤销历史/脏集合（画板槽位保留）。随后重开时只从 PDF 显示烘焙墨迹，侧车旧页墨迹由 VM 一并清空。</summary>
+    /// <summary>烘焙保存成功后（DocumentBaked 订阅）：墨迹与 UInk 图形已栅格化进 PDF 文件，清掉内存页模型里的
+    /// 旧矢量笔画/图形与撤销历史/脏集合（画板槽位保留）。随后重开时只从 PDF 显示烘焙墨迹，侧车旧页墨迹由 VM 一并清空。</summary>
     private void ClearInkAfterBake()
     {
         try
@@ -3248,6 +3253,8 @@ public partial class MainWindow : Window
                 {
                     if (page.Strokes.Count > 0)
                         page.Strokes.Clear();
+                    if (page.Shapes.Count > 0)
+                        page.Shapes.Clear();   // UInk 图形同样已烘焙进 PDF，清掉矢量叠加防重开/当前视图叠影
                 }
                 StrokeInitialHistory.Clear();
                 _strokePage.Clear();
