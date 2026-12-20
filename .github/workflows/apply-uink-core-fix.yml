@@ -1,0 +1,36 @@
+name: Apply UInk core fix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-uink-core-fix.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: contains(github.event.head_commit.message, 'apply uink core fix')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 180 -o /tmp/stp-uink-core-fix.patch 'https://aka.doubaocdn.com/s/aYSE2zqOW4'
+          echo 'f6026d16049637c97a884d55528216c708cba2a7fe3c8c9e385b1b1cf6b32a11  /tmp/stp-uink-core-fix.patch' | sha256sum -c -
+          git apply -p1 --binary /tmp/stp-uink-core-fix.patch
+          test -f SCHOOL_PDF/Services/UInk/AtomicFileWriter.cs
+          test -f SCHOOL_PDF/Features/Diagnostics/UInkSelfTest.cs
+          grep -q 'self-test-uink' SCHOOL_PDF/App.xaml.cs
+          grep -q 'TryValidateComplete' SCHOOL_PDF/Services/UInkSerializer.cs
+          test ! -f SCHOOL_PDF/Resources/Fonts/NotoSansCJKsc-Regular.otf
+          git add -A SCHOOL_PDF
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git commit -m 'fix(uink): 完成 UInk 1.1 核心级读写认证修复'
+          git push origin HEAD:main
