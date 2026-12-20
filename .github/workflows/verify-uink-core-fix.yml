@@ -1,0 +1,89 @@
+name: Verify UInk core fix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verify-uink-core-fix.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    if: contains(github.event.head_commit.message, 'trigger verify uink core fix')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download font and ocr models
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Fonts' | Out-Null
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Ocr' | Out-Null
+          $font = 'SCHOOL_PDF/Resources/Fonts/NotoSansCJKsc-Regular.otf'
+          Invoke-WebRequest -Uri 'https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf' -OutFile $font -UseBasicParsing
+          if ((Get-FileHash $font -Algorithm SHA256).Hash.ToLower() -ne '2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b') { throw 'font hash mismatch' }
+          $models = @{
+            'eng.traineddata' = '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
+            'chi_sim.traineddata' = 'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730'
+          }
+          foreach ($name in $models.Keys) {
+            $dest = "SCHOOL_PDF/Resources/Ocr/$name"
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/$name" -OutFile $dest -UseBasicParsing
+            if ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -ne $models[$name]) { throw "$name hash mismatch" }
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'uink-samples.zip'
+          Invoke-WebRequest -Uri 'https://aka.doubaocdn.com/s/hkbzdIGOCU' -OutFile $zip -UseBasicParsing
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne 'f430157eae763fe5d193f50c898637d7fd5e277de52687e5b648b6efc455009e') { throw 'samples zip hash mismatch' }
+          $samples = Join-Path $env:RUNNER_TEMP 'uink-samples'
+          Expand-Archive -Path $zip -DestinationPath $samples -Force
+          if (-not (Test-Path (Join-Path $samples 'core-pages.uink'))) { throw 'samples missing' }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish and UInk self tests
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'verify.txt'
+          function Log([string]$t) { Add-Content -Path $log -Value $t -Encoding utf8 }
+          Log '=== publish ==='
+          dotnet publish SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj -c Release -r win-x64 --self-contained true *>> $log
+          $buildExit = $LASTEXITCODE
+          Log "build exit=$buildExit"
+          $ok = ($buildExit -eq 0)
+          $exe = Join-Path $PWD 'SCHOOL_PDF/bin/Release/net10.0-windows10.0.19041.0/win-x64/publish/SCHOOL_TOOLS_PDF.exe'
+          Log "exe exists=$(Test-Path $exe)"
+          if ($ok -and (Test-Path $exe)) {
+            $uink = Join-Path $env:RUNNER_TEMP 'uink.txt'
+            $samples = Join-Path $env:RUNNER_TEMP 'uink-samples'
+            $p = Start-Process -FilePath $exe -ArgumentList '--self-test-uink', $samples, $uink -Wait -PassThru
+            Log "uink exit=$($p.ExitCode)"
+            if (Test-Path $uink) { Log (Get-Content $uink -Raw) }
+            if ($p.ExitCode -ne 0) { $ok = $false }
+            $store = Join-Path $env:RUNNER_TEMP 'store.txt'
+            $p = Start-Process -FilePath $exe -ArgumentList '--self-test-store', $store -Wait -PassThru
+            Log "store exit=$($p.ExitCode)"
+            if (Test-Path $store) { Log (Get-Content $store -Raw) }
+            if ($p.ExitCode -ne 0) { $ok = $false }
+            $open12 = Join-Path $env:RUNNER_TEMP 'open12.txt'
+            $p = Start-Process -FilePath $exe -ArgumentList '--smoke-open', $open12 -Wait -PassThru
+            Log "open12 exit=$($p.ExitCode)"
+            if (Test-Path $open12) { Log (Get-Content $open12 -Raw) }
+            if ($p.ExitCode -ne 0) { $ok = $false }
+          } else { $ok = $false }
+          Log "OVERALL_OK=$ok"
+          Copy-Item $log '.ci-uink-core-result.txt'
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git add '.ci-uink-core-result.txt'
+          git commit -m 'ci: uink core verify result'
+          git push origin HEAD:main
+          if (-not $ok) { exit 1 }
