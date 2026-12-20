@@ -291,12 +291,11 @@ public static class UInkSerializer
 
     private static string ResolveBuildPageGuid(PageModel page, int pagePos, UInkFileIdentity? identity)
     {
-        if (identity is null)
-            return Guid.NewGuid().ToString();
-        // 同一逻辑文件/同一文档另存时保留已有页面 GUID；新建文档 identity 为空时全部新生成。
+        // 页面模型自带 pageGuid（首次保存、同一逻辑文件保存、另存为新逻辑文件）时一律保留；
+        // 新建文档没有页面 GUID 时才新生成。
         if (IsValidUuid(page.UInkPageGuid))
             return NormalizeUuid(page.UInkPageGuid!);
-        if (pagePos < identity.PageGuids.Count && IsValidUuid(identity.PageGuids[pagePos]))
+        if (identity is not null && pagePos < identity.PageGuids.Count && IsValidUuid(identity.PageGuids[pagePos]))
             return NormalizeUuid(identity.PageGuids[pagePos]);
         return Guid.NewGuid().ToString();
     }

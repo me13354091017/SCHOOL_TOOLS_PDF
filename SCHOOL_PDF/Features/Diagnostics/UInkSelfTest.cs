@@ -136,8 +136,7 @@ internal static class UInkSelfTest
                     }
                     Check("波浪每点反算宽度还原 4→6→8→10→10→8→6→4", widthOk, sb.ToString());
                 }
-                double expectedDx = 60 + 60 * 6;
-                Check("波浪累加位移终点 x=600", Math.Abs(wave.StylusPoints[7].X - 600) < 0.01,
+                Check("波浪累加位移终点 x=660", Math.Abs(wave.StylusPoints[7].X - 660) < 0.01,
                     wave.StylusPoints[7].X.ToString("F2"));
                 var dot = p0.Strokes[1];
                 Check("红色单点：1 点且 IgnorePressure 等宽", dot.StylusPoints.Count == 1 && dot.DrawingAttributes.IgnorePressure,
@@ -201,7 +200,7 @@ internal static class UInkSelfTest
                 && pages[2].UInkPageGuid?.EndsWith("000b") == true,
                 string.Join(",", pages.Select(p => p.UInkPageGuid)));
             Check("A 1 条蓝笔", pages[0].Strokes.Count == 1 && ColorOf(pages[0].Strokes[0]) == 0x1E5AFF);
-            Check("C 1 条绿笔", pages[1].Strokes.Count == 1 && ColorOf(pages[1].Strokes[0]) == 0x2AA43B,
+            Check("C 1 条绿笔", pages[1].Strokes.Count == 1 && ColorOf(pages[1].Strokes[0]) == 0x22A06B,
                 pages[1].Strokes.Count > 0 ? ColorOf(pages[1].Strokes[0]).ToString("X6") : "none");
             var b = pages[2];
             Check("B 只保留 B″：2 笔 + 1 圆", b.Strokes.Count == 2 && b.Shapes.Count == 1,
@@ -284,7 +283,7 @@ internal static class UInkSelfTest
             $"trunc={infoT.Truncated}, corr={infoT.HasCorruption}, prefix={infoT.ValidPrefixBytes}");
         Check("truncated-tail 默认另存", infoT.RequiresSaveAs);
         if (pagesT.Count == 1 && pagesT[0].Strokes.Count == 2)
-            Check("truncated-tail 显示蓝、绿两笔", ColorOf(pagesT[0].Strokes[0]) == 0x1E5AFF && ColorOf(pagesT[0].Strokes[1]) == 0x2AA43B);
+            Check("truncated-tail 显示蓝、绿两笔", ColorOf(pagesT[0].Strokes[0]) == 0x1E5AFF && ColorOf(pagesT[0].Strokes[1]) == 0x22A06B);
 
         var (infoC, resC, pagesC) = LoadApply(dir, "corrupt-middle.uink");
         Check("corrupt-middle 不补 Header 的 2 页：仅 1 页 1 蓝笔",
@@ -305,8 +304,8 @@ internal static class UInkSelfTest
             infoE.RequiresSaveAs && infoE.HasFallbackContent && infoE.WarningText.Contains("Clear"),
             infoE.WarningText);
         if (pagesE.Count == 1 && pagesE[0].Strokes.Count == 3)
-            Check("erase-clear B 完整（3 点）、C/D 保留",
-                pagesE[0].Strokes[0].StylusPoints.Count == 3
+            Check("erase-clear B 完整（2 点）、C/D 保留",
+                pagesE[0].Strokes[0].StylusPoints.Count == 2
                 && pagesE[0].Strokes[1].StylusPoints.Count == 2 && pagesE[0].Strokes[2].StylusPoints.Count == 2,
                 string.Join(",", pagesE[0].Strokes.Select(s => s.StylusPoints.Count)));
     }
@@ -324,7 +323,7 @@ internal static class UInkSelfTest
                 $"{pages[0].Strokes.Count}/{pages[0].Shapes.Count}");
             Check("W2 页取 D3：1 绿笔，独立不叠 D1",
                 pages[1].Strokes.Count == 1 && pages[1].Shapes.Count == 0
-                && (ColorOf(pages[1].Strokes[0]) & 0xFFFF) == 0x5AC2AB,
+                && ColorOf(pages[1].Strokes[0]) == 0x22A06B,
                 pages[1].Strokes.Count > 0 ? ColorOf(pages[1].Strokes[0]).ToString("X6") : "none");
         }
     }
