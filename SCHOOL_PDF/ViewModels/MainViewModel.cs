@@ -12,6 +12,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using SchoolPdf.Models;
 using SchoolPdf.Services;
+using SchoolPdf.Services.UInk;
 using Microsoft.Win32;
 
 namespace SchoolPdf.ViewModels;
@@ -161,6 +162,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public bool IsToolbarVisible => HasPdf && !IsOpeningPdf;
 
     private string _pdfName = string.Empty;
+
+    /// <summary>当前文档来自的 .uink 源文件（用于完整保存保留 GUID、另存为新逻辑文件换 Header.guid）。</summary>
+    public string? CurrentUInkSourcePath { get; private set; }
+    /// <summary>当前 UInk 文档含有回退/未知/损坏内容：覆盖源文件前必须明确确认，默认另存。</summary>
+    public bool CurrentUInkNeedsSaveAs { get; private set; }
+    private UInkSerializer.UInkFileIdentity? _currentUInkIdentity;
+
+    /// <summary>非模态提示（外部 UInk 含回退/损坏内容时由主窗口用浮动提示显示，不阻塞打开）。</summary>
+    public event Action<string>? UInkNotice;
 
     /// <summary>当前 PDF 文件名（不含扩展名），用于窗口标题；无文档时为空。</summary>
     public string PdfName
@@ -662,7 +672,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var overlays = new List<PdfInkOverlay>();
         foreach (var page in Pages)
         {
-            if (page.Strokes.Count == 0)
+            if (page.Strokes.Count == 0 && page.Shapes.Count == 0)
                 continue;
             if (page.ContentWidth <= 0 || page.ContentHeight <= 0)
                 throw new InvalidOperationException($"第 {page.PageIndex + 1} 页尚未准备好，暂时无法另存。");
@@ -674,7 +684,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>生成单文件 .uink：整份 PDF 的原始字节 + 全部页面墨迹一起打包。
     /// PDF 放进 Header Extension.extra，打开时优先还原原 PDF；旧版 .uink 仍按空白画布打开。</summary>
-    internal async Task<byte[]> BuildUInkPackageAsync(int formatVersion = UInkSerializer.VersionIccCe)
+    internal async Task<byte[]> BuildUInkPackageAsync(int formatVersion = UInkSerializer.VersionIccCe,
+        string? targetPath = null)
     {
         if (!HasPdf || Pages.Count == 0)
             throw new InvalidOperationException("还没有打开 PDF。");
@@ -694,8 +705,87 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
         if (!looksPdf)
             throw new InvalidOperationException("当前 PDF 数据不是有效的 PDF 文件，已取消保存。");
+        var (identity, newLogicalFile) = ResolveUInkIdentityForTarget(targetPath);
         return UInkSerializer.Build(Pages, PdfName, pdfBytes, pdfFileName, _pdf.DocumentPassword, formatVersion,
-            formatVersion >= UInkSerializer.Version11 ? Math.Max(1.0, DpiScale) : 1.0);
+            formatVersion >= UInkSerializer.Version11 ? Math.Max(1.0, DpiScale) : 1.0, identity, newLogicalFile);
+    }
+
+    private static bool SameFilePath(string? a, string? b)
+    {
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
+            return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>目标路径与当前 UInk 源相同且含回退内容时，覆盖前需要用户明确确认。</summary>
+    internal bool RequiresUInkOverwriteConfirmation(string targetPath)
+        => CurrentUInkNeedsSaveAs && SameFilePath(targetPath, CurrentUInkSourcePath);
+
+    /// <summary>UInk 保存文件名的建议：含回退内容时默认加“-另存为”，避免覆盖源文件。</summary>
+    internal string SuggestUInkFileName()
+    {
+        string baseName = string.IsNullOrWhiteSpace(PdfName) ? "墨迹" : PdfName.Trim();
+        if (CurrentUInkNeedsSaveAs)
+            baseName += "-另存为";
+        foreach (char c in Path.GetInvalidFileNameChars())
+            baseName = baseName.Replace(c, '_');
+        return baseName + UInkSerializer.FileExtension;
+    }
+
+    /// <summary>
+    /// 同一逻辑文件完整保存（目标路径 == 当前 UInk 源）：保留 Header/Device/Workspace/页面 GUID。
+    /// 另存为其他路径：保留 Device/Workspace/页面 GUID，但生成新的 Header.guid。普通 PDF 首次导出：全部新生成。
+    /// </summary>
+    private (UInkSerializer.UInkFileIdentity? Identity, bool NewLogicalFile) ResolveUInkIdentityForTarget(string? targetPath)
+    {
+        if (!string.IsNullOrEmpty(CurrentUInkSourcePath) && _currentUInkIdentity is not null)
+        {
+            bool same = string.IsNullOrWhiteSpace(targetPath) || SameFilePath(targetPath, CurrentUInkSourcePath);
+            if (same && !string.IsNullOrWhiteSpace(targetPath) && File.Exists(targetPath)
+                && UInkSerializer.TryReadIdentityFromFile(targetPath, out var existing, out _))
+                return (existing, false);
+            return (_currentUInkIdentity, !same);
+        }
+        return (null, false);
+    }
+
+    /// <summary>构建 → 写同目录唯一临时文件 → 回读完整校验 → 原子替换目标（SAVE-1）。</summary>
+    internal async Task SaveUInkPackageAsync(string targetPath, int formatVersion)
+    {
+        byte[] package = await BuildUInkPackageAsync(formatVersion, targetPath);
+        await Task.Run(() =>
+        {
+            AtomicFileWriter.WriteAllBytes(targetPath, package, bytes =>
+            {
+                if (!UInkSerializer.TryValidateComplete(bytes, out string validateError))
+                    throw new InvalidDataException("UInk 保存校验失败：" + validateError);
+                if (!UInkSerializer.TryInspect(bytes, out _, out string inspectError))
+                    throw new InvalidDataException("UInk 保存校验失败：" + inspectError);
+            });
+        });
+        NotifyUInkSaved(targetPath, package);
+    }
+
+    /// <summary>导入含回退内容的 UInk 到当前文档后，后续保存/覆盖源 UInk 前仍提示另存。</summary>
+    internal void MarkImportedFallbackNeedsSaveAs()
+    {
+        CurrentUInkNeedsSaveAs = true;
+    }
+
+    /// <summary>保存成功后记录当前 UInk 逻辑文件来源与身份，并清除回退状态。</summary>
+    internal void NotifyUInkSaved(string targetPath, byte[] savedBytes)
+    {
+        if (UInkSerializer.TryReadIdentity(savedBytes, out var identity, out _))
+            _currentUInkIdentity = identity;
+        CurrentUInkSourcePath = Path.GetFullPath(targetPath);
+        CurrentUInkNeedsSaveAs = false;
     }
 
     /// <summary>另存为 Word（每页含批注的图片写进 .docx）。返回导出页数。</summary>
@@ -726,7 +816,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             int renderedSinceYield = 0;
             foreach (var page in Pages)
             {
-                if (page.Strokes.Count == 0)
+                if (page.Strokes.Count == 0 && page.Shapes.Count == 0)
                     continue;
                 if (page.ContentWidth <= 0 || page.ContentHeight <= 0)
                     throw new InvalidOperationException($"第 {page.PageIndex + 1} 页尚未准备好，暂时无法保存。");
@@ -839,8 +929,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                         continue;
                     ScalePageStrokes(page, sx, sy);
                 }
+                CurrentUInkSourcePath = Path.GetFullPath(path);
+                CurrentUInkNeedsSaveAs = info.RequiresSaveAs || result.NeedsSaveAs;
+                _currentUInkIdentity = info.Identity;
                 ConsoleLog.Write("UInk打开",
-                    $"已载入 {result.PageCount} 页、{result.StrokeCount} 笔墨迹{(info.PdfBytes is { Length: > 0 } ? "（含内嵌 PDF）" : "（空白画布）")}：{path}");
+                    $"已载入 {result.PageCount} 页、{result.StrokeCount} 笔墨迹、{result.ShapeCount} 个图形{(info.PdfBytes is { Length: > 0 } ? "（含内嵌 PDF）" : "（空白画布）")}：{path}");
+                if (!string.IsNullOrWhiteSpace(result.Note))
+                    UInkNotice?.Invoke(result.Note);
             }
         }
         catch (Exception ex)
@@ -851,31 +946,51 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>把一页墨迹按 sx/sy 等比缩放（UInk 跨文档导入时统一坐标）。</summary>
+    /// <summary>把一页墨迹与图形按 sx/sy 缩放（UInk 跨文档导入时统一坐标）。</summary>
     private static void ScalePageStrokes(Models.PageModel page, double sx, double sy)
     {
-        if (page.Strokes.Count == 0)
+        if (page.Strokes.Count == 0 && page.Shapes.Count == 0)
             return;
-        var scaled = new StrokeCollection();
-        foreach (var stroke in page.Strokes)
+        if (page.Strokes.Count > 0)
         {
-            var da = stroke.DrawingAttributes.Clone();
-            da.Width = Math.Max(0.4, da.Width * (sx + sy) / 2);
-            da.Height = Math.Max(0.4, da.Height * (sx + sy) / 2);
-            var points = new StylusPointCollection(stroke.StylusPoints.Count);
-            foreach (var point in stroke.StylusPoints)
-                points.Add(new StylusPoint(point.X * sx, point.Y * sy, point.PressureFactor));
-            scaled.Add(new Stroke(points, da));
+            var scaled = new StrokeCollection();
+            foreach (var stroke in page.Strokes)
+            {
+                var da = stroke.DrawingAttributes.Clone();
+                da.Width = Math.Max(0.4, da.Width * (sx + sy) / 2);
+                da.Height = Math.Max(0.4, da.Height * (sx + sy) / 2);
+                var points = new StylusPointCollection(stroke.StylusPoints.Count);
+                foreach (var point in stroke.StylusPoints)
+                    points.Add(new StylusPoint(point.X * sx, point.Y * sy, point.PressureFactor));
+                scaled.Add(new Stroke(points, da));
+            }
+            page.Strokes.Clear();
+            foreach (var stroke in scaled)
+                page.Strokes.Add(stroke);
         }
-        page.Strokes.Clear();
-        foreach (var stroke in scaled)
-            page.Strokes.Add(stroke);
+        if (page.Shapes.Count > 0)
+        {
+            var scaledShapes = new List<UInkShape>(page.Shapes.Count);
+            foreach (var shape in page.Shapes)
+            {
+                var copy = shape.Clone();
+                copy.Scale(sx, sy);
+                scaledShapes.Add(copy);
+            }
+            page.Shapes.Clear();
+            foreach (var shape in scaledShapes)
+                page.Shapes.Add(shape);
+        }
     }
 
     /// <summary>打开指定路径的 PDF（对话框选择与启动参数带入共用）。</summary>
     internal async Task OpenPdfFile(string path, string? password = null, string? displayName = null,
         string? inkStorePath = null, bool disableSidecar = false)
     {
+        // 普通 PDF 打开/重新载入会脱离原 UInk 逻辑文件；若来自 OpenUInkFile，调用方在其返回后会重新设置来源。
+        CurrentUInkSourcePath = null;
+        CurrentUInkNeedsSaveAs = false;
+        _currentUInkIdentity = null;
         IsOpeningPdf = true;   // 先显示加载页（不透明全屏，同时天然阻断再次点击）
         int generation = ++_openGeneration;
         // 保存后重开：本次打开沿用保存前的菜单/显示状态（不消费就作废，仅对紧接着的这一次打开有效）
@@ -2205,13 +2320,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         if (pageIndex < 0 || pageIndex >= Pages.Count)
             return null;
         var page = Pages[pageIndex];
-        if (page.Strokes.Count == 0)
+        if (page.Strokes.Count == 0 && page.Shapes.Count == 0)
             return null;
         // 引用数组快照（非深拷贝）：UI 线程只复制引用，微秒级，滚动/刷新/恢复多页时不再顿挫。
         // 后台绘制期间原集合可继续书写/撤销；快照内某笔恰被并发修改（点编辑/属性改，概率极低）
         // 由渲染侧 try/catch 兜底返回 null，旧图仍显示，下次墨迹变更/滚动自愈。
         var snap = page.Strokes.ToArray();
-        return new ThumbnailInk(snap, page.ContentWidth, page.ContentHeight);
+        var shapeSnap = page.Shapes.ToArray();
+        return new ThumbnailInk(snap, shapeSnap, page.ContentWidth, page.ContentHeight);
     }
 
     /// <summary>一页墨迹变更后刷新缩略图：失效该页缓存；已加载/加载中的缩略图立即重新渲染（含墨迹），

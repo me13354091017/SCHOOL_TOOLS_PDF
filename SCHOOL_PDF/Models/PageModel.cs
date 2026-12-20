@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows.Ink;
 using System.Windows.Media;
 using SchoolPdf.ViewModels;
@@ -11,6 +12,12 @@ public sealed class PageModel : ViewModelBase
 
     /// <summary>该页墨迹批注（叠加层 StrokeCollection，直接绑定页面 InkCanvas）。</summary>
     public StrokeCollection Strokes { get; } = new();
+
+    /// <summary>从 UInk 导入的七种基础图形（只读叠加层，不参与 InkCanvas 的 Stroke 编辑）。</summary>
+    public ObservableCollection<UInkShape> Shapes { get; } = new();
+
+    /// <summary>UInk 源文件中该页的 pageGuid（完整保存回同一逻辑文件时用于保留页面 GUID）。</summary>
+    public string? UInkPageGuid { get; set; }
 
     private int _contentWidth;
 

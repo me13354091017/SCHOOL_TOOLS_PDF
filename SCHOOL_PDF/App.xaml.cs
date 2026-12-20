@@ -77,6 +77,25 @@ public partial class App : Application
             return;
         }
 
+        // 构建机自检（UInk 核心级）：--self-test-uink <样例目录> <报告路径>
+        if (e.Args.Length >= 3 && string.Equals(e.Args[0], "--self-test-uink", StringComparison.OrdinalIgnoreCase))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            MainWindow = null;
+            int code;
+            try
+            {
+                code = Features.Diagnostics.UInkSelfTest.Run(e.Args[1], e.Args[2]);
+            }
+            catch (Exception ex)
+            {
+                Log("UInkSelfTest", ex);
+                code = 2;
+            }
+            Shutdown(code);
+            return;
+        }
+
         // 构建机自检（界面冒烟）：--smoke-ui <报告路径>，正常建窗、显示 3 秒后写结果退出。
         if (e.Args.Length >= 2 && string.Equals(e.Args[0], "--smoke-ui", StringComparison.OrdinalIgnoreCase))
         {

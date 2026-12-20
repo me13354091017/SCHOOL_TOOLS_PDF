@@ -402,24 +402,30 @@ public partial class InkToolBar
             return;
         }
         int strokeCount = 0;
+        int shapeCount = 0;
         foreach (var page in vm.Pages)
+        {
             strokeCount += page.Strokes.Count;
+            shapeCount += page.Shapes.Count;
+        }
         var dialog = new SaveFileDialog
         {
             Filter = UInkSerializer.SaveFilter,
             FilterIndex = 1,
             Title = "导出 UInk 墨迹",
             DefaultExt = UInkSerializer.FileExtension,
-            FileName = UInkSerializer.SuggestFileName(vm.PdfName)
+            FileName = vm.SuggestUInkFileName()
         };
         if (dialog.ShowDialog() == true)
         {
+            if (vm.RequiresUInkOverwriteConfirmation(dialog.FileName) && !ConfirmUInkOverwrite(vm, dialog.FileName))
+                return;
             try
             {
                 int formatVersion = UInkSerializer.VersionFromFilterIndex(dialog.FilterIndex);
-                byte[] package = await vm.BuildUInkPackageAsync(formatVersion);
-                await File.WriteAllBytesAsync(dialog.FileName, package);
-                ShowHint($"已导出整个 PDF + {strokeCount} 笔墨迹（{UInkSerializer.VersionLabel(formatVersion)}）。", "导出 UInk");
+                await vm.SaveUInkPackageAsync(dialog.FileName, formatVersion);
+                string shapePart = shapeCount > 0 ? $"、{shapeCount} 个图形" : "";
+                ShowHint($"已导出整个 PDF + {strokeCount} 笔墨迹{shapePart}（{UInkSerializer.VersionLabel(formatVersion)}）。", "导出 UInk");
             }
             catch (Exception ex)
             {
@@ -471,8 +477,14 @@ public partial class InkToolBar
             return;
         }
         var result = UInkSerializer.Apply(data, vm.Pages);
+        if (result.Ok)
+        {
+            // 导入到 PDF 时不改动当前 UInk 源身份，但回退内容在后续导出时仍提示另存。
+            if (result.NeedsSaveAs)
+                vm.MarkImportedFallbackNeedsSaveAs();
+        }
         ShowHint(result.Ok
-            ? $"导入完成：{result.PageCount} 页、{result.StrokeCount} 笔墨迹（{UInkSerializer.ReadLevelText}）{result.Note}"
+            ? $"导入完成：{result.PageCount} 页、{result.StrokeCount} 笔墨迹、{result.ShapeCount} 个图形（{UInkSerializer.ReadLevelText}）{result.Note}"
             : "导入失败：" + result.Error, "导入 UInk");
     }
 
@@ -573,29 +585,50 @@ public partial class InkToolBar
             return;
         }
         int strokeCount = 0;
+        int shapeCount = 0;
         foreach (var page in vm.Pages)
+        {
             strokeCount += page.Strokes.Count;
+            shapeCount += page.Shapes.Count;
+        }
         var dialog = new SaveFileDialog
         {
             Filter = UInkSerializer.SaveFilter,
             FilterIndex = 1,
             Title = "另存为 UInk 墨迹",
             DefaultExt = UInkSerializer.FileExtension,
-            FileName = UInkSerializer.SuggestFileName(vm.PdfName)
+            FileName = vm.SuggestUInkFileName()
         };
         if (dialog.ShowDialog() != true)
+            return;
+        if (vm.RequiresUInkOverwriteConfirmation(dialog.FileName) && !ConfirmUInkOverwrite(vm, dialog.FileName))
             return;
         try
         {
             int formatVersion = UInkSerializer.VersionFromFilterIndex(dialog.FilterIndex);
-            byte[] package = await vm.BuildUInkPackageAsync(formatVersion);
-            await File.WriteAllBytesAsync(dialog.FileName, package);
-            ShowHint($"已另存整个 PDF + {strokeCount} 笔墨迹（{UInkSerializer.VersionLabel(formatVersion)}）。", "另存为 UInk");
+            await vm.SaveUInkPackageAsync(dialog.FileName, formatVersion);
+            string shapePart = shapeCount > 0 ? $"、{shapeCount} 个图形" : "";
+            ShowHint($"已另存整个 PDF + {strokeCount} 笔墨迹{shapePart}（{UInkSerializer.VersionLabel(formatVersion)}）。", "另存为 UInk");
         }
         catch (Exception ex)
         {
             ShowHint("另存失败：" + ex.Message, "另存为 UInk");
         }
+    }
+
+    private bool ConfirmUInkOverwrite(MainViewModel vm, string targetPath)
+    {
+        if (!vm.RequiresUInkOverwriteConfirmation(targetPath))
+            return true;
+        if (Window.GetWindow(this) is { } owner)
+        {
+            return MessageBox.Show(owner,
+                "当前 UInk 含有未知内容或回退显示的内容，直接覆盖源文件可能丢失这些内容。\n\n建议另存为新文件。仍要覆盖源文件吗？",
+                "覆盖确认", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+        }
+        return MessageBox.Show(
+            "当前 UInk 含有未知内容或回退显示的内容，直接覆盖源文件可能丢失这些内容。\n\n建议另存为新文件。仍要覆盖源文件吗？",
+            "覆盖确认", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 
     /// <summary>轻提示（浮动栏没有状态栏，用消息框统一出面）。</summary>

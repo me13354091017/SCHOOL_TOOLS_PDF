@@ -16,23 +16,38 @@ internal sealed class MpWriter
 
     public void WriteArray(int count)
     {
+        if (count < 0)
+            throw new ArgumentOutOfRangeException(nameof(count));
         if (count <= 15)
             _stream.WriteByte((byte)(0x90 | count));
-        else
+        else if (count <= ushort.MaxValue)
         {
             _stream.WriteByte(0xDC);
             WriteUInt16Raw((ushort)count);
+        }
+        else
+        {
+            // TYPE-1：array32 固定 0xDD + 4 字节大端；不得把 count 截成 ushort。
+            _stream.WriteByte(0xDD);
+            WriteUInt32Raw((uint)count);
         }
     }
 
     public void WriteMap(int count)
     {
+        if (count < 0)
+            throw new ArgumentOutOfRangeException(nameof(count));
         if (count <= 15)
             _stream.WriteByte((byte)(0x80 | count));
-        else
+        else if (count <= ushort.MaxValue)
         {
             _stream.WriteByte(0xDE);
             WriteUInt16Raw((ushort)count);
+        }
+        else
+        {
+            _stream.WriteByte(0xDF);
+            WriteUInt32Raw((uint)count);
         }
     }
 
@@ -91,10 +106,16 @@ internal sealed class MpWriter
             _stream.WriteByte(0xD9);
             _stream.WriteByte((byte)length);
         }
-        else
+        else if (length <= ushort.MaxValue)
         {
             _stream.WriteByte(0xDA);
             WriteUInt16Raw((ushort)length);
+        }
+        else
+        {
+            // str32：0xDB + 4 字节大端长度，避免 >65535 时截断成错误长度。
+            _stream.WriteByte(0xDB);
+            WriteUInt32Raw((uint)length);
         }
         var bytes = Encoding.UTF8.GetBytes(value);
         _stream.Write(bytes, 0, bytes.Length);
@@ -115,15 +136,30 @@ internal sealed class MpWriter
     }
 }
 
+/// <summary>MessagePack 格式损坏（例如永不应出现的 0xC1 标记）：调用方停止读取余下字节（FILE-17）。</summary>
+internal sealed class MpFormatException : IOException
+{
+    public MpFormatException(string message) : base(message) { }
+}
+
+/// <summary>读到文件末尾仍未读完整对象：按截断尾块处理，丢弃当前对象并保留此前完整对象（FILE-16）。</summary>
+internal sealed class MpTruncatedException : IOException
+{
+    public MpTruncatedException(string message) : base(message) { }
+}
+
 /// <summary>最小 MessagePack 读取器：解码成通用对象树（null / bool / long / ulong / double / string /
 /// List&lt;object?&gt; / Dictionary&lt;string, object?&gt;），未知类型按 EXT 跳过。
-/// 解码失败抛出 IOException —— 调用方按 UInk 崩溃恢复规则（FILE-16/17）保留之前的完整对象。</summary>
+/// 解码失败抛 MpTruncatedException / MpFormatException —— 调用方按 UInk 崩溃恢复规则（FILE-16/17）保留之前的完整对象。</summary>
 internal static class MpReader
 {
+    /// <summary>Map 内出现重复键时植入的哨兵；整块按 TYPE-7 判无效。</summary>
+    internal const string DuplicateKeyMarker = "\u0000__mp_duplicate_key__";
+
     public static object? Read(byte[] data, ref int pos, bool materializeBinary = true)
     {
         if (pos >= data.Length)
-            throw new IOException("对象流已到末尾");
+            throw new MpTruncatedException("对象流已到末尾");
         byte marker = data[pos++];
         if (marker <= 0x7F)                       // positive fixint
             return (long)marker;
@@ -170,12 +206,14 @@ internal static class MpReader
             case 0xC8: { Skip(data, ref pos, 1); int n = ReadU16(data, ref pos); Skip(data, ref pos, n); return null; }
             case 0xC9: { Skip(data, ref pos, 1); int n = (int)ReadU32(data, ref pos); Skip(data, ref pos, n); return null; }
             default:
-                throw new IOException($"未知 MessagePack 标记 0x{marker:X2}");
+                throw new MpFormatException($"未知 MessagePack 标记 0x{marker:X2}");
         }
     }
 
     private static List<object?> ReadArray(byte[] data, ref int pos, int count, bool materializeBinary)
     {
+        if (count < 0 || count > data.Length - pos)
+            throw new MpTruncatedException("数组长度超出剩余字节");
         var list = new List<object?>(count);
         for (int i = 0; i < count; i++)
             list.Add(Read(data, ref pos, materializeBinary));
@@ -184,13 +222,19 @@ internal static class MpReader
 
     private static Dictionary<string, object?> ReadMap(byte[] data, ref int pos, int count, bool materializeBinary)
     {
+        if (count < 0 || count * 2L > data.Length - pos)
+            throw new MpTruncatedException("Map 长度超出剩余字节");
         var map = new Dictionary<string, object?>(count, StringComparer.Ordinal);
         for (int i = 0; i < count; i++)
         {
             object? key = Read(data, ref pos, materializeBinary);
             object? value = Read(data, ref pos, materializeBinary);
             if (key is string text)
+            {
+                if (map.ContainsKey(text))
+                    map[DuplicateKeyMarker] = true;
                 map[text] = value;
+            }
         }
         return map;
     }
@@ -200,8 +244,8 @@ internal static class MpReader
 
     private static byte[] ReadBytes(byte[] data, ref int pos, int length)
     {
-        if (length < 0 || pos + length > data.Length)
-            throw new IOException("对象流越界");
+        if (length < 0 || length > data.Length - pos)
+            throw new MpTruncatedException("对象流越界");
         var bytes = new byte[length];
         Buffer.BlockCopy(data, pos, bytes, 0, length);
         pos += length;
@@ -210,8 +254,8 @@ internal static class MpReader
 
     private static void Skip(byte[] data, ref int pos, int length)
     {
-        if (length < 0 || pos + length > data.Length)
-            throw new IOException("对象流越界");
+        if (length < 0 || length > data.Length - pos)
+            throw new MpTruncatedException("对象流越界");
         pos += length;
     }
 
@@ -224,7 +268,7 @@ internal static class MpReader
     private static int ReadU8(byte[] data, ref int pos)
     {
         if (pos >= data.Length)
-            throw new IOException("对象流越界");
+            throw new MpTruncatedException("对象流越界");
         return data[pos++];
     }
 
@@ -312,4 +356,31 @@ internal static class MpValues
     public static List<object?>? AsList(object? value) => value as List<object?>;
 
     public static Dictionary<string, object?>? AsMap(object? value) => value as Dictionary<string, object?>;
+
+    /// <summary>TYPE-7：任何一层 Map 出现重复键即整个已知块无效。</summary>
+    public static bool HasDuplicateKey(Dictionary<string, object?> map)
+    {
+        if (map.ContainsKey(MpReader.DuplicateKeyMarker))
+            return true;
+        foreach (var value in map.Values)
+        {
+            if (value is Dictionary<string, object?> nested && HasDuplicateKey(nested))
+                return true;
+            if (value is List<object?> list && HasDuplicateKey(list))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool HasDuplicateKey(List<object?> list)
+    {
+        foreach (var value in list)
+        {
+            if (value is Dictionary<string, object?> nested && HasDuplicateKey(nested))
+                return true;
+            if (value is List<object?> child && HasDuplicateKey(child))
+                return true;
+        }
+        return false;
+    }
 }

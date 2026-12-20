@@ -70,6 +70,7 @@ namespace SchoolPdf.Board
             }
 
             ClearStrokes(false);
+            ClearBoardShapesForPage(CurrentWhiteboardIndex);
             inkCanvas.Children.Clear();
 
             CancelSingleFingerDragMode();

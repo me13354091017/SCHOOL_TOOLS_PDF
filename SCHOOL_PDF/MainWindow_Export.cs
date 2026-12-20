@@ -89,8 +89,12 @@ public partial class MainWindow
         if (!HasOpenDocument("另存 UInk"))
             return;
         int strokeCount = 0;
+        int shapeCount = 0;
         foreach (var page in _viewModel.Pages)
+        {
             strokeCount += page.Strokes.Count;
+            shapeCount += page.Shapes.Count;
+        }
         bool only11 = forcedVersion == UInkSerializer.Version11;
         var dialog = new SaveFileDialog
         {
@@ -100,16 +104,24 @@ public partial class MainWindow
             FilterIndex = 1,
             Title = only11 ? "另存为 UInk 1.1" : "另存为 UInk 墨迹",
             DefaultExt = UInkSerializer.FileExtension,
-            FileName = UInkSerializer.SuggestFileName(_viewModel.PdfName)
+            FileName = _viewModel.SuggestUInkFileName()
         };
         if (dialog.ShowDialog(this) != true)
             return;
+        if (_viewModel.RequiresUInkOverwriteConfirmation(dialog.FileName))
+        {
+            var confirm = MessageBox.Show(this,
+                "当前 UInk 含有未知内容或回退显示的内容，直接覆盖源文件可能丢失这些内容。\n\n建议另存为新文件。仍要覆盖源文件吗？",
+                "覆盖确认", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (confirm != MessageBoxResult.Yes)
+                return;
+        }
         try
         {
             int formatVersion = forcedVersion ?? UInkSerializer.VersionFromFilterIndex(dialog.FilterIndex);
-            byte[] package = await _viewModel.BuildUInkPackageAsync(formatVersion);
-            await File.WriteAllBytesAsync(dialog.FileName, package);
-            string inkPart = strokeCount == 0 ? "整个 PDF（暂无墨迹）" : $"整个 PDF + {strokeCount} 笔墨迹";
+            await _viewModel.SaveUInkPackageAsync(dialog.FileName, formatVersion);
+            string extraPart = shapeCount > 0 ? $"、{shapeCount} 个图形" : "";
+            string inkPart = strokeCount == 0 && shapeCount == 0 ? "整个 PDF（暂无墨迹）" : $"整个 PDF + {strokeCount} 笔墨迹{extraPart}";
             ShowFloatingTip($"已另存 {inkPart}（{UInkSerializer.VersionLabel(formatVersion)}）：{dialog.FileName}",
                 iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Success);
         }

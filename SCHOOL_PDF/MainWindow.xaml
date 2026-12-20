@@ -262,6 +262,11 @@
                     <!-- Cursor="Pen" 对齐 ICA：批注显钢笔；ForceCursor 仅"开显示画笔光标 + 批注模式"时强制（关=回到 InkCanvas 默认，即钢笔）；橡皮显示自定义黑板擦光标（UseCustomCursor，宽=EraserSize） -->
                     <!-- TouchUp 对齐画板 Main_Grid_TouchUp：触摸/手写笔抬手显式提交擦除批处理（提升的 MouseUp 时机不可靠） -->
                 </ink:PageInkCanvas>
+                <!-- UInk 基础 Shape 只读叠加层：与 InkCanvas 同坐标同尺寸，不拦截鼠标/触摸 -->
+                <ink:UInkShapeLayer Shapes="{Binding Shapes}"
+                                    Width="{Binding ContentWidth}"
+                                    Height="{Binding ContentHeight}"
+                                    IsHitTestVisible="False" />
                 <!-- 选择遮罩（ICA 屏幕批注 MainWindow.xaml L100-113 逐字复制）：
                      有选区时覆盖页面拦截鼠标/触摸做拖移与双指变换，显隐由代码后置驱动 -->
                 <Grid

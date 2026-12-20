@@ -2,6 +2,8 @@ using SchoolPdf.Board.Helpers;
 using SchoolPdf.Services;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using SchoolPdf.Models;
 using System.Windows;
 using System.Windows.Ink;
 
@@ -11,6 +13,36 @@ namespace SchoolPdf.Board
     {
         int CurrentWhiteboardIndex = 1, WhiteboardTotalCount = 1;
         TimeMachineHistory[][] TimeMachineHistories = new TimeMachineHistory[101][]; //最多99页，0用来存储非白板时的墨迹以便还原
+        ObservableCollection<UInkShape>?[] BoardPageShapes = new ObservableCollection<UInkShape>?[101];
+        string?[] BoardPageGuids = new string?[101];
+        private readonly ObservableCollection<UInkShape> _emptyBoardShapes = new();
+        private string? _boardUInkSourcePath;
+        private UInkSerializer.UInkFileIdentity? _boardUInkIdentity;
+        private bool _boardUInkNeedsSaveAs;
+
+        private void SyncBoardShapeOverlay()
+        {
+            if (BoardShapeOverlay is null) return;
+            var shapes = CurrentWhiteboardIndex >= 1 && CurrentWhiteboardIndex < BoardPageShapes.Length
+                ? BoardPageShapes[CurrentWhiteboardIndex]
+                : null;
+            BoardShapeOverlay.Shapes = shapes ?? _emptyBoardShapes;
+        }
+
+        private void ClearBoardShapesForPage(int page)
+        {
+            if (page < 1 || page >= BoardPageShapes.Length) return;
+            BoardPageShapes[page]?.Clear();
+            BoardPageShapes[page] = null;
+            SyncBoardShapeOverlay();
+        }
+
+        private void ResetBoardUInkSource()
+        {
+            _boardUInkSourcePath = null;
+            _boardUInkIdentity = null;
+            _boardUInkNeedsSaveAs = false;
+        }
 
         // ══ 墨迹持久化（MainWindow 注入）══
         /// <summary>立即持久化 (槽位, 墨迹)：调用方保证传入时画布仍是该槽位的内容（D4，同步序列化）。</summary>
@@ -59,6 +91,10 @@ namespace SchoolPdf.Board
             current = Math.Clamp(current, 1, total);
 
             Array.Clear(TimeMachineHistories);   // 换文档必须清上一个文档的槽位
+            foreach (var list in BoardPageShapes) list?.Clear();
+            Array.Clear(BoardPageShapes);
+            Array.Clear(BoardPageGuids);
+            ResetBoardUInkSource();
             foreach (var (slot, bytes) in slots)
             {
                 if (slot < 1 || slot > total)
@@ -116,6 +152,7 @@ namespace SchoolPdf.Board
 
         private void RestoreStrokes(bool isBackupMain = false)
         {
+            SyncBoardShapeOverlay();
             try
             {
                 if (TimeMachineHistories[CurrentWhiteboardIndex] == null) return; //防止白板打开后不居中
@@ -185,7 +222,11 @@ namespace SchoolPdf.Board
                 for (int i = WhiteboardTotalCount; i > CurrentWhiteboardIndex; i--)
                 {
                     TimeMachineHistories[i] = TimeMachineHistories[i - 1];
+                    BoardPageShapes[i] = BoardPageShapes[i - 1];
+                    BoardPageGuids[i] = BoardPageGuids[i - 1];
                 }
+                BoardPageShapes[newCurrent] = null;
+                BoardPageGuids[newCurrent] = null;
                 BoardSlotInserted?.Invoke(newCurrent);   // 库内 >= newCurrent 的行整体 +1（SaveStrokes 的写已入队，保序；D9）
             }
             UpdateIndexInfoDisplay();
@@ -200,10 +241,16 @@ namespace SchoolPdf.Board
                 for (int i = CurrentWhiteboardIndex; i <= WhiteboardTotalCount; i++)
                 {
                     TimeMachineHistories[i] = TimeMachineHistories[i + 1];
+                    BoardPageShapes[i] = BoardPageShapes[i + 1];
+                    BoardPageGuids[i] = BoardPageGuids[i + 1];
                 }
+                BoardPageShapes[WhiteboardTotalCount] = null;
+                BoardPageGuids[WhiteboardTotalCount] = null;
             }
             else
             {
+                BoardPageShapes[WhiteboardTotalCount] = null;
+                BoardPageGuids[WhiteboardTotalCount] = null;
                 CurrentWhiteboardIndex--;
             }
             WhiteboardTotalCount--;
@@ -220,6 +267,7 @@ namespace SchoolPdf.Board
 
         private void UpdateIndexInfoDisplay()
         {
+            SyncBoardShapeOverlay();
             TextBlockWhiteBoardIndexInfo.Text = string.Format("{0} / {1}", CurrentWhiteboardIndex, WhiteboardTotalCount);
 
             if (CurrentWhiteboardIndex == WhiteboardTotalCount)

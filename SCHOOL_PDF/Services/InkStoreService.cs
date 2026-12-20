@@ -44,8 +44,10 @@ public sealed class InkStoreService : IDisposable
     private readonly Dictionary<int, byte[]> _slots = new();
     private readonly Dictionary<string, string> _view = new(StringComparer.OrdinalIgnoreCase);
 
+    private string _headerGuid = Guid.NewGuid().ToString();
     private string _deviceGuid = Guid.NewGuid().ToString();
     private string _workspaceGuid = Guid.NewGuid().ToString();
+    private readonly Dictionary<int, string> _pageGuids = new();
     private string _pdfHash = "";
     private string _pdfName = "";
     private int _pageCount;
@@ -136,6 +138,10 @@ public sealed class InkStoreService : IDisposable
                 store._pageIsfOnly.Clear();
                 store._slots.Clear();
                 store._view.Clear();
+                store._pageGuids.Clear();
+                store._headerGuid = Guid.NewGuid().ToString();
+                store._deviceGuid = Guid.NewGuid().ToString();
+                store._workspaceGuid = Guid.NewGuid().ToString();
                 store._hasSidecarMark = false;
                 store._loadedFromExisting = false;
             }
@@ -176,8 +182,14 @@ public sealed class InkStoreService : IDisposable
                 return false;
             }
             _hasSidecarMark = parsed.HasSidecarMark;
-            _deviceGuid = parsed.DeviceGuid;
-            _workspaceGuid = parsed.WorkspaceGuid;
+            if (!string.IsNullOrWhiteSpace(parsed.HeaderGuid))
+                _headerGuid = parsed.HeaderGuid;
+            if (!string.IsNullOrWhiteSpace(parsed.DeviceGuid))
+                _deviceGuid = parsed.DeviceGuid;
+            if (!string.IsNullOrWhiteSpace(parsed.WorkspaceGuid))
+                _workspaceGuid = parsed.WorkspaceGuid;
+            foreach (var (page, guid) in parsed.PageGuids)
+                _pageGuids[page] = guid;
             _pageCount = parsed.PageCount;
             _width = parsed.Width;
             _height = parsed.Height;
@@ -276,27 +288,7 @@ public sealed class InkStoreService : IDisposable
     }
 
     /// <summary>从编码好的页段里取出私有 ISF 块（只在需要回读时走，正常不调用）。</summary>
-    private static byte[]? TryExtractIsf(byte[] segment)
-    {
-        try
-        {
-            int pos = 0;
-            while (pos < segment.Length)
-            {
-                var map = MpValues.AsMap(MpReader.Read(segment, ref pos, materializeBinary: true));
-                if (map is null)
-                    continue;
-                int type = MpValues.AsInt(map.TryGetValue("type", out var tv) ? tv : null) ?? -1;
-                if (type == UInkSidecarCodec.PageBlockType)
-                    return MpValues.AsBinary(map.TryGetValue("data", out var data) ? data : null);
-            }
-        }
-        catch (Exception ex)
-        {
-            App.Log("InkStore.TryExtractIsf", ex);
-        }
-        return null;
-    }
+    private static byte[]? TryExtractIsf(byte[] segment) => UInkSidecarCodec.TryExtractIsf(segment);
 
     /// <summary>只读取同目录侧车里的显示位置键（页码/缩放/偏移/旋转），用于打开首屏前确定上次关闭页。
     /// 不计算 PDF 哈希、不解析墨迹，找不到/损坏时返回 null。</summary>
@@ -348,7 +340,12 @@ public sealed class InkStoreService : IDisposable
     {
         if (_closed || strokes is null)
             return;
-        var segment = UInkSidecarCodec.EncodePage(page, strokes, _deviceGuid, _workspaceGuid,
+        if (!_pageGuids.TryGetValue(page, out var pageGuid) || string.IsNullOrWhiteSpace(pageGuid))
+        {
+            pageGuid = Guid.NewGuid().ToString("D");
+            _pageGuids[page] = pageGuid;
+        }
+        var segment = UInkSidecarCodec.EncodePage(page, strokes, _deviceGuid, _workspaceGuid, pageGuid,
             includeStandardInk: true, out byte[] isf);
         lock (_sync)
         {
@@ -562,14 +559,15 @@ public sealed class InkStoreService : IDisposable
             }
         }
 
-        string temp = _path + ".tmp";
         try
         {
-            string? dir = Path.GetDirectoryName(_path);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-            File.WriteAllBytes(temp, payload);
-            File.Move(temp, _path, overwrite: true);
+            AtomicFileWriter.WriteAllBytes(_path, payload, bytes =>
+            {
+                if (!UInkSidecarCodec.TryParse(bytes, out var check, out string parseError))
+                    throw new InvalidDataException("侧车校验失败：" + parseError);
+                if (!check.HasSidecarMark)
+                    throw new InvalidDataException("侧车校验失败：缺少 schoolSidecar 标记。");
+            });
             lock (_sync)
                 _lastWriteUtc = DateTime.UtcNow;
             return true;
@@ -580,7 +578,6 @@ public sealed class InkStoreService : IDisposable
                 _dirty = true;
             App.Log("InkStore.WriteNow", ex);
             ConsoleLog.Write("侧车", $"写盘失败: {ex.Message}");
-            try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 残留清理失败不阻塞 */ }
             return false;
         }
     }
@@ -590,20 +587,29 @@ public sealed class InkStoreService : IDisposable
         var pages = new SortedDictionary<int, byte[]>();
         foreach (var (page, isf) in _pageIsfOnly)
         {
-            pages[page] = _pageSegments.TryGetValue(page, out var segment)
-                ? segment
-                : UInkSidecarCodec.EncodeIsfOnlyPage(page, isf, _deviceGuid, _workspaceGuid);
+            if (_pageSegments.TryGetValue(page, out var existing))
+            {
+                pages[page] = existing;
+            }
+            else
+            {
+                if (!_pageGuids.TryGetValue(page, out var pageGuid) || string.IsNullOrWhiteSpace(pageGuid))
+                {
+                    pageGuid = Guid.NewGuid().ToString("D");
+                    _pageGuids[page] = pageGuid;
+                }
+                pages[page] = UInkSidecarCodec.EncodeIsfOnlyPage(page, isf, _deviceGuid, _workspaceGuid, pageGuid);
+            }
         }
         foreach (var (page, segment) in _pageSegments)
-            pages[page] = segment;   // 有完整页段的优先（含标准 Ink）
+            pages[page] = segment;
 
         int pageCount = Math.Max(_pageCount, pages.Count == 0 ? 0 : pages.Keys.Max() + 1);
 
-        byte[] header = UInkSidecarCodec.BuildHeader(_deviceGuid, _workspaceGuid, _pdfName,
-            _pdfHash, _pdfName, pageCount, _width, _height);
-        byte[] state = UInkSidecarCodec.EncodeState(_view, _slots);
+        byte[] header = UInkSidecarCodec.BuildHeader(_headerGuid, _deviceGuid, _workspaceGuid, _pdfName,
+            _pdfHash, _pdfName, pageCount, _width, _height, _view, _slots);
 
-        int total = header.Length + state.Length;
+        int total = header.Length;
         foreach (var segment in pages.Values)
             total += segment.Length;
 
@@ -616,7 +622,6 @@ public sealed class InkStoreService : IDisposable
             Buffer.BlockCopy(segment, 0, buffer, offset, segment.Length);
             offset += segment.Length;
         }
-        Buffer.BlockCopy(state, 0, buffer, offset, state.Length);
         return buffer;
     }
 

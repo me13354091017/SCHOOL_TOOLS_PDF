@@ -4,6 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:Controls="http://schemas.microsoft.com/netfx/2009/xaml/presentation"
     xmlns:board="clr-namespace:SchoolPdf.Board"
+    xmlns:ink="clr-namespace:SchoolPdf.Controls"
     xmlns:ikw="http://schemas.inkore.net/lib/ui/wpf"
     xmlns:sys="clr-namespace:System;assembly=mscorlib"
     xmlns:ui="http://schemas.inkore.net/lib/ui/wpf/modern"
@@ -58,6 +59,9 @@
             TouchDown="Main_Grid_TouchDown"
             TouchMove="inkCanvas_TouchMove"
             TouchUp="Main_Grid_TouchUp" />
+        <ink:UInkShapeLayer
+            x:Name="BoardShapeOverlay"
+            IsHitTestVisible="False" />
         <!--  board:BoardInkCanvas = InkCanvas 子类：构造函数内装配时间笔锋的自定义 DynamicRenderer（该属性为 protected，无法外部替换）  -->
         <!--  // 选择选项窗口 //  -->
         <Grid Visibility="{Binding ElementName=inkCanvas, Path=Visibility}">

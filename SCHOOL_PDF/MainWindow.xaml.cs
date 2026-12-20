@@ -211,6 +211,11 @@ public partial class MainWindow : Window
         PushPauseInkToShapeToBoard();
         _viewModel.RequestScrollToPage = ScrollToPage;
         _viewModel.ShowTip = (msg, sev) => ShowFloatingTip(msg, sev);   // 密码弹窗等的浮动通知（显式两参 lambda，避免可选参数方法组转换问题）
+        _viewModel.UInkNotice += msg =>
+        {
+            if (!string.IsNullOrWhiteSpace(msg))
+                ShowFloatingTip(msg, iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Warning);
+        };
         // 撤销回放（画板 MW_TimeMachine.ApplyHistoryToCanvas 逐行等价：UserInput/Clear 两类，
         // 直改条目 TargetStrokes——发生页的笔画集合实例；首尾设置/还原 CodeInput 门）
         _viewModel.InkTool.ApplyHistoryToCanvas = item =>

@@ -224,6 +224,9 @@ namespace SchoolPdf.Board
             if (WhiteboardTotalCount <= 1)
             {
                 ClearStrokes(true);
+                BoardPageShapes[1]?.Clear();
+                BoardPageShapes[1] = null;
+                BoardPageGuids[1] = null;
                 TimeMachineHistories[1] = null;
                 timeMachine.ClearStrokeHistory();
                 CurrentWhiteboardIndex = 1;
@@ -240,12 +243,20 @@ namespace SchoolPdf.Board
                 if (CurrentWhiteboardIndex != WhiteboardTotalCount)
                 {
                     for (int i = page; i < WhiteboardTotalCount; i++)
+                    {
                         TimeMachineHistories[i] = TimeMachineHistories[i + 1];
+                        BoardPageShapes[i] = BoardPageShapes[i + 1];
+                        BoardPageGuids[i] = BoardPageGuids[i + 1];
+                    }
                     TimeMachineHistories[WhiteboardTotalCount] = null;
+                    BoardPageShapes[WhiteboardTotalCount] = null;
+                    BoardPageGuids[WhiteboardTotalCount] = null;
                 }
                 else
                 {
                     TimeMachineHistories[WhiteboardTotalCount] = null;
+                    BoardPageShapes[WhiteboardTotalCount] = null;
+                    BoardPageGuids[WhiteboardTotalCount] = null;
                     CurrentWhiteboardIndex--;
                 }
                 WhiteboardTotalCount--;
@@ -261,9 +272,15 @@ namespace SchoolPdf.Board
             if (page < WhiteboardTotalCount)
             {
                 for (int i = page; i < WhiteboardTotalCount; i++)
+                {
                     TimeMachineHistories[i] = TimeMachineHistories[i + 1];
+                    BoardPageShapes[i] = BoardPageShapes[i + 1];
+                    BoardPageGuids[i] = BoardPageGuids[i + 1];
+                }
             }
             TimeMachineHistories[WhiteboardTotalCount] = null;
+            BoardPageShapes[WhiteboardTotalCount] = null;
+            BoardPageGuids[WhiteboardTotalCount] = null;
             int oldCurrent = CurrentWhiteboardIndex;
             WhiteboardTotalCount--;
             if (page < oldCurrent)
@@ -280,6 +297,10 @@ namespace SchoolPdf.Board
         private void DeleteAllBoardPages()
         {
             ClearStrokes(true);
+            foreach (var list in BoardPageShapes) list?.Clear();
+            Array.Clear(BoardPageShapes);
+            Array.Clear(BoardPageGuids);
+            ResetBoardUInkSource();
             Array.Clear(TimeMachineHistories, 0, TimeMachineHistories.Length);
             timeMachine.ClearStrokeHistory();
             CurrentWhiteboardIndex = 1;
@@ -386,6 +407,11 @@ namespace SchoolPdf.Board
                     dc.PushTransform(transform);
                     foreach (var stroke in BuildPreviewStrokes(page))
                         stroke.Draw(dc);
+                    if (page >= 1 && page < BoardPageShapes.Length && BoardPageShapes[page] is { } previewShapes)
+                    {
+                        foreach (var shape in previewShapes)
+                            shape.Draw(dc);
+                    }
                     dc.Pop();
                 }
 
@@ -407,6 +433,7 @@ namespace SchoolPdf.Board
         public void ClearCurrentBoardPageForAutomation()
         {
             ClearStrokes(true);
+            ClearBoardShapesForPage(CurrentWhiteboardIndex);
             timeMachine.ClearStrokeHistory();
             UpdateIndexInfoDisplay();
         }

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,6 +10,7 @@ using Microsoft.Win32;
 using SchoolPdf.Board.Helpers;
 using SchoolPdf.Models;
 using SchoolPdf.Services;
+using SchoolPdf.Services.UInk;
 
 namespace SchoolPdf.Board
 {
@@ -49,38 +51,97 @@ namespace SchoolPdf.Board
             UpdateToggleWindowChrome(false);
         }
 
-        /// <summary>保存当前白板页为 .uink（UInk 1.1）。</summary>
+        private static bool SameBoardPath(string? a, string? b)
+        {
+            if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
+                return false;
+            try
+            {
+                return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        /// <summary>保存当前白板页为 .uink（UInk 1.1）：临时文件 → 校验 → 原子替换，并保留逻辑文件 GUID。</summary>
         private void BtnBoardSaveUInk_Click(object sender, RoutedEventArgs e)
         {
             try
             {
+                string defaultName = _boardUInkNeedsSaveAs
+                    ? $"画板-{DateTime.Now:yyyyMMdd-HHmm}-第{CurrentWhiteboardIndex}页-另存为.uink"
+                    : $"画板-{DateTime.Now:yyyyMMdd-HHmm}-第{CurrentWhiteboardIndex}页.uink";
                 var dialog = new SaveFileDialog
                 {
                     Title = "保存白板",
                     Filter = "UInk 1.1 (*.uink)|*.uink",
                     DefaultExt = ".uink",
                     AddExtension = true,
-                    FileName = $"画板-{DateTime.Now:yyyyMMdd-HHmm}-第{CurrentWhiteboardIndex}页.uink"
+                    FileName = defaultName
                 };
                 if (dialog.ShowDialog() != true)
                     return;
+
+                if (_boardUInkNeedsSaveAs && SameBoardPath(dialog.FileName, _boardUInkSourcePath))
+                {
+                    var confirm = MessageBox.Show(Window.GetWindow(this),
+                        "当前 UInk 含有未知内容或回退显示的内容，直接覆盖源文件可能丢失这些内容。\n\n建议另存为新文件。仍要覆盖源文件吗？",
+                        "覆盖确认", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+                    if (confirm != MessageBoxResult.Yes)
+                        return;
+                }
 
                 double w = Math.Max(1, inkCanvas.ActualWidth);
                 double h = Math.Max(1, inkCanvas.ActualHeight);
                 var strokes = new System.Windows.Ink.StrokeCollection();
                 foreach (var stroke in inkCanvas.Strokes)
                     strokes.Add(stroke.Clone());
+                var shapes = new List<UInkShape>();
+                if (CurrentWhiteboardIndex >= 1 && CurrentWhiteboardIndex < BoardPageShapes.Length
+                    && BoardPageShapes[CurrentWhiteboardIndex] is { } currentShapes)
+                {
+                    foreach (var shape in currentShapes)
+                        shapes.Add(shape.Clone());
+                }
 
+                UInkSerializer.UInkFileIdentity? identity = null;
+                bool newLogicalFile = false;
+                if (!string.IsNullOrEmpty(_boardUInkSourcePath) && _boardUInkIdentity is not null)
+                {
+                    identity = _boardUInkIdentity;
+                    newLogicalFile = !SameBoardPath(dialog.FileName, _boardUInkSourcePath);
+                }
+
+                var shapePages = new List<IReadOnlyList<UInkShape>> { shapes };
+                var pageGuids = new List<string?>
+                {
+                    CurrentWhiteboardIndex >= 1 && CurrentWhiteboardIndex < BoardPageGuids.Length
+                        ? BoardPageGuids[CurrentWhiteboardIndex] : null
+                };
                 byte[] bytes = UInkSerializer.BuildFromStrokes(
                     new[] { strokes }, w, h,
                     Path.GetFileNameWithoutExtension(dialog.FileName),
                     UInkSerializer.Version11,
-                    1.0 /* 画板没有整层缩放，1.1 的设备像素即 DIP */);
-                File.WriteAllBytes(dialog.FileName, bytes);
-                ShowNotificationAsync($"已保存 {strokes.Count} 笔到 {Path.GetFileName(dialog.FileName)}");
+                    1.0 /* 画板没有整层缩放，1.1 的设备像素即 DIP */,
+                    identity, newLogicalFile, shapePages, pageGuids);
+                AtomicFileWriter.WriteAllBytes(dialog.FileName, bytes, data =>
+                {
+                    if (!UInkSerializer.TryValidateComplete(data, out string validateError))
+                        throw new InvalidDataException("UInk 保存校验失败：" + validateError);
+                    if (!UInkSerializer.TryInspect(data, out _, out string inspectError))
+                        throw new InvalidDataException("UInk 保存校验失败：" + inspectError);
+                });
+                _boardUInkSourcePath = Path.GetFullPath(dialog.FileName);
+                _boardUInkNeedsSaveAs = false;
+                if (UInkSerializer.TryReadIdentity(bytes, out var savedIdentity, out _))
+                    _boardUInkIdentity = savedIdentity;
+                ShowNotificationAsync($"已保存 {strokes.Count} 笔、{shapes.Count} 个图形到 {Path.GetFileName(dialog.FileName)}");
             }
             catch (Exception ex)
             {
+                App.Log("Board.SaveUInk", ex);
                 ShowNotificationAsync("保存失败：" + ex.Message);
             }
         }
@@ -154,31 +215,38 @@ namespace SchoolPdf.Board
             double targetW = inkCanvas.ActualWidth > 1 ? inkCanvas.ActualWidth : info.Width;
             double targetH = inkCanvas.ActualHeight > 1 ? inkCanvas.ActualHeight : info.Height;
             var pageStrokes = new List<StrokeCollection>(pageCount);
+            var pageShapes = new List<ObservableCollection<UInkShape>>(pageCount);
             int totalStrokes = 0;
+            int totalShapes = 0;
             for (int i = 0; i < pageCount; i++)
             {
                 var model = models[i];
                 double sx = model.ContentWidth > 0 ? targetW / model.ContentWidth : 1.0;
                 double sy = model.ContentHeight > 0 ? targetH / model.ContentHeight : 1.0;
-                StrokeCollection strokes;
-                if (Math.Abs(sx - 1) < 0.001 && Math.Abs(sy - 1) < 0.001)
-                {
-                    strokes = new StrokeCollection();
-                    foreach (var stroke in model.Strokes)
-                        strokes.Add(stroke.Clone());
-                }
-                else
-                {
-                    strokes = ScaleBoardStrokes(model.Strokes, sx, sy);
-                }
+                bool sameSize = Math.Abs(sx - 1) < 0.001 && Math.Abs(sy - 1) < 0.001;
+                StrokeCollection strokes = sameSize
+                    ? CloneBoardStrokes(model.Strokes)
+                    : ScaleBoardStrokes(model.Strokes, sx, sy);
                 totalStrokes += strokes.Count;
                 pageStrokes.Add(strokes);
+                var shapes = new ObservableCollection<UInkShape>();
+                foreach (var shape in model.Shapes)
+                {
+                    var copy = shape.Clone();
+                    if (!sameSize) copy.Scale(sx, sy);
+                    shapes.Add(copy);
+                }
+                totalShapes += shapes.Count;
+                pageShapes.Add(shapes);
             }
 
             // 替换整个画板：清当前画布（含插入图片/湿墨/时间笔锋）→ 每页一条历史 → 回放第 1 页
             try
             {
                 ClearStrokes(true);   // 清当前画布（含插入图片/湿墨/时间笔锋；空画布也安全）
+                foreach (var list in BoardPageShapes) list?.Clear();
+                Array.Clear(BoardPageShapes);
+                Array.Clear(BoardPageGuids);
                 Array.Clear(TimeMachineHistories);
                 timeMachine.ClearStrokeHistory();
                 for (int i = 0; i < pageStrokes.Count; i++)
@@ -187,7 +255,12 @@ namespace SchoolPdf.Board
                     {
                         new TimeMachineHistory(pageStrokes[i], TimeMachineHistoryType.UserInput, false)
                     };
+                    BoardPageShapes[i + 1] = pageShapes[i];
+                    BoardPageGuids[i + 1] = models[i].UInkPageGuid;
                 }
+                _boardUInkSourcePath = Path.GetFullPath(path);
+                _boardUInkIdentity = info.Identity;
+                _boardUInkNeedsSaveAs = info.RequiresSaveAs || result.NeedsSaveAs;
                 WhiteboardTotalCount = pageStrokes.Count;
                 CurrentWhiteboardIndex = 1;
                 UpdateIndexInfoDisplay();
@@ -195,14 +268,23 @@ namespace SchoolPdf.Board
                 for (int i = 0; i < pageStrokes.Count; i++)
                     PersistSink?.Invoke(i + 1, pageStrokes[i]);   // 立即落库（去抖等不了换页）
                 InkChanged?.Invoke();
-                ShowNotificationAsync($"已打开 {Path.GetFileName(path)}：{pageStrokes.Count} 页，{totalStrokes} 笔墨迹");
-                ConsoleLog.Write("画板打开", $"UInk 已载入画板: 页={pageStrokes.Count}, 笔画={totalStrokes}, 文件={path}");
+                string note = string.IsNullOrWhiteSpace(result.Note) ? "" : "\n" + result.Note.TrimStart('；');
+                ShowNotificationAsync($"已打开 {Path.GetFileName(path)}：{pageStrokes.Count} 页，{totalStrokes} 笔墨迹，{totalShapes} 个图形{note}");
+                ConsoleLog.Write("画板打开", $"UInk 已载入画板: 页={pageStrokes.Count}, 笔画={totalStrokes}, 图形={totalShapes}, 文件={path}");
             }
             catch (Exception ex)
             {
                 App.Log("LoadUInkIntoBoard", ex);
                 ShowNotificationAsync("打开 UInk 失败：" + ex.Message);
             }
+        }
+
+        private static StrokeCollection CloneBoardStrokes(StrokeCollection source)
+        {
+            var cloned = new StrokeCollection();
+            foreach (var stroke in source)
+                cloned.Add(stroke.Clone());
+            return cloned;
         }
 
         /// <summary>UInk 墨迹跨尺寸缩放（点坐标按 sx/sy，笔宽按均值；与 MainViewModel.ScalePageStrokes 同规则）。</summary>

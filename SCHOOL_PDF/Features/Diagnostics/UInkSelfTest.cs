@@ -1,0 +1,460 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows;
+using System.Windows.Ink;
+using System.Windows.Input;
+using System.Windows.Media;
+using SchoolPdf.Models;
+using SchoolPdf.Services;
+using SchoolPdf.Services.UInk;
+
+namespace SchoolPdf.Features.Diagnostics;
+
+/// <summary>UInk 1.1 核心级读/写自检：--self-test-uink &lt;样例目录&gt; &lt;报告路径&gt;
+/// 用公开 16 个样例验证 Header/隐式单例、Canvas 唯一键与页序、七种 Shape/逐点宽度、回退/截断/损坏恢复、
+/// 以及写入端的长数组编码、身份 GUID 保留、另存新逻辑文件新 Header GUID、完整保存校验。</summary>
+internal static class UInkSelfTest
+{
+    private static readonly List<string> Lines = new();
+    private static int _pass;
+    private static int _fail;
+
+    public static int Run(string samplesDir, string reportPath)
+    {
+        Line($"UInk 核心级自检开始 {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        try
+        {
+            if (!Directory.Exists(samplesDir))
+            {
+                Check("样例目录存在", false, samplesDir);
+            }
+            else
+            {
+                TestCorePages(samplesDir);
+                TestPageAppend(samplesDir);
+                TestShapesAndCurves(samplesDir);
+                TestCompatAndFuture(samplesDir);
+                TestFallbackAndRecovery(samplesDir);
+                TestLayersAndDevices(samplesDir);
+                TestOtherFixtures(samplesDir);
+                TestLongArrayEncoding();
+                TestRoundTripIdentity();
+            }
+        }
+        catch (Exception ex)
+        {
+            _fail++;
+            Line("[异常] " + ex);
+        }
+
+        int code = _fail == 0 ? 0 : 1;
+        Line($"UInk 核心级自检结束：通过 {_pass} / 失败 {_fail}");
+        try
+        {
+            string? dir = Path.GetDirectoryName(reportPath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            File.WriteAllText(reportPath, string.Join(Environment.NewLine, Lines), Encoding.UTF8);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("写报告失败: " + ex.Message);
+            code = 2;
+        }
+        Console.WriteLine(string.Join(Environment.NewLine, Lines));
+        return code;
+    }
+
+    private static void Line(string text) => Lines.Add(text);
+
+    private static void Check(string name, bool ok, string detail = "")
+    {
+        if (ok) _pass++; else _fail++;
+        Line($"{(ok ? "[通过]" : "[失败]")} {name}{(string.IsNullOrEmpty(detail) ? "" : " — " + detail)}");
+    }
+
+    private static byte[] Load(string dir, string file) => File.ReadAllBytes(Path.Combine(dir, file));
+
+    private static (UInkSerializer.FileInfo Info, UInkSerializer.ImportResult Result, List<PageModel> Pages)
+        LoadApply(string dir, string file, int? fixedWidth = null, int? fixedHeight = null)
+    {
+        byte[] data = Load(dir, file);
+        if (!UInkSerializer.TryInspect(data, out var info, out string error))
+        {
+            Check($"{file} 预检通过", false, error);
+            var none = new List<PageModel>();
+            return (info, new UInkSerializer.ImportResult { Error = error }, none);
+        }
+        var pages = new List<PageModel>();
+        for (int i = 0; i < info.PageCount; i++)
+        {
+            pages.Add(new PageModel
+            {
+                PageIndex = i,
+                ContentWidth = fixedWidth ?? (info.PageWidths.Count > i ? info.PageWidths[i] : info.Width),
+                ContentHeight = fixedHeight ?? (info.PageHeights.Count > i ? info.PageHeights[i] : info.Height)
+            });
+        }
+        var result = UInkSerializer.Apply(data, pages);
+        return (info, result, pages);
+    }
+
+    private static int ColorOf(Stroke s) => ColorOf(s.DrawingAttributes.Color);
+    private static int ColorOf(Color c) => (c.R << 16) | (c.G << 8) | c.B;
+
+    private static void TestCorePages(string dir)
+    {
+        Line("── core-pages.uink：3 页 / 3 笔 / 7 个 Shape / 单点直径 16 / 逐点宽度");
+        var (info, result, pages) = LoadApply(dir, "core-pages.uink");
+        Check("预检成功且 3 页（含空白第 3 页）", info.PageCount == 3 && result.Ok, $"pages={info.PageCount}, err={result.Error}");
+        Check("3 笔墨迹、7 个 Shape", result.StrokeCount == 3 && result.ShapeCount == 7,
+            $"strokes={result.StrokeCount}, shapes={result.ShapeCount}");
+        if (pages.Count == 3)
+        {
+            var p0 = pages[0];
+            Check("第 1 页 3 笔、0 Shape", p0.Strokes.Count == 3 && p0.Shapes.Count == 0,
+                $"{p0.Strokes.Count}/{p0.Shapes.Count}");
+            if (p0.Strokes.Count == 3)
+            {
+                var wave = p0.Strokes[0];
+                Check("波浪逐点宽度：8 点，不忽略压感", wave.StylusPoints.Count == 8 && !wave.DrawingAttributes.IgnorePressure,
+                    $"n={wave.StylusPoints.Count}, ignore={wave.DrawingAttributes.IgnorePressure}");
+                double[] expectWidths = { 4, 6, 8, 10, 10, 8, 6, 4 };
+                if (wave.StylusPoints.Count == 8 && !wave.DrawingAttributes.IgnorePressure)
+                {
+                    double baseW = wave.DrawingAttributes.Width;
+                    bool widthOk = true;
+                    var sb = new StringBuilder();
+                    for (int i = 0; i < 8; i++)
+                    {
+                        double actual = baseW * (1.5 * wave.StylusPoints[i].PressureFactor + 0.25);
+                        sb.Append(actual.ToString("F1")).Append(' ');
+                        if (Math.Abs(actual - expectWidths[i]) > 0.2) widthOk = false;
+                    }
+                    Check("波浪每点反算宽度还原 4→6→8→10→10→8→6→4", widthOk, sb.ToString());
+                }
+                double expectedDx = 60 + 60 * 6;
+                Check("波浪累加位移终点 x=600", Math.Abs(wave.StylusPoints[7].X - 600) < 0.01,
+                    wave.StylusPoints[7].X.ToString("F2"));
+                var dot = p0.Strokes[1];
+                Check("红色单点：1 点且 IgnorePressure 等宽", dot.StylusPoints.Count == 1 && dot.DrawingAttributes.IgnorePressure,
+                    $"n={dot.StylusPoints.Count}, ignore={dot.DrawingAttributes.IgnorePressure}");
+                Check("红色单点属性宽=16", Math.Abs(dot.DrawingAttributes.Width - 16) < 0.01 && Math.Abs(dot.DrawingAttributes.Height - 16) < 0.01,
+                    $"{dot.DrawingAttributes.Width}×{dot.DrawingAttributes.Height}");
+                try
+                {
+                    var geo = dot.GetGeometry();
+                    var b = geo.Bounds;
+                    Check("红色单点 WPF 几何直径实测 ≈16（非 28）", Math.Abs(b.Width - 16) < 0.6 && Math.Abs(b.Height - 16) < 0.6,
+                        $"{b.Width:F2}×{b.Height:F2} @({b.X:F1},{b.Y:F1})");
+                }
+                catch (Exception ex)
+                {
+                    Check("红色单点几何可测量", false, ex.Message);
+                }
+                Check("红色单点颜色 0xE5484D", ColorOf(dot) == 0xE5484D, ColorOf(dot).ToString("X6"));
+                Check("黑色对勾 3 点", p0.Strokes[2].StylusPoints.Count == 3, p0.Strokes[2].StylusPoints.Count.ToString());
+            }
+
+            var p1 = pages[1];
+            Check("第 2 页 7 个 Shape", p1.Shapes.Count == 7, p1.Shapes.Count.ToString());
+            if (p1.Shapes.Count == 7)
+            {
+                var s = p1.Shapes;
+                Check("ShapeType 依次 0..6", Enumerable.Range(0, 7).All(i => s[i].ShapeType == i),
+                    string.Join(",", s.Select(x => x.ShapeType)));
+                Check("Line 两端点 (200,200)-(500,260)", s[0].Points.Count == 2 && Near(s[0].Points[0].X, 200) && Near(s[0].Points[1].Y, 260));
+                Check("Polyline 不闭合 4 点", !s[1].IsClosed && s[1].Points.Count == 4, $"closed={s[1].IsClosed}, n={s[1].Points.Count}");
+                Check("Rectangle 240×140 旋转 0.2617994、描边+填充",
+                    Near(s[2].Width, 240) && Near(s[2].Height, 140) && Near(s[2].Rotation, 0.2617994, 1e-4) && s[2].HasStroke && s[2].HasFill);
+                Check("Square 160 旋转 0.7853982、仅描边",
+                    Near(s[3].Size, 160) && Near(s[3].Rotation, 0.7853982, 1e-4) && s[3].HasStroke && !s[3].HasFill);
+                Check("Ellipse 260×140 旋转负值、仅填充",
+                    Near(s[4].Width, 260) && Near(s[4].Height, 140) && Near(s[4].Rotation, -0.3490659, 1e-4) && !s[4].HasStroke && s[4].HasFill);
+                Check("Circle radius=80 蓝色描边宽6", Near(s[5].Radius, 80) && Near(s[5].StrokeWidth, 6) && ColorOf(s[5].StrokeColor) == 0x1E5AFF);
+                Check("Polygon 自动闭合 3 点、描边+填充",
+                    s[6].IsClosed && s[6].Points.Count == 3 && s[6].HasStroke && s[6].HasFill);
+                try
+                {
+                    var rb = s[2].BuildGeometry().Bounds;
+                    Check("Rectangle 旋转后几何非空", rb.Width > 100 && rb.Height > 100, $"{rb.Width:F1}×{rb.Height:F1}");
+                }
+                catch (Exception ex) { Check("Rectangle 几何可构建", false, ex.Message); }
+            }
+            Check("第 3 页保留为空白页", pages[2].Strokes.Count == 0 && pages[2].Shapes.Count == 0);
+        }
+        Check("干净核心样例不需要强制另存", !info.RequiresSaveAs && !info.HasCorruption && !info.Truncated);
+    }
+
+    private static void TestPageAppend(string dir)
+    {
+        Line("── core-page-append.uink：唯一键替换 / 页序 A、C、B / B 只显示 B″");
+        var (info, result, pages) = LoadApply(dir, "core-page-append.uink");
+        Check("预检 3 页", info.PageCount == 3 && result.Ok, $"{info.PageCount} {result.Error}");
+        if (pages.Count == 3)
+        {
+            Check("页序 GUID 末尾 A,C,B",
+                pages[0].UInkPageGuid?.EndsWith("000a") == true && pages[1].UInkPageGuid?.EndsWith("000c") == true
+                && pages[2].UInkPageGuid?.EndsWith("000b") == true,
+                string.Join(",", pages.Select(p => p.UInkPageGuid)));
+            Check("A 1 条蓝笔", pages[0].Strokes.Count == 1 && ColorOf(pages[0].Strokes[0]) == 0x1E5AFF);
+            Check("C 1 条绿笔", pages[1].Strokes.Count == 1 && ColorOf(pages[1].Strokes[0]) == 0x2AA43B,
+                pages[1].Strokes.Count > 0 ? ColorOf(pages[1].Strokes[0]).ToString("X6") : "none");
+            var b = pages[2];
+            Check("B 只保留 B″：2 笔 + 1 圆", b.Strokes.Count == 2 && b.Shapes.Count == 1,
+                $"{b.Strokes.Count}/{b.Shapes.Count}");
+            if (b.Strokes.Count == 2)
+                Check("B″ 两笔均为红色", b.Strokes.All(s => ColorOf(s) == 0xE5484D),
+                    string.Join(",", b.Strokes.Select(s => ColorOf(s).ToString("X6"))));
+            if (b.Shapes.Count == 1)
+                Check("B″ 圆形 center(760,340) r=60", b.Shapes[0].ShapeType == 5 && Near(b.Shapes[0].CenterX, 760)
+                    && Near(b.Shapes[0].CenterY, 340) && Near(b.Shapes[0].Radius, 60));
+        }
+        Check("总笔画 4、Shape 1", result.StrokeCount == 4 && result.ShapeCount == 1, $"{result.StrokeCount}/{result.ShapeCount}");
+    }
+
+    private static void TestShapesAndCurves(string dir)
+    {
+        Line("── core-shape-curves.uink：Polyline 连线 / Line / Polygon");
+        var (info, result, pages) = LoadApply(dir, "core-shape-curves.uink");
+        Check("1 页 5 个 Shape", info.PageCount == 1 && result.Ok && result.ShapeCount == 5 && result.StrokeCount == 0,
+            $"p={info.PageCount}, s={result.ShapeCount}, k={result.StrokeCount}");
+        if (pages.Count == 1)
+        {
+            var types = pages[0].Shapes.Select(s => s.ShapeType).OrderBy(x => x).ToArray();
+            Check("2 Polyline + 2 Line + 1 Polygon", types.SequenceEqual(new[] { 0, 0, 1, 1, 6 }),
+                string.Join(",", types));
+            var poly = pages[0].Shapes.Where(s => s.ShapeType == 1).ToList();
+            Check("Polyline 采样点多于 2（按点连线不做平滑）", poly.All(p => p.Points.Count > 8),
+                string.Join(",", poly.Select(p => p.Points.Count)));
+            var heart = pages[0].Shapes.FirstOrDefault(s => s.ShapeType == 6);
+            Check("心形 Polygon 自动闭合、红描边浅红填充", heart is not null && heart.IsClosed && heart.HasStroke && heart.HasFill);
+        }
+    }
+
+    private static void TestCompatAndFuture(string dir)
+    {
+        Line("── compat-v10.uink / future-minor.uink");
+        var (info10, res10, pages10) = LoadApply(dir, "compat-v10.uink");
+        Check("v10 不拒绝、2 页", info10.Version == 10 && res10.Ok && info10.PageCount == 2 && pages10.Count == 2,
+            $"v={info10.Version}, p={info10.PageCount}, err={res10.Error}");
+        Check("v10 默认要求另存", info10.RequiresSaveAs);
+        if (pages10.Count == 2)
+        {
+            Check("v10 第 1 页 2 笔（Pen+Highlighter 按 Pen）", pages10[0].Strokes.Count == 2);
+            Check("v10 第 2 页 Line + 绿色填充 Ellipse",
+                pages10[1].Shapes.Count == 2 && pages10[1].Shapes.Any(s => s.ShapeType == 4 && !s.HasStroke && s.HasFill));
+        }
+
+        var (info12, res12, pages12) = LoadApply(dir, "future-minor.uink");
+        Check("v12 接受、1 页、跳过未知 Type 9", info12.Version == 12 && res12.Ok && info12.PageCount == 1,
+            $"v={info12.Version}, err={res12.Error}");
+        Check("v12 标记未知块/未知键并要求另存", info12.RequiresSaveAs && info12.WarningText.Contains("未知"),
+            info12.WarningText);
+        if (pages12.Count == 1)
+        {
+            Check("v12 显示蓝笔+矩形+红笔", pages12[0].Strokes.Count == 2 && pages12[0].Shapes.Count == 1
+                && pages12[0].Shapes[0].ShapeType == 2 && pages12[0].Shapes[0].HasFill);
+        }
+    }
+
+    private static void TestFallbackAndRecovery(string dir)
+    {
+        Line("── fallback-unknown / truncated-tail / corrupt-middle / inkeys-erase-clear");
+        var (infoF, resF, pagesF) = LoadApply(dir, "fallback-unknown.uink");
+        Check("fallback 不拒绝、1 页", resF.Ok && infoF.PageCount == 1, resF.Error);
+        Check("fallback 显示 2 笔（inkType77/200 按 Pen）+ Line/Rectangle，跳过 shapeType99/Media",
+            resF.StrokeCount == 2 && resF.ShapeCount == 2 && resF.MediaCount == 1,
+            $"k={resF.StrokeCount}, s={resF.ShapeCount}, m={resF.MediaCount}");
+        Check("fallback 默认另存 + 提示跳过未知", infoF.RequiresSaveAs && infoF.WarningText.Length > 0, infoF.WarningText);
+        if (pagesF.Count == 1)
+        {
+            Check("fallback 未知图形被跳过", pagesF[0].Shapes.All(s => s.ShapeType is 0 or 2));
+            Check("fallback Rectangle fillType99 按 Solid 填充", pagesF[0].Shapes.Any(s => s.ShapeType == 2 && s.HasFill));
+        }
+
+        var (infoT, resT, pagesT) = LoadApply(dir, "truncated-tail.uink");
+        Check("truncated-tail 保留 2 笔、不拒绝、页数 1", resT.Ok && resT.PageCount == 1 && resT.StrokeCount == 2,
+            $"p={resT.PageCount}, k={resT.StrokeCount}");
+        Check("truncated-tail 标记 Truncated、validPrefixBytes=553",
+            infoT.Truncated && !infoT.HasCorruption && infoT.ValidPrefixBytes == 553,
+            $"trunc={infoT.Truncated}, corr={infoT.HasCorruption}, prefix={infoT.ValidPrefixBytes}");
+        Check("truncated-tail 默认另存", infoT.RequiresSaveAs);
+        if (pagesT.Count == 1 && pagesT[0].Strokes.Count == 2)
+            Check("truncated-tail 显示蓝、绿两笔", ColorOf(pagesT[0].Strokes[0]) == 0x1E5AFF && ColorOf(pagesT[0].Strokes[1]) == 0x2AA43B);
+
+        var (infoC, resC, pagesC) = LoadApply(dir, "corrupt-middle.uink");
+        Check("corrupt-middle 不补 Header 的 2 页：仅 1 页 1 蓝笔",
+            resC.Ok && infoC.PageCount == 1 && resC.StrokeCount == 1 && resC.ShapeCount == 0,
+            $"p={infoC.PageCount}, k={resC.StrokeCount}");
+        Check("corrupt-middle 标记损坏、validPrefixBytes=371、不向后续搜索",
+            infoC.HasCorruption && !infoC.Truncated && infoC.ValidPrefixBytes == 371,
+            $"corr={infoC.HasCorruption}, prefix={infoC.ValidPrefixBytes}");
+        Check("corrupt-middle 默认另存", infoC.RequiresSaveAs);
+        if (pagesC.Count == 1 && pagesC[0].Strokes.Count == 1)
+            Check("corrupt-middle 只显示蓝笔", ColorOf(pagesC[0].Strokes[0]) == 0x1E5AFF);
+
+        var (infoE, resE, pagesE) = LoadApply(dir, "inkeys-erase-clear.uink");
+        Check("erase-clear 跳过 Erase 与 Clear 前内容：仅 B、C、D 三笔 0 Shape",
+            resE.Ok && infoE.PageCount == 1 && resE.StrokeCount == 3 && resE.ShapeCount == 0,
+            $"k={resE.StrokeCount}, s={resE.ShapeCount}");
+        Check("erase-clear 标记 Clear/Erase 回退并默认另存",
+            infoE.RequiresSaveAs && infoE.HasFallbackContent && infoE.WarningText.Contains("Clear"),
+            infoE.WarningText);
+        if (pagesE.Count == 1 && pagesE[0].Strokes.Count == 3)
+            Check("erase-clear B 完整（3 点）、C/D 保留",
+                pagesE[0].Strokes[0].StylusPoints.Count == 3
+                && pagesE[0].Strokes[1].StylusPoints.Count == 2 && pagesE[0].Strokes[2].StylusPoints.Count == 2,
+                string.Join(",", pagesE[0].Strokes.Select(s => s.StylusPoints.Count)));
+    }
+
+    private static void TestLayersAndDevices(string dir)
+    {
+        Line("── full-layers-devices.uink：Workspace 顺序 / Device 选择 / 图层叠加");
+        var (info, result, pages) = LoadApply(dir, "full-layers-devices.uink");
+        Check("2 页（W1、W2）", info.PageCount == 2 && result.Ok, $"{info.PageCount} {result.Error}");
+        if (pages.Count == 2)
+        {
+            Check("W1 页取 D1：1 蓝笔 + 1 黄色矩形（layer0/1 叠加，不含 D2 红笔）",
+                pages[0].Strokes.Count == 1 && ColorOf(pages[0].Strokes[0]) == 0x1E5AFF
+                && pages[0].Shapes.Count == 1 && pages[0].Shapes[0].ShapeType == 2 && pages[0].Shapes[0].HasFill,
+                $"{pages[0].Strokes.Count}/{pages[0].Shapes.Count}");
+            Check("W2 页取 D3：1 绿笔，独立不叠 D1",
+                pages[1].Strokes.Count == 1 && pages[1].Shapes.Count == 0
+                && (ColorOf(pages[1].Strokes[0]) & 0xFFFF) == 0x5AC2AB,
+                pages[1].Strokes.Count > 0 ? ColorOf(pages[1].Strokes[0]).ToString("X6") : "none");
+        }
+    }
+
+    private static void TestOtherFixtures(string dir)
+    {
+        Line("── 其余公开样例：basic-appearance / standard-ppt / standard-media / standard-shape-object / full-hdr-advanced / full-shape-preset");
+        var (_, r1, p1) = LoadApply(dir, "basic-appearance.uink");
+        Check("basic-appearance：4 笔 + 6 Shape，矩形直角不透明、椭圆实线",
+            r1.Ok && r1.StrokeCount == 4 && r1.ShapeCount == 6
+            && p1.Count == 1 && p1[0].Shapes.Count == 6
+            && p1[0].Shapes.Where(s => s.ShapeType == 2).All(s => s.CornerRadiusX == 0 && s.CornerRadiusY == 0 && s.FillOpacity == 1),
+            $"k={r1.StrokeCount}, s={r1.ShapeCount}");
+
+        var (_, r2, p2) = LoadApply(dir, "standard-ppt.uink");
+        Check("standard-ppt：5 页、5 笔 + 1 Shape", r2.Ok && r2.PageCount == 5 && r2.StrokeCount == 5 && r2.ShapeCount == 1
+            && p2.All(p => p.Strokes.Count + p.Shapes.Count > 0),
+            $"p={r2.PageCount}, k={r2.StrokeCount}, s={r2.ShapeCount}");
+
+        var (_, r3, p3) = LoadApply(dir, "standard-media.uink");
+        Check("standard-media：核心级跳过 7 个 Media，仅 1 红笔",
+            r3.Ok && r3.PageCount == 1 && r3.StrokeCount == 1 && r3.ShapeCount == 0 && r3.MediaCount == 7
+            && p3.Count == 1 && ColorOf(p3[0].Strokes[0]) == 0xE5484D,
+            $"k={r3.StrokeCount}, m={r3.MediaCount}");
+
+        var (_, r4, _) = LoadApply(dir, "standard-shape-object.uink");
+        Check("standard-shape-object：1 笔 + 16 个独立 Shape", r4.Ok && r4.StrokeCount == 1 && r4.ShapeCount == 16,
+            $"k={r4.StrokeCount}, s={r4.ShapeCount}");
+
+        var (_, r5, _) = LoadApply(dir, "full-hdr-advanced.uink");
+        Check("full-hdr-advanced：4 笔 + 2 Shape（原稿与修正同时显示）", r5.Ok && r5.StrokeCount == 4 && r5.ShapeCount == 2,
+            $"k={r5.StrokeCount}, s={r5.ShapeCount}");
+
+        var (_, r6, _) = LoadApply(dir, "full-shape-preset.uink");
+        Check("full-shape-preset：16 个 Shape", r6.Ok && r6.ShapeCount == 16, $"s={r6.ShapeCount}");
+    }
+
+    private static void TestLongArrayEncoding()
+    {
+        Line("── 长数组 MessagePack 边界 15 / 65535 / 65536");
+        var w15 = new MpWriter(); w15.WriteArray(15);
+        Check("WriteArray(15) = fixarray 0x9F", w15.ToArray().SequenceEqual(new byte[] { 0x9F }));
+        var w65535 = new MpWriter(); w65535.WriteArray(65535);
+        Check("WriteArray(65535) = array16 0xDC FF FF",
+            w65535.ToArray().SequenceEqual(new byte[] { 0xDC, 0xFF, 0xFF }));
+        var w65536 = new MpWriter(); w65536.WriteArray(65536);
+        Check("WriteArray(65536) = array32 0xDD 00 01 00 00",
+            w65536.ToArray().SequenceEqual(new byte[] { 0xDD, 0x00, 0x01, 0x00, 0x00 }));
+        var wm = new MpWriter(); wm.WriteMap(65536);
+        Check("WriteMap(65536) = map32 0xDF 00 01 00 00",
+            wm.ToArray().SequenceEqual(new byte[] { 0xDF, 0x00, 0x01, 0x00, 0x00 }));
+        var ws = new MpWriter(); ws.WriteString(new string('a', 65536));
+        var sb = ws.ToArray();
+        Check("WriteString(65536) = str32 0xDB 00 01 00 00",
+            sb.Length == 5 + 65536 && sb[0] == 0xDB && sb[1] == 0 && sb[2] == 1 && sb[3] == 0 && sb[4] == 0,
+            $"len={sb.Length}, head={sb.Take(5).Select(b => b.ToString("X2")).Aggregate((a, b) => a + " " + b)}");
+
+        foreach (int count in new[] { 65535, 65536 })
+        {
+            var page = new PageModel { PageIndex = 0, ContentWidth = 1000, ContentHeight = 1000 };
+            var pts = new StylusPointCollection(count);
+            for (int i = 0; i < count; i++)
+                pts.Add(new StylusPoint(10 + (i % 900), 10 + (i / 900), 0.5f));
+            var attrs = new DrawingAttributes { Color = Colors.Blue, Width = 4, Height = 4, IgnorePressure = true };
+            page.Strokes.Add(new Stroke(pts, attrs));
+            page.Strokes.Add(new Stroke(new StylusPointCollection(new[] { new StylusPoint(500, 500) }),
+                new DrawingAttributes { Color = Colors.Red, Width = 6, Height = 6, IgnorePressure = true }));
+            byte[] data = UInkSerializer.Build(new[] { page }, "long-" + count, null, null, null,
+                UInkSerializer.Version11, 1.0, null, true);
+            bool valid = UInkSerializer.TryValidateComplete(data, out string vErr);
+            Check($"长笔迹 {count} 点：编码后可完整校验（含后续 Canvas/第二笔）", valid, vErr);
+            if (valid)
+            {
+                var models = new List<PageModel> { new() { PageIndex = 0, ContentWidth = 1000, ContentHeight = 1000 } };
+                var res = UInkSerializer.Apply(data, models);
+                Check($"长笔迹 {count} 点：回读点数与块边界正确、蓝色笔 1 笔 + 红色笔 1 笔",
+                    res.Ok && res.StrokeCount == 2 && models[0].Strokes.Count == 2
+                    && models[0].Strokes[0].StylusPoints.Count == count
+                    && models[0].Strokes[1].StylusPoints.Count == 1,
+                    $"ok={res.Ok}, strokes={res.StrokeCount}, n={(models[0].Strokes.Count > 0 ? models[0].Strokes[0].StylusPoints.Count : -1)}");
+            }
+        }
+    }
+
+    private static void TestRoundTripIdentity()
+    {
+        Line("── 写入端：身份 GUID 保留 / 另存新逻辑文件换 Header.guid / 完整保存校验");
+        var page = new PageModel { PageIndex = 0, ContentWidth = 800, ContentHeight = 600 };
+        page.Strokes.Add(new Stroke(new StylusPointCollection(new[] { new StylusPoint(100, 100), new StylusPoint(200, 150) }),
+            new DrawingAttributes { Color = Colors.Blue, Width = 5, Height = 5, IgnorePressure = true }));
+        page.Shapes.Add(new UInkShape { ShapeType = 2, CenterX = 300, CenterY = 300, Width = 120, Height = 80, Rotation = 0.3,
+            HasStroke = true, StrokeColor = Colors.Red, StrokeWidth = 4, HasFill = true, FillColor = Colors.Yellow });
+        page.UInkPageGuid = Guid.NewGuid().ToString("D");
+
+        byte[] first = UInkSerializer.Build(new[] { page }, "rt", null, null, null, UInkSerializer.Version11, 1.0, null, true);
+        bool firstOk = UInkSerializer.TryValidateComplete(first, out string firstErr);
+        Check("首次写入完整校验通过", firstOk, firstErr);
+        Check("首次写入可独立读取身份", UInkSerializer.TryReadIdentity(first, out var id1, out _), "");
+        if (firstOk)
+        {
+            Check("首次写入生成合法 Header/Device/Workspace GUID",
+                id1.HeaderGuid.Length == 36 && id1.DeviceGuid.Length == 36 && id1.WorkspaceGuid.Length == 36,
+                $"{id1.HeaderGuid}/{id1.DeviceGuid}/{id1.WorkspaceGuid}");
+            Check("首次写入保留页面 pageGuid", id1.PageGuids.Count == 1 && id1.PageGuids[0] == page.UInkPageGuid);
+
+            byte[] same = UInkSerializer.Build(new[] { page }, "rt", null, null, null, UInkSerializer.Version11, 1.0, id1, false);
+            UInkSerializer.TryReadIdentity(same, out var id2, out _);
+            Check("同一逻辑文件完整保存：Header/Device/Workspace/页面 GUID 全部保留",
+                id2.HeaderGuid == id1.HeaderGuid && id2.DeviceGuid == id1.DeviceGuid
+                && id2.WorkspaceGuid == id1.WorkspaceGuid && id2.PageGuids.SequenceEqual(id1.PageGuids));
+
+            byte[] copy = UInkSerializer.Build(new[] { page }, "rt-copy", null, null, null, UInkSerializer.Version11, 1.0, id1, true);
+            UInkSerializer.TryReadIdentity(copy, out var id3, out _);
+            Check("另存为新逻辑文件：Header.guid 换新，Device/Workspace/页面 GUID 保留",
+                id3.HeaderGuid != id1.HeaderGuid && id3.DeviceGuid == id1.DeviceGuid
+                && id3.WorkspaceGuid == id1.WorkspaceGuid && id3.PageGuids.SequenceEqual(id1.PageGuids),
+                $"{id1.HeaderGuid} -> {id3.HeaderGuid}");
+
+            var models = new List<PageModel> { new() { PageIndex = 0, ContentWidth = 800, ContentHeight = 600 } };
+            var res = UInkSerializer.Apply(first, models);
+            Check("写入的 Shape 可从 UInk 读回并保留旋转/描边/填充",
+                res.Ok && models[0].Shapes.Count == 1 && Near(models[0].Shapes[0].Rotation, 0.3, 1e-4)
+                && models[0].Shapes[0].HasStroke && models[0].Shapes[0].HasFill,
+                $"shapes={models[0].Shapes.Count}");
+        }
+
+        // 完整保存必须拒绝截断数据（模拟校验失败）
+        byte[] truncated = first.Take(first.Length - 3).ToArray();
+        Check("截断的 UInk 无法通过完整校验", !UInkSerializer.TryValidateComplete(truncated, out _));
+    }
+
+    private static bool Near(double a, double b, double eps = 1e-3) => Math.Abs(a - b) <= eps;
+}

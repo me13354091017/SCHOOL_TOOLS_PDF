@@ -12,7 +12,7 @@ public readonly record struct PageSize(int Width, int Height);
 public sealed record PdfInkOverlay(int PageIndex, int Width, int Height, byte[] Pixels);
 
 /// <summary>缩略图墨迹快照（请求入队时在 UI 线程取引用数组快照——微秒级，本次请求只读，后台安全绘制）。</summary>
-public sealed record ThumbnailInk(Stroke[] Strokes, double CoordW, double CoordH);
+public sealed record ThumbnailInk(Stroke[] Strokes, UInkShape[] Shapes, double CoordW, double CoordH);
 
 /// <summary>基于直接 PDFium 的位图渲染服务（引擎抄自 KillerPDF：PdfiumInterop 栅格化 +
 /// 后台线程 BitmapSource.Create+Freeze 烘焙 DPI；缩略图走 PdfiumInterop 渲染 + 冻结位图）。
@@ -176,6 +176,8 @@ public sealed class PdfRenderService : IDisposable
             context.PushTransform(new ScaleTransform(width / coordinateWidth, height / coordinateHeight));
             foreach (var stroke in page.Strokes)
                 stroke.Draw(context);
+            foreach (var shape in page.Shapes)
+                shape.Draw(context);
             context.Pop();
         }
 
@@ -198,6 +200,8 @@ public sealed class PdfRenderService : IDisposable
             context.PushTransform(new ScaleTransform(width / coordinateWidth, height / coordinateHeight));
             foreach (var stroke in page.Strokes)
                 stroke.Draw(context);
+            foreach (var shape in page.Shapes)
+                shape.Draw(context);
             context.Pop();
         }
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
@@ -716,7 +720,7 @@ public sealed class PdfRenderService : IDisposable
                 if (unrotated == null)
                     return null;
                 bmp = InkCompositionService.CompositePageWithInk(unrotated, ink.Strokes,
-                    contentPxW, contentPxH, ink.CoordW, ink.CoordH, rotation);
+                    contentPxW, contentPxH, ink.CoordW, ink.CoordH, rotation, ink.Shapes);
             }
             if (bmp == null)
                 return null;
