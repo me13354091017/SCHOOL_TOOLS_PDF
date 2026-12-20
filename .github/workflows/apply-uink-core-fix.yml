@@ -21,16 +21,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 --max-time 180 -o /tmp/stp-uink-core-fix.patch 'https://aka.doubaocdn.com/s/aYSE2zqOW4'
-          echo 'f6026d16049637c97a884d55528216c708cba2a7fe3c8c9e385b1b1cf6b32a11  /tmp/stp-uink-core-fix.patch' | sha256sum -c -
-          git apply -p1 --binary /tmp/stp-uink-core-fix.patch
-          test -f SCHOOL_PDF/Services/UInk/AtomicFileWriter.cs
-          test -f SCHOOL_PDF/Features/Diagnostics/UInkSelfTest.cs
-          grep -q 'self-test-uink' SCHOOL_PDF/App.xaml.cs
-          grep -q 'TryValidateComplete' SCHOOL_PDF/Services/UInkSerializer.cs
-          test ! -f SCHOOL_PDF/Resources/Fonts/NotoSansCJKsc-Regular.otf
+          curl -fsSL --retry 3 --max-time 120 -o /tmp/stp-uink-fix2.patch 'https://aka.doubaocdn.com/s/ACq0ZVDSk5'
+          echo '47ea2c39e86a070a264af07a48d0dbac02b153a276c5aa7de6e9906007779748  /tmp/stp-uink-fix2.patch' | sha256sum -c -
+          git apply -p1 --binary /tmp/stp-uink-fix2.patch
+          grep -q '波浪累加位移终点 x=660' SCHOOL_PDF/Features/Diagnostics/UInkSelfTest.cs
+          grep -q '页面模型自带 pageGuid' SCHOOL_PDF/Services/UInkSerializer.cs
           git add -A SCHOOL_PDF
           git config user.name 'me13354091017'
           git config user.email '13354091017@163.com'
-          git commit -m 'fix(uink): 完成 UInk 1.1 核心级读写认证修复'
+          git commit -m 'fix(uink): 保留页面 pageGuid 并校正 UInk 自检基准'
           git push origin HEAD:main
