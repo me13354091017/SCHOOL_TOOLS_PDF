@@ -1,0 +1,63 @@
+name: Apply 1.2.1 patch
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-1.2.1.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download and apply 1.2.1 patch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fL 'https://aka.doubaocdn.com/s/2gqU97xoxh' -o /tmp/patch.zip
+          echo '1891e28f400bdd4715b4d6e391cdc5f60af85c320833c81762f9132c8347bb5e  /tmp/patch.zip' | sha256sum -c -
+          rm -rf /tmp/patch && mkdir -p /tmp/patch
+          unzip -q /tmp/patch.zip -d /tmp/patch
+          cp -a /tmp/patch/. .
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git status --short
+          git add -A
+          git commit --author='me13354091017 <13354091017@163.com>' -m 'release: 发布 STP 1.2.1（UInk 核心级读写与侧车图形持久化） trigger release 1.2.1'
+          git push origin HEAD:main
+          git rm .github/workflows/apply-1.2.1.yml
+          git commit --author='me13354091017 <13354091017@163.com>' -m 'chore: 清理临时发布辅助 workflow'
+          git push origin HEAD:main
+          echo 'main updated:'
+          git log -3 --format='%H %an <%ae> %s'
+
+      - name: Dispatch Release 1.2.1 workflow
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/release-1.2.1.yml/dispatches"
+          for i in $(seq 1 18); do
+            code=$(curl -sS -o /tmp/dispatch.out -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              -H 'X-GitHub-Api-Version: 2022-11-28' \
+              "$api" -d '{"ref":"main"}')
+            echo "dispatch attempt $i -> HTTP $code $(cat /tmp/dispatch.out)"
+            if [ "$code" = '204' ]; then exit 0; fi
+            sleep 10
+          done
+          echo 'failed to dispatch release workflow' >&2
+          exit 1
