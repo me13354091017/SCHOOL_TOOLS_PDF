@@ -1,0 +1,21 @@
+name: Cancel old 1.2.1 run
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cancel-old-121.yml'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cancel:
+    if: contains(github.event.head_commit.message, '临时取消卡住的旧 1.2.1 发布运行')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cancel stale run
+        run: |
+          curl -sS -X POST -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -o /tmp/resp.txt -w 'status=%{http_code}\n' "${{ github.api_url }}/repos/${{ github.repository }}/actions/runs/50619664228/cancel"
+          cat /tmp/resp.txt
