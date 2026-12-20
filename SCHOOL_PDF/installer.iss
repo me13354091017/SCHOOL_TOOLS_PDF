@@ -5,8 +5,8 @@
 
 #define MyAppName "SCHOOL_TOOLS_PDF"
 #ifndef MyAppVersion
-  ; 默认版本号；正式版直接改这里，CI 用 /DMyAppVersion=1.2.0 覆盖
-  #define MyAppVersion "1.2.0"
+  ; 默认版本号；正式版直接改这里，CI 用 /DMyAppVersion=1.2.1 覆盖
+  #define MyAppVersion "1.2.1"
 #endif
 #ifndef MyBuildLabel
   ; 测试构建显示后缀（如 -beta.1）；应用版本号仍取 MyAppVersion

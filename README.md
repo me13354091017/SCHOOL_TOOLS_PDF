@@ -4,10 +4,10 @@
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D4)
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4)
-![Version](https://img.shields.io/badge/version-v1.2.0-2ea44f)
+![Version](https://img.shields.io/badge/version-v1.2.1-2ea44f)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
-SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF 工具。它把 PDF 阅读器和手写批注层放在同一个窗口里：讲课时可以直接在讲义上圈重点、写推导、画示意图，也可以用激光笔指着屏幕讲；下课后把批注保存回原 PDF，或者直接打印出来。1.1.0 起内置 OCR 与文档转换：扫描件可以识别、校对并保存成可搜索 PDF，也能导出 Word、Excel、PPT、HTML、Markdown、EPUB 等格式，Word / Excel 也能反向转回 PDF。1.2.0 起新增窗口化板中板、右侧白板页预览、PDF 全屏优化与 ClassIsland 时间/课表联动，并配套独立插件。
+SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF 工具。它把 PDF 阅读器和手写批注层放在同一个窗口里：讲课时可以直接在讲义上圈重点、写推导、画示意图，也可以用激光笔指着屏幕讲；下课后把批注保存回原 PDF，或者直接打印出来。1.1.0 起内置 OCR 与文档转换：扫描件可以识别、校对并保存成可搜索 PDF，也能导出 Word、Excel、PPT、HTML、Markdown、EPUB 等格式，Word / Excel 也能反向转回 PDF。1.2.0 起新增窗口化板中板、右侧白板页预览、PDF 全屏优化与 ClassIsland 时间/课表联动，并配套独立插件；1.2.1 起完善 UInk 1.1 核心级读写、七种基础图形、回退保护与原子保存。
 
 - 测试版发布在独立测试仓库 [SCHOOL_TOOLS_PDF_TEST](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST)；
 - ClassIsland 课表与自动化联动由独立插件仓库 [SCHOOL_TOOLS_PDF_ClassIsland](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_ClassIsland) 提供。
@@ -16,7 +16,7 @@ SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF �
 
 | 仓库 | 说明 |
 | --- | --- |
-| [SCHOOL_TOOLS_PDF](https://github.com/me13354091017/SCHOOL_TOOLS_PDF) | 主仓库：正式版源码与正式 Release，当前为 v1.2.0 |
+| [SCHOOL_TOOLS_PDF](https://github.com/me13354091017/SCHOOL_TOOLS_PDF) | 主仓库：正式版源码与正式 Release，当前为 v1.2.1 |
 | [SCHOOL_TOOLS_PDF_TEST](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST) | 测试仓库：发布 `1.N.N-beta.N` 等测试版 Pre-release，不存放源码；在 STP「设置 → 应用更新 → 选择更新通道 → 测试通道」即可接收测试版更新 |
 | [SCHOOL_TOOLS_PDF_ClassIsland](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_ClassIsland) | ClassIsland 联动插件：把 ClassIsland 的课程、时间与今日课表推送到 STP，并在 ClassIsland「自动化 → 行动」中提供 SCHOOL_TOOLS PDF 分组；仅支持 ClassIsland 2.1.0.1，下载 `.cipx` 安装后在 STP「设置 → 联动设置」开启总开关 |
 
@@ -86,6 +86,15 @@ SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF �
 - ClassIsland 联动：联动插件把当前课程、剩余时间、下节课与今日课表推送至 `127.0.0.1:17890`；配套插件见 [插件仓库](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_ClassIsland)
 - 独立「联动设置」栏目：联动总开关、课表与时间同步、允许自动化命令；上课自动打开板中板/切画笔/收起设置；下课自动保存墨迹到原 PDF、自动关闭 STP、自动退出板中板，其中保存与关闭可分别开关
 
+### UInk 1.1 核心级读写（v1.2.1 更新）
+
+- Header 严格校验与隐式 Device / Workspace 单例，兼容缺少注册表的 UInk 1.1 文件
+- Canvas 按唯一键覆盖版本，按实际对象流计算页序，保留空白页并重排重复或空洞的 pageIndex
+- 绘制直线、折线、矩形、正方形、椭圆、圆、多边形七种基础图形，还原几何、旋转、描边与单色填充
+- 笔迹逐点还原 width 粗细，修正单点笔迹直径；未知块、未知键、未知 inkType、Clear 与 Erase 按核心级规则回退
+- PDF 与白板完整保存采用临时文件、完整回读校验、原子替换；同一逻辑文件保留 Header / Device / Workspace / 页面 GUID
+- 长数组 MessagePack 编码支持 65535 / 65536 点长笔迹；侧车 `.uink` 私有数据迁入标准块 `extra`，保留旧版读取兼容
+
 ### 保存与导出
 
 - 批注直接保存回原 PDF，交付时不需要额外文件
@@ -113,7 +122,7 @@ SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF �
 
 ## 快速开始
 
-1. 从 [v1.2.0 安装包](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v1.2.0/SCHOOL_TOOLS_PDF_x64_setup.exe) 下载；想尝鲜可切到「测试通道」，提前安装 [测试仓库](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST) 的测试版。
+1. 从 [v1.2.1 安装包](https://github.com/me13354091017/SCHOOL_TOOLS_PDF/releases/download/v1.2.1/SCHOOL_TOOLS_PDF_x64_setup.exe) 下载；想尝鲜可切到「测试通道」，提前安装 [测试仓库](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST) 的测试版。
 2. 安装后双击任意 PDF，或从开始菜单打开 SCHOOL_TOOLS_PDF。
 3. 用顶部工具栏选择笔型、颜色和粗细，直接在页面上书写。
 4. 按 `Ctrl+P` 打开打印预览，确认页码、份数、方向和颜色后打印。
@@ -124,6 +133,7 @@ SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF �
 
 | 版本 | 内容 |
 | --- | --- |
+| **v1.2.1** | 【UInk】完善 UInk 1.1 核心级读写：Header 校验与隐式 Device / Workspace、Canvas 唯一键与对象流页序、七种基础图形与逐点宽度、回退与另存保护、临时文件校验后原子替换、GUID 保留、65535 / 65536 点长数组编码、侧车写入标准块 extra 并兼容旧版；应用内能力声明调整为只声明核心级 |
 | **v1.2.0** | 【板中板】窗口化悬浮板中板（拖动/缩放、使用 PDF 浮动批注栏、隐藏画板顶部批注栏）；右侧白板页预览与单页/全部删除；打开 `.uink` 禁用侧车保存；插入图片独立图层；【PDF】两阶段加载与移动降清晰度、静态恢复高清；笔/橡皮/选择下双指拖动缩放；全屏按钮与铺满显示器；墨迹栏 STP / ICCCE 外形；【联动】ClassIsland 时间课表联动与独立插件、独立「联动设置」栏目、总开关与更多上下课自动设置、下课自动保存与自动关闭拆分；【其他】DDB 开关与性能优化，修复板中板实时墨迹、颜色同步、橡皮范围、DPI 缩放、PDF 保存黑边等 |
 | **v1.1.0** | 【OCR】扫描件中文 / 英文 / 中英混合识别与逐行校对，可保存为可搜索 PDF；【转换导出】Word、Excel、PowerPoint、HTML、Markdown、纯文本、JSON、EPUB、页面 PNG 导出；【表格】XLSX / CSV 导出前表格检查；【Office】Word / Excel 反向转 PDF；【应用更新】测试通道改读独立测试仓库 |
 | **v1.0.0** | 【打印】新增打印预览与打印设置：打印机、页码范围、份数、方向、彩色 / 黑白、适合页面 / 实际大小、200 / 300 DPI，预览支持按钮、鼠标滚轮、PageUp / PageDown / 方向键翻页，打印包含 PDF 原页与手写批注；文件菜单、工具栏、`Ctrl+P` 三个入口；【应用】进入 1.0.0 正式版基线，整合 0.1.37–0.1.47 的激光笔、性能、批注保存与浮动栏防穿透改动 |
@@ -157,7 +167,7 @@ dotnet run --project SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj
 从 v1.1.0 起，STP 的测试版与正式版分开发布：
 
 1. 测试版发布到独立测试仓库 [SCHOOL_TOOLS_PDF_TEST](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST)，只创建 Pre-release，不打主仓库标签。
-2. 测试版版本号 = 当前正式版 + 0.0.1：正式版 1.2.0 时，下一轮测试版从 `1.2.1-beta.1` 起；同一版本多次构建用 `-beta.2`、`-beta.3` 递增，验收通过后发布对应正式版。
+2. 测试版版本号 = 当前正式版 + 0.0.1：正式版 1.2.1 时，下一轮测试版从 `1.2.2-beta.1` 起；同一版本多次构建用 `-beta.2`、`-beta.3` 递增，验收通过后发布对应正式版。
 3. 安装器版本号支持命令行覆盖：`ISCC.exe /DMyAppVersion=1.2.1 /DMyBuildLabel=-beta.1`，安装包与“应用和功能”里显示 `1.2.1`。
 4. 更新包优先下载到当前用户安装目录 `%LOCALAPPDATA%\Programs\SCHOOL_TOOLS_PDF\Updates`；目录不可写时依次回退到应用目录和用户数据目录。
 5. 安装器固定安装到 `%LOCALAPPDATA%\Programs\SCHOOL_TOOLS_PDF`，并关闭 Inno 的“沿用上次安装目录”，不再沿用旧测试版留下的 `C:\Users\<用户>\Doubao\stp-test-*`。
