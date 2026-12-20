@@ -326,6 +326,18 @@ public partial class MainWindow : Window
         // 墨迹持久化接线（回调每次执行时现取 InkStore，库切换后自动指向新库，无需重挂）
         _viewModel.DocumentClosing += FlushInkStore;
         _viewModel.DocumentOpened += RestoreInkData;
+        _viewModel.PagesInkReplaced += () =>
+        {
+            if (_viewModel.InkStore == null)
+                return;
+            for (int i = 0; i < _viewModel.Pages.Count; i++)
+            {
+                _dirtyPdfPages.Add(i);
+                _dirtyThumbPages.Add(i);
+            }
+            RestartInkSaveTimer();
+            RestartThumbInkRefreshTimer();
+        };
         _viewModel.DocumentBaked += ClearInkAfterBake;         // 烘焙进 PDF 后清内存墨迹（防重开叠墨/黑边）
         _viewModel.BuildViewStateSnapshot = BuildViewState;     // 保存重开时保留画笔颜色/粗细/缩放位置等
         _viewModel.RequestRestoreScroll = (offset, page) =>
@@ -350,7 +362,7 @@ public partial class MainWindow : Window
                 ScrollToPage(page);   // 跨窗口尺寸 offset 失效 → 回退页码
             }
         };
-        Board.PersistSink = (slot, strokes) => _viewModel.InkStore?.SaveBoardSlot(slot, strokes);   // D2：同步序列化，引用直传
+        Board.PersistSink = (slot, strokes, shapes) => _viewModel.InkStore?.SaveBoardSlot(slot, strokes, shapes);   // D2：同步序列化，引用直传
         Board.BoardSlotInserted = newCurrent => _viewModel.InkStore?.ShiftBoardSlots(newCurrent, +1);   // 中间加页库侧让位
         Board.BoardSlotDeleted = removed => _viewModel.InkStore?.DeleteBoardSlot(removed, removed + 1); // 删页库侧行删除+位移
         Board.BoardSlotsCleared = () => _viewModel.InkStore?.ClearBoardSlots(); // 删除全部白板页
@@ -3020,7 +3032,7 @@ public partial class MainWindow : Window
             return;
         }
         foreach (var page in _dirtyPdfPages)
-            store.SavePage(page, _viewModel.Pages[page].Strokes);   // UI 线程同步序列化（D2）
+            store.SavePage(page, _viewModel.Pages[page].Strokes, _viewModel.Pages[page].Shapes);   // UI 线程同步序列化（D2）
         _dirtyPdfPages.Clear();
         if (_dirtyBoardInk)
         {
@@ -3094,6 +3106,12 @@ public partial class MainWindow : Window
                             StrokeInitialHistory[stroke] = stroke.StylusPoints.Clone();
                             _strokePage[stroke] = index;
                         }
+                        if (data.PageShapes is not null && data.PageShapes.TryGetValue(index, out var savedShapes))
+                        {
+                            var shapeTarget = _viewModel.Pages[index].Shapes;
+                            foreach (var shape in savedShapes)
+                                shapeTarget.Add(shape.Clone());
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -3111,7 +3129,7 @@ public partial class MainWindow : Window
 
             RestartThumbInkRefreshTimer();   // 恢复完成后统一触发缩略图墨迹刷新（含未触发 StrokesChanged 的页）
 
-            Board.LoadPersistedBoard(data.BoardSlots, data.ViewState);
+            Board.LoadPersistedBoard(data.BoardSlots, data.BoardSlotShapes, data.ViewState);
             Board.ApplyDocumentMenuState(data.ViewState);   // 画板菜单记忆回读（调色盘/手势/图形置顶）
             // 橡皮只有一套真源（PDF 设置）：文档打开后把画板侧强制对齐，避免旧文档视图状态带回不同档位
             Board.ApplyEraserSettingsFromPdf(_viewModel.Settings.DefaultPdfEraserSize, _viewModel.InkTool.IsStrokeEraser);
@@ -3276,9 +3294,9 @@ public partial class MainWindow : Window
             canvas.CommitPendingForSave();
         for (int page = 0; page < _viewModel.Pages.Count; page++)
         {
-            var strokes = _viewModel.Pages[page].Strokes;
-            if (_dirtyPdfPages.Contains(page) || strokes.Count > 0)
-                store.SavePage(page, strokes);
+            var model = _viewModel.Pages[page];
+            if (_dirtyPdfPages.Contains(page) || model.Strokes.Count > 0 || model.Shapes.Count > 0)
+                store.SavePage(page, model.Strokes, model.Shapes);
         }
         _dirtyPdfPages.Clear();
         _dirtyBoardInk = false;

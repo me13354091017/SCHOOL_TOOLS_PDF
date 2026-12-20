@@ -46,7 +46,7 @@ namespace SchoolPdf.Board
 
         // ══ 墨迹持久化（MainWindow 注入）══
         /// <summary>立即持久化 (槽位, 墨迹)：调用方保证传入时画布仍是该槽位的内容（D4，同步序列化）。</summary>
-        public Action<int, StrokeCollection>? PersistSink;
+        public Action<int, StrokeCollection, IReadOnlyList<UInkShape>>? PersistSink;
         /// <summary>画板内墨迹/变换发生（由 MainWindow 套 300ms 去抖）。</summary>
         public Action? InkChanged;
         /// <summary>画板橡皮粗细变化（1-30）→ MainWindow 同步 PDF 橡皮（两侧同一档）。</summary>
@@ -64,8 +64,15 @@ namespace SchoolPdf.Board
         public void PersistCurrentSlot()
         {
             if (currentMode != 1) return;
-            PersistSink?.Invoke(CurrentWhiteboardIndex, inkCanvas.Strokes);   // 当前槽位↔当前画布配对恒正确
+            PersistSink?.Invoke(CurrentWhiteboardIndex, inkCanvas.Strokes, GetCurrentBoardShapes());   // 当前槽位↔当前画布配对恒正确
         }
+
+        /// <summary>当前画板页的 UInk 图形（无则空列表），随槽位墨迹一起持久化。</summary>
+        public IReadOnlyList<UInkShape> GetCurrentBoardShapes() =>
+            CurrentWhiteboardIndex >= 1 && CurrentWhiteboardIndex < BoardPageShapes.Length
+                && BoardPageShapes[CurrentWhiteboardIndex] is { } shapes
+                ? shapes
+                : Array.Empty<UInkShape>();
 
         /// <summary>当前画板槽位的墨迹笔数（保存盘点/提示用；不在画板模式返回 0）。</summary>
         public int GetCurrentBoardStrokeCount() => currentMode == 1 ? inkCanvas.Strokes.Count : 0;
@@ -75,6 +82,7 @@ namespace SchoolPdf.Board
 
         /// <summary>文档打开时装入持久化的画板槽位与页签（每槽单条历史：进画板时 RestoreStrokes 自然回放；D7）。</summary>
         public void LoadPersistedBoard(IReadOnlyDictionary<int, byte[]> slots,
+            IReadOnlyDictionary<int, List<UInkShape>>? slotShapes,
             IReadOnlyDictionary<string, string> viewState)
         {
             // 页签：total 缺省 = 有墨迹的最大槽位，再缺省 1；current 缺省 1（均夹取）
@@ -111,12 +119,20 @@ namespace SchoolPdf.Board
                 {
                     App.Log($"LoadPersistedBoard slot{slot}", ex);   // 单槽 BLOB 损坏：跳过该槽，页签照常恢复
                 }
+                if (slotShapes is not null && slotShapes.TryGetValue(slot, out var savedShapes) && savedShapes.Count > 0)
+                {
+                    var restoredShapes = new ObservableCollection<UInkShape>();
+                    foreach (var shape in savedShapes)
+                        restoredShapes.Add(shape.Clone());
+                    BoardPageShapes[slot] = restoredShapes;
+                }
             }
             // 防上一个文档的画布残留（正常退出画板已清，此处兜底）
             if (inkCanvas.Strokes.Count > 0)
                 ClearStrokes(true);
             CurrentWhiteboardIndex = current;
             WhiteboardTotalCount = total;
+            SyncBoardShapeOverlay();
             UpdateIndexInfoDisplay();   // 刷新 "n / m" 与按钮态
         }
 
@@ -135,7 +151,7 @@ namespace SchoolPdf.Board
                 TimeMachineHistories[CurrentWhiteboardIndex] = timeMachineHistory;
                 timeMachine.ClearStrokeHistory();
                 // 立即持久化本槽位（必须在调用方 ClearStrokes 之前：画布此刻仍是本槽位内容，等不了去抖；D4）
-                PersistSink?.Invoke(CurrentWhiteboardIndex, inkCanvas.Strokes);
+                PersistSink?.Invoke(CurrentWhiteboardIndex, inkCanvas.Strokes, GetCurrentBoardShapes());
             }
         }
 

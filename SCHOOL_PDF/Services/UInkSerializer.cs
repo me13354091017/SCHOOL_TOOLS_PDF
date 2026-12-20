@@ -300,7 +300,8 @@ public static class UInkSerializer
         return Guid.NewGuid().ToString();
     }
 
-    private static void WriteStrokeBlock(MpWriter writer, Stroke stroke, ref int contentId, double coord, int formatVersion)
+    /// <summary>写一个标准 Ink 笔迹块（类型 3，含逐点宽度）；侧车与完整 .uink 共用同一实现，避免两套编码漂移。</summary>
+    internal static void WriteStrokeBlock(MpWriter writer, Stroke stroke, ref int contentId, double coord, int formatVersion)
     {
         var da = stroke.DrawingAttributes;
         var points = stroke.StylusPoints;
@@ -374,7 +375,50 @@ public static class UInkSerializer
         contentId++;
     }
 
-    private static void WriteShapeBlock(MpWriter writer, UInkShape shape, ref int contentId, double coord)
+    /// <summary>把一组图形编码成标准 Shape 块字节流（供侧车画板槽位单独保存图形，配合 <see cref="ParseShapeBlocks"/>）。</summary>
+    internal static byte[] SerializeShapeBlocks(IEnumerable<UInkShape> shapes, double coord = 1.0)
+    {
+        var writer = new MpWriter();
+        int contentId = 0;
+        foreach (var shape in shapes)
+            WriteShapeBlock(writer, shape, ref contentId, coord);
+        return writer.ToArray();
+    }
+
+    /// <summary>从只含标准 Shape 块的字节流还原图形列表；损坏/非 Shape 块跳过，不抛异常。</summary>
+    internal static List<UInkShape> ParseShapeBlocks(byte[]? data)
+    {
+        var list = new List<UInkShape>();
+        if (data is null || data.Length == 0)
+            return list;
+        int pos = 0;
+        while (pos < data.Length)
+        {
+            try
+            {
+                var map = MpValues.AsMap(MpReader.Read(data, ref pos, materializeBinary: true));
+                if (map is null)
+                    continue;
+                int type = MpValues.AsInt(map.TryGetValue("type", out var tv) ? tv : null) ?? -1;
+                if (type != 5)
+                    continue;
+                var shape = BuildShape(map);
+                if (shape is not null)
+                    list.Add(shape);
+            }
+            catch
+            {
+                break;
+            }
+        }
+        return list;
+    }
+
+    /// <summary>把标准块字典（类型 5）解析为图形，供侧车解析器按页收集。</summary>
+    internal static UInkShape? ParseShapeBlock(Dictionary<string, object?> map) => BuildShape(map);
+
+    /// <summary>写一个标准 Shape 图形块（类型 5）；侧车与完整 .uink 共用同一实现。</summary>
+    internal static void WriteShapeBlock(MpWriter writer, UInkShape shape, ref int contentId, double coord)
     {
         var s = shape.Clone();
         s.Scale(coord, coord);

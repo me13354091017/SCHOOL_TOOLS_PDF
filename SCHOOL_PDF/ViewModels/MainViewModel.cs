@@ -20,7 +20,9 @@ namespace SchoolPdf.ViewModels;
 /// <summary>文档打开时从墨迹库读出的待恢复数据（字节在后台块读，Stroke 反序列化由订阅方在 UI 线程做）。
 /// Store 为 null 表示无库（新文档）：PageInks/BoardSlots/ViewState 为空，订阅方据此把画板重置为 1/1 空态。</summary>
 public sealed record InkRestoreData(InkStoreService? Store, Dictionary<int, byte[]> PageInks,
-    Dictionary<int, byte[]> BoardSlots, Dictionary<string, string> ViewState);
+    Dictionary<int, byte[]> BoardSlots, Dictionary<string, string> ViewState,
+    Dictionary<int, List<UInkShape>>? PageShapes = null,
+    Dictionary<int, List<UInkShape>>? BoardSlotShapes = null);
 
 /// <summary>主视图模型：打开 PDF，按视口宽度渲染可见页（懒加载）。</summary>
 public sealed class MainViewModel : ViewModelBase, IDisposable
@@ -294,6 +296,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>文档打开完成（ReloadPages 之后触发）：订阅方恢复 PDF 页墨迹与画板（分帧执行，await 完成 = 墨迹全部就位）。</summary>
     public event Func<InkRestoreData, Task>? DocumentOpened;
+
+    /// <summary>导入 UInk 替换了当前 PDF 页的墨迹/图形：订阅方把全部页标脏并刷新缩略图/落盘，避免旧侧车残留。</summary>
+    public event Action? PagesInkReplaced;
+
+    /// <summary>通知订阅方当前页墨迹/图形已被整体替换（导入 UInk 后调用）。</summary>
+    public void NotifyPagesInkReplaced() => PagesInkReplaced?.Invoke();
 
     /// <summary>立即停止墨迹持久化（关闭"自动保存"开关时调用）：flush 当前库并置空（完全停用，E1）。</summary>
     public void StopInkPersistence()
@@ -947,7 +955,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>把一页墨迹与图形按 sx/sy 缩放（UInk 跨文档导入时统一坐标）。</summary>
-    private static void ScalePageStrokes(Models.PageModel page, double sx, double sy)
+    internal static void ScalePageStrokes(Models.PageModel page, double sx, double sy)
     {
         if (page.Strokes.Count == 0 && page.Shapes.Count == 0)
             return;
@@ -1164,7 +1172,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
 
         var pageInks = store?.LoadPages() ?? new Dictionary<int, byte[]>();
+        var pageShapes = store?.LoadPageShapes() ?? new Dictionary<int, List<UInkShape>>();
         var boardSlots = store?.LoadBoardSlots() ?? new Dictionary<int, byte[]>();
+        var boardSlotShapes = store?.LoadBoardSlotShapes() ?? new Dictionary<int, List<UInkShape>>();
         var viewState = store?.LoadViewState() ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         // 保存后重开：以保存前抓的状态为准（画笔颜色/粗细/页签等不被侧车旧值改回去）
@@ -1207,7 +1217,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         // 恢复墨迹（订阅方分帧执行：PDF 页墨迹 + 画板槽位/页签；无侧车时以空数据触发，把画板重置为 1/1 防上一文档残留）
         if (DocumentOpened != null)
-            await DocumentOpened(new InkRestoreData(store, pageInks, boardSlots, viewState));
+            await DocumentOpened(new InkRestoreData(store, pageInks, boardSlots, viewState, pageShapes, boardSlotShapes));
 
         if (generation == _openGeneration)
             ConsoleLog.Write("PDF打开",

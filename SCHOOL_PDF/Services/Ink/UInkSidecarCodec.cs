@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Windows.Ink;
 using SchoolPdf.Services.UInk;
+using SchoolPdf.Models;
 
 namespace SchoolPdf.Services.Ink;
 
@@ -32,12 +33,15 @@ internal static class UInkSidecarCodec
         public readonly Dictionary<int, byte[]> PageIsf = new();
         public readonly Dictionary<int, string> PageGuids = new();
         public readonly Dictionary<int, byte[]> BoardSlots = new();
+        public readonly Dictionary<int, List<UInkShape>> PageShapes = new();
+        public readonly Dictionary<int, byte[]> BoardShapes = new();
         public readonly Dictionary<string, string> ViewState = new(StringComparer.OrdinalIgnoreCase);
     }
 
     internal static byte[] BuildHeader(string headerGuid, string deviceGuid, string workspaceGuid,
         string documentName, string pdfHash, string pdfName, int pageCount, int width, int height,
-        IReadOnlyDictionary<string, string>? view = null, IReadOnlyDictionary<int, byte[]>? board = null)
+        IReadOnlyDictionary<string, string>? view = null, IReadOnlyDictionary<int, byte[]>? board = null,
+        IReadOnlyDictionary<int, byte[]>? boardShapes = null)
     {
         if (string.IsNullOrWhiteSpace(headerGuid) || !Guid.TryParseExact(headerGuid, "D", out _))
             headerGuid = Guid.NewGuid().ToString("D");
@@ -91,7 +95,8 @@ internal static class UInkSidecarCodec
         writer.WriteString("extra");
         writer.WriteMap(1);
         writer.WriteString(SidecarKey);
-        writer.WriteMap(7);
+        bool hasBoardShapes = boardShapes is { Count: > 0 };
+        writer.WriteMap(hasBoardShapes ? 8 : 7);
         writer.WriteString("format");
         writer.WriteString(SidecarFormat);
         writer.WriteString("version");
@@ -119,13 +124,27 @@ internal static class UInkSidecarCodec
             writer.WriteString(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
             writer.WriteBinary(data);
         }
+        if (hasBoardShapes)
+        {
+            // 标准 Shape 块字节流（每槽一份），与 PDF 页的 Shape 块采用同一编码器。
+            writer.WriteString("boardShapes");
+            writer.WriteMap(boardShapes!.Count);
+            foreach (var (slot, data) in boardShapes)
+            {
+                if (data is not { Length: > 0 })
+                    continue;
+                writer.WriteString(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                writer.WriteBinary(data);
+            }
+        }
 
         return writer.ToArray();
     }
 
-    /// <summary>编码一页：Canvas（extra 内嵌 ISF）+ 可选标准 Ink 块（给别家软件直接查看）。</summary>
-    internal static byte[] EncodePage(int pageIndex, StrokeCollection strokes, string deviceGuid,
-        string workspaceGuid, string pageGuid, bool includeStandardInk, out byte[] isf)
+    /// <summary>编码一页：Canvas（extra 内嵌 ISF）+ 可选标准 Ink / Shape 块（给别家软件直接查看）。
+    /// 标准块直接复用 UInkSerializer 的核心级写入实现，保证侧车与导出 .uink 一致。</summary>
+    internal static byte[] EncodePage(int pageIndex, StrokeCollection strokes, IReadOnlyList<UInkShape>? shapes,
+        string deviceGuid, string workspaceGuid, string pageGuid, bool includeStandardInk, out byte[] isf)
     {
         isf = InkStoreService.Serialize(strokes);
         var writer = new MpWriter();
@@ -135,68 +154,11 @@ internal static class UInkSidecarCodec
         {
             int contentId = 0;
             foreach (var stroke in strokes)
+                UInkSerializer.WriteStrokeBlock(writer, stroke, ref contentId, 1.0, UInkSerializer.Version11);
+            if (shapes is not null)
             {
-                var da = stroke.DrawingAttributes;
-                var points = stroke.StylusPoints;
-                if (points.Count == 0)
-                    continue;
-                bool highlighter = da.IsHighlighter;
-                double baseHeight = highlighter ? Math.Max(1.0, da.Height) : Math.Max(1.0, da.Width);
-
-                writer.WriteMap(highlighter ? 9 : 8);
-                writer.WriteString("type");
-                writer.WriteUInt16(3);
-                writer.WriteString("contentId");
-                writer.WriteUInt32((uint)contentId);
-                writer.WriteString("undoId");
-                writer.WriteUInt32((uint)contentId);
-                writer.WriteString("inkType");
-                writer.WriteInt32(highlighter ? 2 : 1);
-                writer.WriteString("color");
-                writer.WriteMap(1);
-                writer.WriteString("fallback");
-                writer.WriteUInt32((uint)((da.Color.R << 16) | (da.Color.G << 8) | da.Color.B));
-                writer.WriteString("opacity");
-                writer.WriteFloat32(highlighter ? Math.Clamp(da.Color.A / 255.0f, 0f, 1f) : 1f);
-                writer.WriteString("texture");
-                writer.WriteInt32(0);
-                if (highlighter)
-                {
-                    writer.WriteString("nib");
-                    writer.WriteMap(3);
-                    writer.WriteString("shape");
-                    writer.WriteInt32(1);
-                    writer.WriteString("aspect");
-                    writer.WriteFloat32(0.125f);
-                    writer.WriteString("orientation");
-                    writer.WriteInt32(0);
-                }
-                writer.WriteString("points");
-                writer.WriteArray(points.Count);
-
-                double prevX = 0, prevY = 0;
-                for (int i = 0; i < points.Count; i++)
-                {
-                    double x = points[i].X;
-                    double y = points[i].Y;
-                    double widthValue;
-                    if (highlighter || da.IgnorePressure)
-                        widthValue = baseHeight;
-                    else
-                        widthValue = baseHeight * (0.25 + 1.5 * Math.Clamp(points[i].PressureFactor, 0f, 1f));
-                    float width = (float)Math.Max(0.05, widthValue);
-
-                    writer.WriteMap(3);
-                    writer.WriteString("x");
-                    writer.WriteFloat32(i == 0 ? (float)x : (float)(x - prevX));
-                    writer.WriteString("y");
-                    writer.WriteFloat32(i == 0 ? (float)y : (float)(y - prevY));
-                    writer.WriteString("width");
-                    writer.WriteFloat32(width);
-                    prevX = x;
-                    prevY = y;
-                }
-                contentId++;
+                foreach (var shape in shapes)
+                    UInkSerializer.WriteShapeBlock(writer, shape, ref contentId, 1.0);
             }
         }
         return writer.ToArray();
@@ -386,6 +348,14 @@ internal static class UInkSidecarCodec
                 ReadView(view, parsed);
             if (MpValues.AsMap(sidecar.TryGetValue("board", out var bv) ? bv : null) is { } board)
                 ReadBoard(board, parsed);
+            if (MpValues.AsMap(sidecar.TryGetValue("boardShapes", out var bsv) ? bsv : null) is { } boardShapes)
+            {
+                foreach (var (k, v) in boardShapes)
+                {
+                    if (int.TryParse(k, out int slot) && MpValues.AsBinary(v) is { Length: > 0 } shapeBytes)
+                        parsed.BoardShapes[slot] = shapeBytes;
+                }
+            }
         }
         return true;
     }
@@ -464,6 +434,7 @@ internal static class UInkSidecarCodec
             if (!ReadLeading(data, ref pos, parsed, out error))
                 return false;
 
+            int currentCanvasPage = -1;
             while (pos < data.Length)
             {
                 object? block;
@@ -479,9 +450,27 @@ internal static class UInkSidecarCodec
                 if (map is null)
                     continue;
                 int type = MpValues.AsInt(map.TryGetValue("type", out var tv) ? tv : null) ?? -1;
+                if (type == 5)
+                {
+                    if (currentCanvasPage >= 0)
+                    {
+                        var shape = UInkSerializer.ParseShapeBlock(map);
+                        if (shape is not null)
+                        {
+                            if (!parsed.PageShapes.TryGetValue(currentCanvasPage, out var shapeList))
+                            {
+                                shapeList = new List<UInkShape>();
+                                parsed.PageShapes[currentCanvasPage] = shapeList;
+                            }
+                            shapeList.Add(shape);
+                        }
+                    }
+                    continue;
+                }
                 if (type == 2)
                 {
                     int index = MpValues.AsInt(map.TryGetValue("pageIndex", out var pi) ? pi : null) ?? -1;
+                    currentCanvasPage = index;
                     string? pageGuid = MpValues.AsString(map.TryGetValue("pageGuid", out var pg) ? pg : null);
                     if (index >= 0 && pageGuid is { Length: 36 } && Guid.TryParseExact(pageGuid, "D", out _))
                         parsed.PageGuids[index] = Guid.ParseExact(pageGuid, "D").ToString("D");

@@ -266,7 +266,7 @@ namespace SchoolPdf.Board
                 UpdateIndexInfoDisplay();
                 RestoreStrokes();
                 for (int i = 0; i < pageStrokes.Count; i++)
-                    PersistSink?.Invoke(i + 1, pageStrokes[i]);   // 立即落库（去抖等不了换页）
+                    PersistSink?.Invoke(i + 1, pageStrokes[i], pageShapes[i]);   // 立即落库（去抖等不了换页；图形一并保存）
                 InkChanged?.Invoke();
                 string note = string.IsNullOrWhiteSpace(result.Note) ? "" : "\n" + result.Note.TrimStart('；');
                 ShowNotificationAsync($"已打开 {Path.GetFileName(path)}：{pageStrokes.Count} 页，{totalStrokes} 笔墨迹，{totalShapes} 个图形{note}");

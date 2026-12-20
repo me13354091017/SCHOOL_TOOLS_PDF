@@ -476,12 +476,32 @@ public partial class InkToolBar
             ShowHint("读不出这个文件：" + ex.Message, "导入 UInk");
             return;
         }
+        if (!UInkSerializer.TryInspect(data, out var sourceInfo, out var inspectError))
+        {
+            ShowHint("导入失败：" + inspectError, "导入 UInk");
+            return;
+        }
         var result = UInkSerializer.Apply(data, vm.Pages);
         if (result.Ok)
         {
+            // 与「打开 UInk」同规则：UInk 坐标属于来源画布，导入到本文档时按每页来源宽高缩放到 PDF 页面尺寸。
+            for (int i = 0; i < vm.Pages.Count && i < result.PageCount; i++)
+            {
+                var page = vm.Pages[i];
+                if (page.ContentWidth <= 0 || page.ContentHeight <= 0)
+                    continue;
+                int sourceW = sourceInfo.PageWidths.Count > i ? sourceInfo.PageWidths[i] : sourceInfo.Width;
+                int sourceH = sourceInfo.PageHeights.Count > i ? sourceInfo.PageHeights[i] : sourceInfo.Height;
+                double sx = sourceW > 0 ? page.ContentWidth / (double)sourceW : 1;
+                double sy = sourceH > 0 ? page.ContentHeight / (double)sourceH : 1;
+                if (Math.Abs(sx - 1) < 0.001 && Math.Abs(sy - 1) < 0.001)
+                    continue;
+                MainViewModel.ScalePageStrokes(page, sx, sy);
+            }
             // 导入到 PDF 时不改动当前 UInk 源身份，但回退内容在后续导出时仍提示另存。
             if (result.NeedsSaveAs)
                 vm.MarkImportedFallbackNeedsSaveAs();
+            vm.NotifyPagesInkReplaced();
         }
         ShowHint(result.Ok
             ? $"导入完成：{result.PageCount} 页、{result.StrokeCount} 笔墨迹、{result.ShapeCount} 个图形（{UInkSerializer.ReadLevelText}）{result.Note}"

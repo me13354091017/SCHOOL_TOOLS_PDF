@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Ink;
 using SchoolPdf.Services.Ink;
+using SchoolPdf.Models;
 using SchoolPdf.Services.UInk;
 
 namespace SchoolPdf.Services;
@@ -42,6 +43,8 @@ public sealed class InkStoreService : IDisposable
     // 只有 ISF、没有标准 Ink 的页（迁移来的旧数据）：写文件时补一个 canvas-only 页段
     private readonly Dictionary<int, byte[]> _pageIsfOnly = new();
     private readonly Dictionary<int, byte[]> _slots = new();
+    private readonly Dictionary<int, List<UInkShape>> _pageShapes = new();
+    private readonly Dictionary<int, byte[]> _slotShapes = new();
     private readonly Dictionary<string, string> _view = new(StringComparer.OrdinalIgnoreCase);
 
     private string _headerGuid = Guid.NewGuid().ToString();
@@ -137,6 +140,8 @@ public sealed class InkStoreService : IDisposable
                 store._pageSegments.Clear();
                 store._pageIsfOnly.Clear();
                 store._slots.Clear();
+                store._pageShapes.Clear();
+                store._slotShapes.Clear();
                 store._view.Clear();
                 store._pageGuids.Clear();
                 store._headerGuid = Guid.NewGuid().ToString();
@@ -199,12 +204,16 @@ public sealed class InkStoreService : IDisposable
                 _pdfName = parsed.PdfName;
             foreach (var (page, isf) in parsed.PageIsf)
                 _pageIsfOnly[page] = isf;
+            foreach (var (page, shapes) in parsed.PageShapes)
+                _pageShapes[page] = shapes.Select(x => x.Clone()).ToList();
             foreach (var (slot, isf) in parsed.BoardSlots)
                 _slots[slot] = isf;
+            foreach (var (slot, shapes) in parsed.BoardShapes)
+                _slotShapes[slot] = shapes;
             foreach (var (k, v) in parsed.ViewState)
                 _view[k] = v;
             ConsoleLog.Write("侧车",
-                $"已载入 {Path.GetFileName(_path)}：墨迹页={_pageIsfOnly.Count}, 槽位={_slots.Count}, 视图键={_view.Count}");
+                $"已载入 {Path.GetFileName(_path)}：墨迹页={_pageIsfOnly.Count}, 图形页={_pageShapes.Count}, 槽位={_slots.Count}, 视图键={_view.Count}");
             return true;
         }
         catch (Exception ex)
@@ -287,6 +296,18 @@ public sealed class InkStoreService : IDisposable
         }
     }
 
+    /// <summary>读出全部 PDF 页的 UInk 标准图形（key=页码 0-based）。图形与笔迹一起随侧车原子落盘。</summary>
+    public Dictionary<int, List<UInkShape>> LoadPageShapes()
+    {
+        lock (_sync)
+        {
+            var result = new Dictionary<int, List<UInkShape>>();
+            foreach (var (page, shapes) in _pageShapes)
+                result[page] = shapes.Select(x => x.Clone()).ToList();
+            return result;
+        }
+    }
+
     /// <summary>从编码好的页段里取出私有 ISF 块（只在需要回读时走，正常不调用）。</summary>
     private static byte[]? TryExtractIsf(byte[] segment) => UInkSidecarCodec.TryExtractIsf(segment);
 
@@ -326,6 +347,22 @@ public sealed class InkStoreService : IDisposable
             return new Dictionary<int, byte[]>(_slots);
     }
 
+    /// <summary>读出全部画板槽位的 UInk 标准图形（key=槽位 1..99）。</summary>
+    public Dictionary<int, List<UInkShape>> LoadBoardSlotShapes()
+    {
+        lock (_sync)
+        {
+            var result = new Dictionary<int, List<UInkShape>>();
+            foreach (var (slot, bytes) in _slotShapes)
+            {
+                var shapes = UInkSerializer.ParseShapeBlocks(bytes);
+                if (shapes.Count > 0)
+                    result[slot] = shapes;
+            }
+            return result;
+        }
+    }
+
     /// <summary>读出视图状态键值（pdf_zoom/pdf_offset/pdf_page/board_current/board_total 等）。</summary>
     public Dictionary<string, string> LoadViewState()
     {
@@ -336,7 +373,7 @@ public sealed class InkStoreService : IDisposable
     // ══════════════════════════ 写入 ══════════════════════════
 
     /// <summary>写一页 PDF 墨迹（UI 线程：同步编码本页，落盘交给后台合并）。</summary>
-    public void SavePage(int page, StrokeCollection strokes)
+    public void SavePage(int page, StrokeCollection strokes, IReadOnlyList<UInkShape>? shapes = null)
     {
         if (_closed || strokes is null)
             return;
@@ -345,25 +382,31 @@ public sealed class InkStoreService : IDisposable
             pageGuid = Guid.NewGuid().ToString("D");
             _pageGuids[page] = pageGuid;
         }
-        var segment = UInkSidecarCodec.EncodePage(page, strokes, _deviceGuid, _workspaceGuid, pageGuid,
+        var segment = UInkSidecarCodec.EncodePage(page, strokes, shapes, _deviceGuid, _workspaceGuid, pageGuid,
             includeStandardInk: true, out byte[] isf);
         lock (_sync)
         {
             _pageSegments[page] = segment;
             _pageIsfOnly.Remove(page);   // 段里已含 ISF，重复留一份等于双倍内存
+            _pageShapes[page] = shapes is null ? new List<UInkShape>() : shapes.Select(x => x.Clone()).ToList();
             MarkDirtyLocked();
         }
     }
 
     /// <summary>写一个画板槽位墨迹（1..99）。</summary>
-    public void SaveBoardSlot(int slot, StrokeCollection strokes)
+    public void SaveBoardSlot(int slot, StrokeCollection strokes, IReadOnlyList<UInkShape>? shapes = null)
     {
         if (_closed || strokes is null)
             return;
         var bytes = Serialize(strokes);
+        byte[]? shapeBytes = shapes is { Count: > 0 } ? UInkSerializer.SerializeShapeBlocks(shapes) : null;
         lock (_sync)
         {
             _slots[slot] = bytes;
+            if (shapeBytes is { Length: > 0 })
+                _slotShapes[slot] = shapeBytes;
+            else
+                _slotShapes.Remove(slot);
             MarkDirtyLocked();
         }
     }
@@ -389,11 +432,14 @@ public sealed class InkStoreService : IDisposable
             return;
         lock (_sync)
         {
-            var stale = _slots.Keys.Where(k => k > total).ToArray();
+            var stale = _slots.Keys.Where(k => k > total).Concat(_slotShapes.Keys.Where(k => k > total)).Distinct().ToArray();
             if (stale.Length == 0)
                 return;
             foreach (var key in stale)
+            {
                 _slots.Remove(key);
+                _slotShapes.Remove(key);
+            }
             MarkDirtyLocked();
         }
     }
@@ -401,11 +447,12 @@ public sealed class InkStoreService : IDisposable
     /// <summary>清空全部画板槽位（黑板「删除全部页」）。</summary>
     public void ClearBoardSlots()
     {
-        if (_closed || _slots.Count == 0)
+        if (_closed || (_slots.Count == 0 && _slotShapes.Count == 0))
             return;
         lock (_sync)
         {
             _slots.Clear();
+            _slotShapes.Clear();
             MarkDirtyLocked();
         }
     }
@@ -427,7 +474,17 @@ public sealed class InkStoreService : IDisposable
             }
             foreach (var (slot, data) in moved)
                 _slots[slot] = data;
-            if (moved.Count > 0)
+            var movedShapes = new List<(int Slot, byte[] Data)>();
+            foreach (var key in _slotShapes.Keys.OrderByDescending(k => k).ToArray())
+            {
+                if (key < from)
+                    continue;
+                movedShapes.Add((key + delta, _slotShapes[key]));
+                _slotShapes.Remove(key);
+            }
+            foreach (var (slot, data) in movedShapes)
+                _slotShapes[slot] = data;
+            if (moved.Count > 0 || movedShapes.Count > 0)
                 MarkDirtyLocked();
         }
     }
@@ -440,6 +497,7 @@ public sealed class InkStoreService : IDisposable
         lock (_sync)
         {
             _slots.Remove(removed);
+            _slotShapes.Remove(removed);
             var moved = new List<(int Slot, byte[] Data)>();
             foreach (var key in _slots.Keys.OrderBy(k => k).ToArray())
             {
@@ -450,6 +508,16 @@ public sealed class InkStoreService : IDisposable
             }
             foreach (var (slot, data) in moved)
                 _slots[slot] = data;
+            var movedShapes = new List<(int Slot, byte[] Data)>();
+            foreach (var key in _slotShapes.Keys.OrderBy(k => k).ToArray())
+            {
+                if (key < shiftFrom)
+                    continue;
+                movedShapes.Add((key - 1, _slotShapes[key]));
+                _slotShapes.Remove(key);
+            }
+            foreach (var (slot, data) in movedShapes)
+                _slotShapes[slot] = data;
             MarkDirtyLocked();
         }
     }
@@ -462,10 +530,11 @@ public sealed class InkStoreService : IDisposable
             return;
         lock (_sync)
         {
-            if (_pageSegments.Count == 0 && _pageIsfOnly.Count == 0)
+            if (_pageSegments.Count == 0 && _pageIsfOnly.Count == 0 && _pageShapes.Count == 0)
                 return;
             _pageSegments.Clear();
             _pageIsfOnly.Clear();
+            _pageShapes.Clear();
             MarkDirtyLocked();
         }
     }
@@ -607,7 +676,7 @@ public sealed class InkStoreService : IDisposable
         int pageCount = Math.Max(_pageCount, pages.Count == 0 ? 0 : pages.Keys.Max() + 1);
 
         byte[] header = UInkSidecarCodec.BuildHeader(_headerGuid, _deviceGuid, _workspaceGuid, _pdfName,
-            _pdfHash, _pdfName, pageCount, _width, _height, _view, _slots);
+            _pdfHash, _pdfName, pageCount, _width, _height, _view, _slots, _slotShapes);
 
         int total = header.Length;
         foreach (var segment in pages.Values)

@@ -5,10 +5,12 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Windows;
 using System.Windows.Ink;
 using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Data.Sqlite;
+using SchoolPdf.Models;
 using SchoolPdf.Services;
 using SchoolPdf.Services.Ink;
 using SchoolPdf.Services.UInk;
@@ -34,6 +36,7 @@ internal static class InkStoreSelfTest
         try
         {
             RoundTrip(root);
+            SidecarShapes(root);
             SlotBookkeeping(root);
             CorruptFile(root);
             ForeignUInk(root);
@@ -160,6 +163,102 @@ internal static class InkStoreSelfTest
             store.Flush();
         }
     }
+
+    /// <summary>侧车里的 UInk 图形（PDF 页 + 画板槽位）必须与笔迹一起持久化，且页段写出标准 Shape 块供外部读取。</summary>
+    private static void SidecarShapes(string root)
+    {
+        Line("── 用例 1b：侧车保存/恢复 UInk 图形（含仅图形的页与画板槽位）");
+        string pdf = MakePdf(root, "shapes.pdf");
+        string sidecar = InkStoreService.SidecarPathFor(pdf);
+        var rect = new UInkShape
+        {
+            ShapeType = 2, CenterX = 120, CenterY = 80, Width = 60, Height = 40, Rotation = 0.25,
+            HasStroke = true, StrokeColor = Colors.Red, StrokeWidth = 4, HasFill = true, FillColor = Colors.Yellow
+        };
+        var line = new UInkShape
+        {
+            ShapeType = 0, HasStroke = true, StrokeColor = Colors.Blue, StrokeWidth = 2
+        };
+        line.Points.Add(new Point(10, 20));
+        line.Points.Add(new Point(110, 220));
+        var ellipse = new UInkShape
+        {
+            ShapeType = 4, CenterX = 50, CenterY = 60, Width = 30, Height = 20,
+            HasStroke = true, StrokeColor = Colors.Green, StrokeWidth = 3
+        };
+
+        using (var store = InkStoreService.TryOpen(pdf))
+        {
+            Check("图形用例打开侧车", store is not null, "");
+            if (store is null)
+                return;
+            store.SetDocumentInfo(2, 800, 1200);
+            store.SavePage(0, new StrokeCollection(), new List<UInkShape> { rect, line });   // 仅图形、无笔画
+            store.SaveBoardSlot(1, new StrokeCollection(), new List<UInkShape> { ellipse });
+            store.SaveBoardSlot(2, new StrokeCollection(), new List<UInkShape> { rect });
+            store.ShiftBoardSlots(2, +1);   // 槽位 1 保留，槽位 2 → 3
+            store.Flush();
+        }
+
+        var sidecarInfo = new FileInfo(sidecar);
+        Check("图形侧车文件已生成", sidecarInfo.Exists && sidecarInfo.Length > 0, sidecar);
+
+        // 侧车本身按标准 UInk 读取时，应能读到 PDF 页上的标准 Shape 块。
+        if (UInkSerializer.TryInspect(File.ReadAllBytes(sidecar), out var info, out string inspectError))
+        {
+            var models = new List<PageModel>();
+            for (int i = 0; i < info.PageCount; i++)
+                models.Add(new PageModel { PageIndex = i, ContentWidth = 800, ContentHeight = 1200 });
+            var external = UInkSerializer.Apply(File.ReadAllBytes(sidecar), models);
+            Check("侧车按标准 UInk 解析成功", external.Ok, external.Error);
+            Check("外部读取侧车能看到标准 Shape 块", external.Ok && external.ShapeCount == 2, $"图形数={external.ShapeCount}");
+            if (models.Count > 0 && models[0].Shapes.Count == 2)
+            {
+                Check("标准 Shape 块保留矩形几何", models[0].Shapes[0].ShapeType == 2
+                    && Near(models[0].Shapes[0].Width, 60, 0.05) && Near(models[0].Shapes[0].Height, 40, 0.05), "");
+                Check("标准 Shape 块保留折线点", models[0].Shapes[1].ShapeType == 0 && models[0].Shapes[1].Points.Count == 2, "");
+            }
+            else
+            {
+                Check("外部读取侧车图形数量正确", false, models.Count > 0 ? models[0].Shapes.Count.ToString() : "无页");
+            }
+        }
+        else
+        {
+            Check("侧车文件通过标准 UInk 结构校验", false, inspectError);
+        }
+
+        using (var store = InkStoreService.TryOpen(pdf))
+        {
+            Check("重开侧车成功", store is not null, "");
+            if (store is null)
+                return;
+            var pages = store.LoadPages();
+            Check("仅图形的页仍随侧车读回", pages.ContainsKey(0), string.Join(",", pages.Keys));
+            var pageShapes = store.LoadPageShapes();
+            Check("PDF 页恢复 2 个图形", pageShapes.TryGetValue(0, out var restored) && restored.Count == 2,
+                pageShapes.TryGetValue(0, out var r0) ? r0.Count.ToString() : "缺失");
+            if (pageShapes.TryGetValue(0, out var saved) && saved.Count == 2)
+            {
+                Check("矩形属性还原", saved[0].ShapeType == 2 && Near(saved[0].CenterX, 120, 0.05)
+                    && Near(saved[0].Width, 60, 0.05) && SavedShapeHasFill(saved[0]) && SavedShapeHasStroke(saved[0]), "");
+                Check("折线点还原", saved[1].ShapeType == 0 && saved[1].Points.Count == 2
+                    && Near(saved[1].Points[1].X, 110, 0.05) && Near(saved[1].Points[1].Y, 220, 0.05), "");
+            }
+            var boardShapes = store.LoadBoardSlotShapes();
+            Check("画板槽位图形随中间加页位移（1,3）", boardShapes.ContainsKey(1) && boardShapes.ContainsKey(3)
+                && !boardShapes.ContainsKey(2), string.Join(",", boardShapes.Keys));
+            if (boardShapes.TryGetValue(1, out var bs1) && boardShapes.TryGetValue(3, out var bs3))
+            {
+                Check("槽位 1 椭圆还原", bs1.Count == 1 && bs1[0].ShapeType == 4 && Near(bs1[0].Width, 30, 0.05), "");
+                Check("槽位 3 矩形还原", bs3.Count == 1 && bs3[0].ShapeType == 2 && Near(bs3[0].Height, 40, 0.05), "");
+            }
+            store.Flush();
+        }
+    }
+
+    private static bool SavedShapeHasStroke(UInkShape shape) => shape.HasStroke && shape.StrokeWidth > 0;
+    private static bool SavedShapeHasFill(UInkShape shape) => shape.HasFill;
 
     private static void SlotBookkeeping(string root)
     {
