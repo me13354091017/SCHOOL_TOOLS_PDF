@@ -1,0 +1,34 @@
+name: Apply STP 1.2.1 source
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-stp-121.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: contains(github.event.head_commit.message, 'apply stp 121')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply 1.2.1 patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 120 -o /tmp/stp-1.2.1-source.patch 'https://aka.doubaocdn.com/s/4UkMzuGrTl'
+          echo '49344618d6d2a8db804b12d667a47f290c379c3b72aee77eedb0b7985e7af7a1  /tmp/stp-1.2.1-source.patch' | sha256sum -c -
+          git apply -p1 --binary /tmp/stp-1.2.1-source.patch
+          grep -q 'MyAppVersion "1.2.1"' SCHOOL_PDF/installer.iss
+          grep -q '<InformationalVersion>1.2.1</InformationalVersion>' SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj
+          test -f .github/release-notes-1.2.1.md
+          git add -A . ':!SCHOOL_PDF/Resources/Fonts' ':!SCHOOL_PDF/Resources/Ocr'
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git commit -m 'release: STP 1.2.1 正式版'
+          git push origin HEAD:main
