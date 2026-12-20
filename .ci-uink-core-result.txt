@@ -207,3 +207,14 @@ UInk 核心级自检结束：通过 76 / 失败 8
   ✓ 侧车已改名为新文档名
   ✓ 旧名侧车已不在
 侧车自检结束：通过 52 / 失败 0，耗时 332ms
+[10:55:31] open12 exit=0
+[10:55:31] OPEN-READY
+Mode=full
+Pages=12
+LoadedPages=12
+ProgressText=正在打开
+WaitedMs=300
+Title=stp-smoke-27e1dcd6cb43431dab83f51c1f8f21f2 - SCHOOL_TOOLS_PDF
+PASS
+
+[10:55:31] OVERALL_OK=False
