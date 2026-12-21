@@ -345,23 +345,25 @@ public static class UInkSvgRenderer
                 return false;
 
             var drawing = new DrawingGroup();
-            var ctx = drawing.Open();
-            double sx = width, sy = height;
-            if (viewBox is not null && viewBox[2] > 0 && viewBox[3] > 0)
+            using (var ctx = drawing.Open())
             {
-                // 简单等比/非等比映射 viewBox 到 width×height
-                sx = width / viewBox[2];
-                sy = height / viewBox[3];
-                ctx.PushTransform(new TranslateTransform(-viewBox[0] * sx, -viewBox[1] * sy));
-                ctx.PushTransform(new ScaleTransform(sx, sy));
-            }
-            foreach (var child in root.Elements())
-                DrawElement(ctx, child, 1.0);
-            ctx.Pop();
-            if (viewBox is not null)
-            {
-                ctx.Pop();
-                ctx.Pop();
+                double sx = width, sy = height;
+                bool hasViewBox = viewBox is not null && viewBox[2] > 0 && viewBox[3] > 0;
+                if (hasViewBox)
+                {
+                    // 简单等比/非等比映射 viewBox 到 width×height
+                    sx = width / viewBox![2];
+                    sy = height / viewBox[3];
+                    ctx.PushTransform(new TranslateTransform(-viewBox[0] * sx, -viewBox[1] * sy));
+                    ctx.PushTransform(new ScaleTransform(sx, sy));
+                }
+                foreach (var child in root.Elements())
+                    DrawElement(ctx, child, 1.0);
+                if (hasViewBox)
+                {
+                    ctx.Pop();
+                    ctx.Pop();
+                }
             }
             drawing.Freeze();
 
@@ -557,9 +559,9 @@ public static class UInkSvgRenderer
                     color = Color.FromRgb(Convert.ToByte(hex.Substring(0, 2), 16),
                         Convert.ToByte(hex.Substring(2, 2), 16), Convert.ToByte(hex.Substring(4, 2), 16));
                 else if (hex.Length == 8)
-                    color = Color.FromArgb(Convert.ToByte(hex.Substring(0, 2), 16),
-                        Convert.ToByte(hex.Substring(2, 2), 16), Convert.ToByte(hex.Substring(4, 2), 16),
-                        Convert.ToByte(hex.Substring(6, 2), 16));
+                    color = Color.FromArgb(Convert.ToByte(hex.Substring(6, 2), 16),
+                        Convert.ToByte(hex.Substring(0, 2), 16), Convert.ToByte(hex.Substring(2, 2), 16),
+                        Convert.ToByte(hex.Substring(4, 2), 16)); // SVG #RRGGBBAA
                 else return null;
             }
             else

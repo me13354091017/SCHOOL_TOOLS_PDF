@@ -615,15 +615,19 @@ public static partial class UInkSerializer
 
         if (MpValues.AsList(map.TryGetValue("points", out var ptsObj) ? ptsObj : null) is not { } pts)
             return null;
+        double cursorX = 0, cursorY = 0;
         foreach (var item in pts)
         {
             if (MpValues.AsMap(item) is not { } pm) continue;
-            double x = MpValues.AsDouble(pm.TryGetValue("x", out var xv) ? xv : null) ?? 0;
-            double y = MpValues.AsDouble(pm.TryGetValue("y", out var yv) ? yv : null) ?? 0;
+            double dx = MpValues.AsDouble(pm.TryGetValue("x", out var xv) ? xv : null) ?? 0;
+            double dy = MpValues.AsDouble(pm.TryGetValue("y", out var yv) ? yv : null) ?? 0;
             double w = MpValues.AsDouble(pm.TryGetValue("width", out var wv) ? wv : null) ?? 1;
-            if (!IsFinite(x) || !IsFinite(y) || !IsFinite(w) || w <= 0)
+            if (!IsFinite(dx) || !IsFinite(dy)) continue;
+            cursorX += dx; // INK-4：首点绝对坐标，后续点为相对前一点的位移，按 float64 累加
+            cursorY += dy;
+            if (!IsFinite(cursorX) || !IsFinite(cursorY) || !IsFinite(w) || w <= 0)
                 continue;
-            var point = new UInkInkPoint { X = x, Y = y, Width = w };
+            var point = new UInkInkPoint { X = cursorX, Y = cursorY, Width = w };
             bool hasColor = pm.TryGetValue("color", out var pc) && pc is not null;
             bool hasOpacity = pm.TryGetValue("opacity", out var po) && po is not null;
             if (hasColor && hasOpacity && TryParseColorFull(pc, out var pointColor, doc))
@@ -771,7 +775,6 @@ public static partial class UInkSerializer
             {
                 shape.HasStroke = true;
                 shape.StrokeColorValue = style.Color;
-                shape.StrokeColor = style.Color.DisplayColor;
                 shape.StrokeWidth = style.Width;
                 shape.StrokeOpacity = style.Opacity;
                 shape.LineCap = style.LineCap;
@@ -813,7 +816,6 @@ public static partial class UInkSerializer
             {
                 shape.HasFill = true;
                 shape.FillColorValue = fillColor;
-                shape.FillColor = fillColor.DisplayColor;
                 shape.FillOpacity = fillOpacity;
             }
             else
