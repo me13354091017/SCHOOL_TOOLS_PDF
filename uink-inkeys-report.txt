@@ -1,0 +1,105 @@
+﻿UInk 核心级 + Inkeys 附加级自检开始 2026-12-21 08:26:03
+── core-pages.uink：3 页 / 3 笔 / 7 个 Shape / 单点直径 16 / 逐点宽度
+[通过] 预检成功且 3 页（含空白第 3 页） — pages=3, err=
+[通过] 3 笔墨迹、7 个 Shape — strokes=3, shapes=7
+[通过] 第 1 页 3 笔、0 Shape — 3/0
+[通过] 波浪逐点宽度：8 点，不忽略压感 — n=8, ignore=False
+[通过] 波浪每点反算宽度还原 4→6→8→10→10→8→6→4 — 4.0 6.0 8.0 10.0 10.0 8.0 6.0 4.0 
+[通过] 波浪累加位移终点 x=660 — 660.00
+[通过] 红色单点：1 点且 IgnorePressure 等宽 — n=1, ignore=True
+[通过] 红色单点属性宽=16 — 16×16
+[通过] 红色单点 WPF 几何直径实测 ≈16（非 28） — 16.00×16.00 @(792.0,292.0)
+[通过] 红色单点颜色 0xE5484D — E5484D
+[通过] 黑色对勾 3 点 — 3
+[通过] 第 2 页 7 个 Shape — 7
+[通过] ShapeType 依次 0..6 — 0,1,2,3,4,5,6
+[通过] Line 两端点 (200,200)-(500,260)
+[通过] Polyline 不闭合 4 点 — closed=False, n=4
+[通过] Rectangle 240×140 旋转 0.2617994、描边+填充
+[通过] Square 160 旋转 0.7853982、仅描边
+[通过] Ellipse 260×140 旋转负值、仅填充
+[通过] Circle radius=80 蓝色描边宽6
+[通过] Polygon 自动闭合 3 点、描边+填充
+[通过] Rectangle 旋转后几何非空 — 268.1×197.3
+[通过] 第 3 页保留为空白页
+[通过] 干净核心样例不需要强制另存
+── core-page-append.uink：唯一键替换 / 页序 A、C、B / B 只显示 B″
+[通过] 预检 3 页 — 3 
+[通过] 页序 GUID 末尾 A,C,B — cccccccc-0002-4000-8000-00000000000a,cccccccc-0002-4000-8000-00000000000c,cccccccc-0002-4000-8000-00000000000b
+[通过] A 1 条蓝笔
+[通过] C 1 条绿笔 — 22A06B
+[通过] B 只保留 B″：2 笔 + 1 圆 — 2/1
+[通过] B″ 两笔均为红色 — E5484D,E5484D
+[通过] B″ 圆形 center(760,340) r=60
+[通过] 总笔画 4、Shape 1 — 4/1
+── core-shape-curves.uink：Polyline 连线 / Line / Polygon
+[通过] 1 页 5 个 Shape — p=1, s=5, k=0
+[通过] 2 Polyline + 2 Line + 1 Polygon — 0,0,1,1,6
+[通过] Polyline 采样点多于 2（按点连线不做平滑） — 29,29
+[通过] 心形 Polygon 自动闭合、红描边浅红填充
+── compat-v10.uink / future-minor.uink
+[通过] v10 不拒绝、2 页 — v=10, p=2, err=
+[通过] v10 默认要求另存
+[通过] v10 第 1 页 2 笔（Pen+Highlighter 按 Pen）
+[通过] v10 第 2 页 Line + 绿色填充 Ellipse
+[通过] v12 接受、1 页、跳过未知 Type 9 — v=12, err=
+[通过] v12 标记未知块/未知键并要求另存 — 文件来自更新的版本；含未知块或字段；保存时请另存为新文件
+[通过] v12 显示蓝笔+矩形+红笔
+── fallback-unknown / truncated-tail / corrupt-middle / inkeys-erase-clear
+[通过] fallback 不拒绝、1 页
+[通过] fallback 显示 2 笔（inkType77/200 按 Pen）+ Line/Rectangle，跳过 shapeType99/Media — k=2, s=2, m=1
+[通过] fallback 默认另存 + 提示跳过未知 — 含未知块或字段；保存时请另存为新文件
+[通过] fallback 未知图形被跳过
+[通过] fallback Rectangle fillType99 按 Solid 填充
+[通过] truncated-tail 保留 2 笔、不拒绝、页数 1 — p=1, k=2
+[通过] truncated-tail 标记 Truncated、validPrefixBytes=553 — trunc=True, corr=False, prefix=553
+[通过] truncated-tail 默认另存
+[通过] truncated-tail 显示蓝、绿两笔
+[通过] corrupt-middle 不补 Header 的 2 页：仅 1 页 1 蓝笔 — p=1, k=1
+[通过] corrupt-middle 标记损坏、validPrefixBytes=371、不向后续搜索 — corr=True, prefix=371
+[通过] corrupt-middle 默认另存
+[通过] corrupt-middle 只显示蓝笔
+[通过] erase-clear 按 Inkeys 附加级读取：1 页，B 被切成两段 + C + D 共 4 段、0 Shape — k=4, s=0, err=
+[通过] erase-clear 标记 Inkeys 内容并要求烘焙另存 — 含 Inkeys 橡皮/Clear（保存另存为烘焙版）；保存时请另存为新文件 | ；已按 Inkeys 附加级显示橡皮轨迹与 Clear 区间（保存时会烘焙为兼容格式，默认需另存）；保存时默认另存为新文件，避免丢失未知内容。
+[通过] erase-clear 当前画面 B 在 x=450 附近被 40 宽方形橡皮切断，D 完整 — 429.97/470.03
+[通过] erase-clear 保存 8 个撤回组快照（含 Clear 前后区间） — 8
+[通过] 撤回 Clear 前快照：A 被 26.7 宽矩形橡皮切断，矩形带擦除遮罩 — 436.64/463.36
+[通过] Clear 后快照为空画布
+[通过] Inkeys 兼容导出：完整校验通过、无 Erase/Clear、仅保留 B/C/D 共 4 段、Header 换新 —  k=4 s=0
+[通过] 兼容导出烘焙后 B 缺口保持约 40 宽
+── Inkeys 合成用例：圆形橡皮、图形烘焙导出、无效 Clear 容错
+[通过] 圆形橡皮按顺序擦断之前笔迹，之后笔迹完整 —  blue=430.6/469.4
+[通过] 矩形橡皮为 Shape 附加擦除遮罩且裁剪绘制不抛异常
+[通过] 带擦除遮罩的 Shape 导出时烘焙为兼容 Polygon，不含 Erase/Clear —  shapes=2
+[通过] 无效 Clear（与后一块共用 undoId）被忽略并标记另存 — 含无效 Clear；保存时请另存为新文件 | ；含无效的 Clear（撤回组编号冲突或字段错误），已忽略并默认只读恢复/另存；保存时默认另存为新文件，避免丢失未知内容。
+── full-layers-devices.uink：Workspace 顺序 / Device 选择 / 图层叠加
+[通过] 2 页（W1、W2） — 2 
+[通过] W1 页取 D1：1 蓝笔 + 1 黄色矩形（layer0/1 叠加，不含 D2 红笔） — 1/1
+[通过] W2 页取 D3：1 绿笔，独立不叠 D1 — 22A06B
+── 其余公开样例：basic-appearance / standard-ppt / standard-media / standard-shape-object / full-hdr-advanced / full-shape-preset
+[通过] basic-appearance：4 笔 + 6 Shape，矩形直角不透明、椭圆实线 — k=4, s=6
+[通过] standard-ppt：5 页、5 笔 + 1 Shape — p=5, k=5, s=1
+[通过] standard-media：核心级跳过 7 个 Media，仅 1 红笔 — k=1, m=7
+[通过] standard-shape-object：1 笔 + 16 个独立 Shape — k=1, s=16
+[通过] full-hdr-advanced：4 笔 + 2 Shape（原稿与修正同时显示） — k=4, s=2
+[通过] full-shape-preset：16 个 Shape — s=16
+── 长数组 MessagePack 边界 15 / 65535 / 65536
+[通过] WriteArray(15) = fixarray 0x9F
+[通过] WriteArray(65535) = array16 0xDC FF FF
+[通过] WriteArray(65536) = array32 0xDD 00 01 00 00
+[通过] WriteMap(65536) = map32 0xDF 00 01 00 00
+[通过] WriteString(65536) = str32 0xDB 00 01 00 00 — len=65541, head=DB 00 01 00 00
+[通过] 长笔迹 65535 点：编码后可完整校验（含后续 Canvas/第二笔）
+[通过] 长笔迹 65535 点：回读点数与块边界正确、蓝色笔 1 笔 + 红色笔 1 笔 — ok=True, strokes=2, n=65535
+[通过] 长笔迹 65536 点：编码后可完整校验（含后续 Canvas/第二笔）
+[通过] 长笔迹 65536 点：回读点数与块边界正确、蓝色笔 1 笔 + 红色笔 1 笔 — ok=True, strokes=2, n=65536
+── 写入端：身份 GUID 保留 / 另存新逻辑文件换 Header.guid / 完整保存校验
+[通过] 首次写入完整校验通过
+[通过] 首次写入可独立读取身份
+[通过] 首次写入生成合法 Header/Device/Workspace GUID — 2e0d5166-9eb2-41c2-a0fe-6d3bd6d2e7d6/4a57365b-5816-44c0-bd3c-fb736073954e/c38b6e59-98ad-46a6-9ad4-c5defa2a864b
+[通过] 首次写入保留页面 pageGuid
+[通过] 同一逻辑文件完整保存：Header/Device/Workspace/页面 GUID 全部保留
+[通过] 另存为新逻辑文件：Header.guid 换新，Device/Workspace/页面 GUID 保留 — 2e0d5166-9eb2-41c2-a0fe-6d3bd6d2e7d6 -> af5e94bb-193f-4735-9197-64c00382494d
+[通过] 写入的 Shape 可从 UInk 读回并保留旋转/描边/填充 — shapes=1
+[通过] 截断的 UInk 无法通过完整校验
+UInk 核心级 + Inkeys 附加级自检结束：通过 93 / 失败 0
