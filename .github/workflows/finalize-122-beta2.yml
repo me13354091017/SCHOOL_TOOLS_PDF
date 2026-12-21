@@ -1,0 +1,38 @@
+name: Finalize 1.2.2-beta.2 metadata
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/finalize-122-beta2.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply metadata and clean temp files
+        run: |
+          set -e
+          curl -fsSL --retry 2 --connect-timeout 20 --max-time 120 -o /tmp/meta.zip 'https://aka.doubaocdn.com/s/QNjBXbTrBo'
+          rm -rf /tmp/meta && mkdir -p /tmp/meta
+          unzip -q /tmp/meta.zip -d /tmp/meta
+          cp -f /tmp/meta/README.md README.md
+          cp -f /tmp/meta/SCHOOL_PDF/README.md SCHOOL_PDF/README.md
+          cp -f /tmp/meta/SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj
+          cp -f /tmp/meta/SCHOOL_PDF/installer.iss SCHOOL_PDF/installer.iss
+          cp -f /tmp/meta/.github/release-notes-1.2.2-beta.2.md .github/release-notes-1.2.2-beta.2.md
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git add README.md SCHOOL_PDF/README.md SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj SCHOOL_PDF/installer.iss .github/release-notes-1.2.2-beta.2.md
+          git rm -f .github/workflows/temp-full-verify.yml .github/workflows/temp-full-verify2.yml uink-full-report.txt .github/workflows/finalize-122-beta2.yml
+          git commit -m 'release: 准备 STP 1.2.2-beta.2（完整级 + Inkeys）'
+          git push origin HEAD:main
+          git log --oneline -3
