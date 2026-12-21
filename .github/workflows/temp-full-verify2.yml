@@ -1,0 +1,76 @@
+name: Temp Full UInk verify 2
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/temp-full-verify2.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply fix zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip=Join-Path $env:RUNNER_TEMP 'stp-fix1.zip'
+          curl.exe -fsSL --retry 2 --connect-timeout 20 --max-time 120 -o $zip 'https://aka.doubaocdn.com/s/7SpQQNhVUE'
+          if ($LASTEXITCODE -ne 0) { throw 'zip download failed' }
+          $src=Join-Path $env:RUNNER_TEMP 'fix-src'
+          Expand-Archive -Path $zip -DestinationPath $src -Force
+          Get-ChildItem $src -Recurse -File | ForEach-Object {
+            $rel=$_.FullName.Substring($src.Length+1)
+            Copy-Item $_.FullName (Join-Path $PWD $rel) -Force
+          }
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git add -A ':!.github/workflows/temp-full-verify2.yml'
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m 'fix(uink): 修正相对坐标累加、SVG 绘制栈与扩展描边色保留'
+            git push origin HEAD:main
+          }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Download font
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Fonts' | Out-Null
+          curl.exe -fsSL --retry 2 --connect-timeout 20 --max-time 180 -o 'SCHOOL_PDF/Resources/Fonts/NotoSansCJKsc-Regular.otf' 'https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf'
+          if ($LASTEXITCODE -ne 0) { throw 'font download failed' }
+      - name: Publish win-x64
+        run: dotnet publish SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj -c Release -r win-x64 --self-contained true
+      - name: Run UInk self test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe=Join-Path $PWD 'SCHOOL_PDF/bin/Release/net10.0-windows10.0.19041.0/win-x64/publish/SCHOOL_TOOLS_PDF.exe'
+          $zip=Join-Path $env:RUNNER_TEMP 'uink-samples.zip'
+          $samples=Join-Path $env:RUNNER_TEMP 'uink-samples'
+          curl.exe -fsSL --retry 2 --connect-timeout 20 --max-time 180 -o $zip 'https://aka.doubaocdn.com/s/hkbzdIGOCU'
+          if ($LASTEXITCODE -ne 0) { throw 'samples download failed' }
+          Expand-Archive -Path $zip -DestinationPath $samples -Force
+          $fixtures=Get-ChildItem $samples -Recurse -Filter fixtures.json | Select-Object -First 1
+          if (-not $fixtures) { throw 'fixtures.json missing' }
+          $report=Join-Path $PWD 'uink-full-report.txt'
+          $p=Start-Process -FilePath $exe -ArgumentList @('--self-test-uink', $fixtures.DirectoryName, $report) -PassThru -WindowStyle Hidden
+          if (-not $p.WaitForExit(240000)) { try { $p.Kill($true) } catch {}; throw 'UInk selftest timeout' }
+          Write-Host "exit=$($p.ExitCode)"
+          if (Test-Path $report) { Get-Content $report | Write-Host }
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git add uink-full-report.txt
+          git commit -m 'chore: 更新完整级 UInk 自测结果'
+          git push origin HEAD:main
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
