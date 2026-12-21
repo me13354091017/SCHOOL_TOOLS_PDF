@@ -7,7 +7,7 @@
 ![Version](https://img.shields.io/badge/version-v1.2.1-2ea44f)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
-SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF 工具。它把 PDF 阅读器和手写批注层放在同一个窗口里：讲课时可以直接在讲义上圈重点、写推导、画示意图，也可以用激光笔指着屏幕讲；下课后把批注保存回原 PDF，或者直接打印出来。1.1.0 起内置 OCR 与文档转换：扫描件可以识别、校对并保存成可搜索 PDF，也能导出 Word、Excel、PPT、HTML、Markdown、EPUB 等格式，Word / Excel 也能反向转回 PDF。1.2.0 起新增窗口化板中板、右侧白板页预览、PDF 全屏优化与 ClassIsland 时间/课表联动，并配套独立插件；1.2.1 起完善 UInk 1.1 核心级读写、七种基础图形、回退保护与原子保存，并支持 Inkeys 附加级读取与兼容烘焙导出。
+SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF 工具。它把 PDF 阅读器和手写批注层放在同一个窗口里：讲课时可以直接在讲义上圈重点、写推导、画示意图，也可以用激光笔指着屏幕讲；下课后把批注保存回原 PDF，或者直接打印出来。1.1.0 起内置 OCR 与文档转换：扫描件可以识别、校对并保存成可搜索 PDF，也能导出 Word、Excel、PPT、HTML、Markdown、EPUB 等格式，Word / Excel 也能反向转回 PDF。1.2.0 起新增窗口化板中板、右侧白板页预览、PDF 全屏优化与 ClassIsland 时间/课表联动，并配套独立插件；1.2.1 起完善 UInk 1.1 核心级读写、七种基础图形、回退保护与原子保存，并支持 Inkeys 附加级读取与兼容烘焙导出；1.2.2 测试版起支持 UInk 1.1 完整级（多设备/多图层合成、PPT 元数据、对象层与预设、HDR 与 Advanced Highlighter、背景/视口、Media 资源包与完整外观写入）及 Inkeys 附加级。
 
 - 测试版发布在独立测试仓库 [SCHOOL_TOOLS_PDF_TEST](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST)；
 - ClassIsland 课表与自动化联动由独立插件仓库 [SCHOOL_TOOLS_PDF_ClassIsland](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_ClassIsland) 提供。
