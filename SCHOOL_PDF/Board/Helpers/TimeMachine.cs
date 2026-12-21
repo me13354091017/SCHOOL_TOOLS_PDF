@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Ink;
 using System.Windows.Input;
 using System.Windows.Media;
+using SchoolPdf.Models;
 
 namespace SchoolPdf.Board.Helpers
 {
@@ -107,6 +108,23 @@ namespace SchoolPdf.Board.Helpers
             NotifyUndoRedoState();
         }
 
+        /// <summary>导入 Inkeys 附加级 UInk 的逐撤回组页面快照：每次撤回/重做直接在前一阶段与后一阶段画面间切换。</summary>
+        public void AppendPageSnapshotHistory(PageModel page, IReadOnlyList<PageInkSnapshot> snapshots)
+        {
+            if (snapshots.Count == 0)
+                return;
+            if (_currentIndex + 1 < _currentStrokeHistory.Count)
+                _currentStrokeHistory.RemoveRange(_currentIndex + 1, (_currentStrokeHistory.Count - 1) - _currentIndex);
+            var before = new PageInkSnapshot();
+            foreach (var after in snapshots)
+            {
+                _currentStrokeHistory.Add(new TimeMachineHistory(page, before, after));
+                before = after;
+            }
+            _currentIndex = _currentStrokeHistory.Count - 1;
+            NotifyUndoRedoState();
+        }
+
         public void ClearStrokeHistory()
         {
             _currentStrokeHistory.Clear();
@@ -169,6 +187,10 @@ namespace SchoolPdf.Board.Helpers
         //这里说一下 Tuple 的 Value1 是初始值 ; Value 2 是改变值
         public Dictionary<Stroke, Tuple<StylusPointCollection, StylusPointCollection>> StylusPointDictionary;
         public Dictionary<Stroke, Tuple<DrawingAttributes, DrawingAttributes>> DrawingAttributes;
+        // PageSnapshot（Inkeys Clear / Erase 逐组撤回）
+        public PageModel? SnapshotPage;
+        public PageInkSnapshot? SnapshotBefore;
+        public PageInkSnapshot? SnapshotAfter;
         // UserInput
         public TimeMachineHistory(StrokeCollection currentStroke, TimeMachineHistoryType commitType, bool strokeHasBeenCleared)
         {
@@ -197,6 +219,14 @@ namespace SchoolPdf.Board.Helpers
             CommitType = commitType;
             DrawingAttributes = drawingAttributes;
         }
+        // PageSnapshot
+        public TimeMachineHistory(PageModel page, PageInkSnapshot before, PageInkSnapshot after)
+        {
+            CommitType = TimeMachineHistoryType.PageSnapshot;
+            SnapshotPage = page;
+            SnapshotBefore = before;
+            SnapshotAfter = after;
+        }
         // Insert Image
         public TimeMachineHistory(UIElement imageElement, TimeMachineHistoryType commitType, bool strokeHasBeenCleared)
         {
@@ -213,6 +243,7 @@ namespace SchoolPdf.Board.Helpers
         Clear,
         Manipulation,
         DrawingAttributes,
-        ImageInsert
+        ImageInsert,
+        PageSnapshot
     }
 }

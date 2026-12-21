@@ -77,7 +77,7 @@ public partial class App : Application
             return;
         }
 
-        // 构建机自检（UInk 核心级）：--self-test-uink <样例目录> <报告路径>
+        // 构建机自检（UInk 核心级 + Inkeys 附加级）：--self-test-uink <样例目录> <报告路径>
         if (e.Args.Length >= 3 && string.Equals(e.Args[0], "--self-test-uink", StringComparison.OrdinalIgnoreCase))
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;

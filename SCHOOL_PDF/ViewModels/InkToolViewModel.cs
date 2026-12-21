@@ -915,6 +915,22 @@ public sealed class InkToolViewModel : ViewModelBase
         RaiseHistoryChanged();
     }
 
+    /// <summary>把 Inkeys 附加级 UInk 导入的各撤回组快照接入全局撤销栈（位于已有历史之后）。</summary>
+    public void ImportPageUndoHistory(IEnumerable<PageModel> pages)
+    {
+        bool any = false;
+        foreach (var page in pages)
+        {
+            if (page.UInkUndoSnapshots.Count == 0)
+                continue;
+            TimeMachine.AppendPageSnapshotHistory(page, page.UInkUndoSnapshots);
+            page.UInkUndoSnapshots.Clear();
+            any = true;
+        }
+        if (any)
+            RaiseHistoryChanged();
+    }
+
     /// <summary>打开新文档时清空历史（旧条目引用的 PageModel 已销毁）。</summary>
     public void ClearHistory()
     {

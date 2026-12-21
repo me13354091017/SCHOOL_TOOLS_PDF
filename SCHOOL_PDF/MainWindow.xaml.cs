@@ -309,6 +309,22 @@ public partial class MainWindow : Window
                             : currentStroke.Value.Item2;
                     }
                 }
+                else if (item.CommitType == TimeMachineHistoryType.PageSnapshot)
+                {
+                    // Inkeys 附加级 UInk：按撤回组在“前一阶段 / 后一阶段”页面快照间切换，
+                    // 支持 Clear 区间恢复与被 Erase Ink 切断的笔迹恢复。
+                    var page = item.SnapshotPage;
+                    if (page == null)
+                        return;
+                    page.RestoreInkSnapshot(item.StrokeHasBeenCleared ? item.SnapshotBefore : item.SnapshotAfter);
+                    if (page.PageIndex >= 0 && page.PageIndex < _viewModel.Pages.Count
+                        && ReferenceEquals(_viewModel.Pages[page.PageIndex], page))
+                    {
+                        MarkPdfDirty(page.PageIndex);
+                        _dirtyThumbPages.Add(page.PageIndex);
+                        RestartThumbInkRefreshTimer();
+                    }
+                }
             }
             finally
             {

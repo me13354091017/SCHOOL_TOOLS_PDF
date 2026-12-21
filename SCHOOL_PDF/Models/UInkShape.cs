@@ -31,6 +31,47 @@ public sealed class UInkShape
     public Color FillColor { get; set; } = Colors.White;
     public double FillOpacity { get; set; } = 1.0;
 
+    /// <summary>Inkeys 附加级 Erase Ink 在该图形上留下的擦除区域（页面坐标，只读叠加层用于裁剪绘制；
+    /// 保存/导出时烘焙进几何，不写出私有字段）。</summary>
+    public List<Geometry> EraseMasks { get; } = new();
+
+    public bool HasEraseMasks => EraseMasks.Count > 0;
+
+    public void AddEraseMask(Geometry geometry)
+    {
+        if (geometry is null || geometry == Geometry.Empty || geometry.Bounds.IsEmpty)
+            return;
+        try
+        {
+            var frozen = geometry.Clone();
+            if (frozen.CanFreeze) frozen.Freeze();
+            EraseMasks.Add(frozen);
+        }
+        catch
+        {
+            EraseMasks.Add(geometry);
+        }
+    }
+
+    /// <summary>把多个擦除区域合并为一个几何，供裁剪/烘焙使用。</summary>
+    public Geometry? BuildEraseMaskUnion()
+    {
+        if (EraseMasks.Count == 0)
+            return null;
+        Geometry mask = EraseMasks[0];
+        for (int i = 1; i < EraseMasks.Count; i++)
+        {
+            try
+            {
+                var combined = Geometry.Combine(mask, EraseMasks[i], GeometryCombineMode.Union,
+                    null, 0.001, ToleranceType.Absolute);
+                if (!combined.IsEmpty()) mask = combined;
+            }
+            catch { /* 保留已有遮罩 */ }
+        }
+        return mask;
+    }
+
     public bool IsPointBased => ShapeType is 0 or 1 or 6;
     public bool IsClosed => ShapeType is 2 or 3 or 4 or 5 or 6;
 
@@ -98,20 +139,14 @@ public sealed class UInkShape
 
         Brush? fill = null;
         if (HasFill)
-        {
-            byte alpha = (byte)Math.Round(Math.Clamp(FillOpacity, 0.0, 1.0) * 255);
-            var brush = new SolidColorBrush(Color.FromArgb(alpha, FillColor.R, FillColor.G, FillColor.B));
-            brush.Freeze();
-            fill = brush;
-        }
+            fill = MakeBrush(FillColor, FillOpacity);
 
         Pen? pen = null;
+        Brush? strokeBrush = null;
         if (HasStroke && StrokeWidth > 0)
         {
-            byte alpha = (byte)Math.Round(Math.Clamp(StrokeOpacity, 0.0, 1.0) * 255);
-            var brush = new SolidColorBrush(Color.FromArgb(alpha, StrokeColor.R, StrokeColor.G, StrokeColor.B));
-            brush.Freeze();
-            pen = new Pen(brush, StrokeWidth)
+            strokeBrush = MakeBrush(StrokeColor, StrokeOpacity);
+            pen = new Pen(strokeBrush, StrokeWidth)
             {
                 StartLineCap = PenLineCap.Round,
                 EndLineCap = PenLineCap.Round,
@@ -123,7 +158,51 @@ public sealed class UInkShape
 
         if (fill is null && pen is null)
             return;
-        dc.DrawGeometry(fill, pen, geometry);
+
+        if (!HasEraseMasks)
+        {
+            dc.DrawGeometry(fill, pen, geometry);
+            return;
+        }
+
+        // Inkeys 附加级：Erase Ink 裁掉图形局部。先分别从填充与描边轮廓几何里扣除擦除区域，
+        // 不绘制额外边界线，再按原有颜色/透明度绘制。
+        var mask = BuildEraseMaskUnion();
+        if (mask is null)
+        {
+            dc.DrawGeometry(fill, pen, geometry);
+            return;
+        }
+        try
+        {
+            if (fill is not null)
+            {
+                var fillGeo = Geometry.Combine(geometry, mask, GeometryCombineMode.Exclude,
+                    null, 0.001, ToleranceType.Absolute);
+                if (!fillGeo.IsEmpty())
+                    dc.DrawGeometry(fill, null, fillGeo);
+            }
+            if (pen is not null && strokeBrush is not null)
+            {
+                var widened = geometry.GetWidenedPathGeometry(pen, 0.001, ToleranceType.Absolute);
+                var strokeGeo = Geometry.Combine(widened, mask, GeometryCombineMode.Exclude,
+                    null, 0.001, ToleranceType.Absolute);
+                if (!strokeGeo.IsEmpty())
+                    dc.DrawGeometry(strokeBrush, null, strokeGeo);
+            }
+        }
+        catch
+        {
+            dc.DrawGeometry(fill, pen, geometry);
+        }
+    }
+
+    private static Brush MakeBrush(Color color, double opacity)
+    {
+        byte alpha = (byte)Math.Round(Math.Clamp(opacity, 0.0, 1.0) * 255);
+        var brush = new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
+        brush.Freeze();
+        return brush;
     }
 
     public void Scale(double sx, double sy)
@@ -142,6 +221,17 @@ public sealed class UInkShape
         CornerRadiusY *= sy;
         double sw = (sx + sy) / 2.0;
         StrokeWidth = Math.Max(0.05, StrokeWidth * sw);
+        for (int i = 0; i < EraseMasks.Count; i++)
+        {
+            try
+            {
+                var copy = EraseMasks[i].Clone();
+                copy.Transform = new ScaleTransform(sx, sy, 0, 0);
+                if (copy.CanFreeze) copy.Freeze();
+                EraseMasks[i] = copy;
+            }
+            catch { }
+        }
     }
 
     public UInkShape Clone()
@@ -168,6 +258,8 @@ public sealed class UInkShape
         };
         foreach (var p in Points)
             clone.Points.Add(p);
+        foreach (var mask in EraseMasks)
+            clone.EraseMasks.Add(mask);
         return clone;
     }
 }

@@ -498,6 +498,8 @@ public partial class InkToolBar
                     continue;
                 MainViewModel.ScalePageStrokes(page, sx, sy);
             }
+            foreach (var page in vm.Pages)
+                page.UInkUndoSnapshots.Clear();
             // 导入到 PDF 时不改动当前 UInk 源身份，但回退内容在后续导出时仍提示另存。
             if (result.NeedsSaveAs)
                 vm.MarkImportedFallbackNeedsSaveAs();

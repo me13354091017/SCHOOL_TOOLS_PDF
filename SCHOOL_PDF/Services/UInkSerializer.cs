@@ -12,17 +12,18 @@ using SchoolPdf.Services.UInk;
 namespace SchoolPdf.Services;
 
 /// <summary>UInk 1.0/1.1 读写实现（Header、Header Extension 隐式单例、Canvas 唯一键/按页追加、
-/// 七种基础 Shape、Ink 逐点宽度、Clear/Erase 低等级回退、未知内容跳过与损坏恢复）。
-/// 能力声明按核心级读写分别列出，基础级（虚线/箭头/圆角/对象层/Highlighter 合成等）不在此声明。</summary>
+/// 七种基础 Shape、Ink 逐点宽度、Inkeys 附加级 Erase Ink/Clear 区间与撤回快照、未知内容跳过与损坏恢复）。
+/// 读取声明核心级 + Inkeys 附加级；写入核心级，并在保存 Inkeys 文件时烘焙橡皮、删除 Clear 前内容后紧凑导出。
+/// 基础级（虚线/箭头/圆角/对象层/Highlighter 合成等）不在声明范围。</summary>
 public static class UInkSerializer
 {
     public const string FileExtension = ".uink";
     public const int VersionIccCe = 10;
     public const int Version11 = 11;
 
-    public const string WriteLevelText = "UInk 1.0 核心级（兼容 ICC-CE）";
-    public const string WriteLevelText11 = "UInk 1.1 核心级（新标准）";
-    public const string ReadLevelText = "UInk 1.0/1.1 核心级";
+    public const string WriteLevelText = "UInk 1.0 核心级（兼容 ICC-CE，含 Inkeys 兼容导出）";
+    public const string WriteLevelText11 = "UInk 1.1 核心级（新标准，含 Inkeys 兼容导出）";
+    public const string ReadLevelText = "UInk 1.0/1.1 核心级 + Inkeys 附加级";
 
     public const string SaveFilter =
         "UInk 1.1（新标准，默认） (*.uink)|*.uink|UInk 1.0（兼容 ICC-CE） (*.uink)|*.uink";
@@ -61,6 +62,7 @@ public static class UInkSerializer
         public UInkFileIdentity Identity = new();
         public bool RequiresSaveAs;
         public bool HasFallbackContent;
+        public bool HasInkeysFeatures;
         public bool HasCorruption;
         public bool Truncated;
         public int ValidPrefixBytes;
@@ -90,6 +92,7 @@ public static class UInkSerializer
         info.Identity = doc.Identity;
         info.RequiresSaveAs = doc.NeedsSaveAs;
         info.HasFallbackContent = doc.HasAnyFallback;
+        info.HasInkeysFeatures = doc.HasInkeysFeatures;
         info.HasCorruption = doc.HasCorruption;
         info.Truncated = doc.IsTruncated;
         info.ValidPrefixBytes = doc.ValidPrefixBytes;
@@ -417,8 +420,20 @@ public static class UInkSerializer
     /// <summary>把标准块字典（类型 5）解析为图形，供侧车解析器按页收集。</summary>
     internal static UInkShape? ParseShapeBlock(Dictionary<string, object?> map) => BuildShape(map);
 
-    /// <summary>写一个标准 Shape 图形块（类型 5）；侧车与完整 .uink 共用同一实现。</summary>
+    /// <summary>写一个标准 Shape 图形块（类型 5）；侧车与完整 .uink 共用同一实现。
+    /// 含 Inkeys 擦除遮罩的图形在导出时烘焙成可见区域的 Polygon 片段（COMPAT-5/6），不写出私有字段。</summary>
     internal static void WriteShapeBlock(MpWriter writer, UInkShape shape, ref int contentId, double coord)
+    {
+        if (shape.EraseMasks.Count > 0)
+        {
+            foreach (var baked in BakeErasedShape(shape))
+                WriteSingleShapeBlock(writer, baked, ref contentId, coord);
+            return;
+        }
+        WriteSingleShapeBlock(writer, shape, ref contentId, coord);
+    }
+
+    private static void WriteSingleShapeBlock(MpWriter writer, UInkShape shape, ref int contentId, double coord)
     {
         var s = shape.Clone();
         s.Scale(coord, coord);
@@ -462,6 +477,121 @@ public static class UInkSerializer
             writer.WriteFloat32((float)Math.Clamp(s.FillOpacity, 0, 1));
         }
         contentId++;
+    }
+
+    /// <summary>把带擦除遮罩的图形烘焙成若干仅填充的 Polygon 片段，视觉与原图一致。</summary>
+    private static List<UInkShape> BakeErasedShape(UInkShape shape)
+    {
+        var result = new List<UInkShape>();
+        var mask = shape.BuildEraseMaskUnion();
+        if (mask is null)
+        {
+            result.Add(shape);
+            return result;
+        }
+        try
+        {
+            var geometry = shape.BuildGeometry();
+            if (geometry is null || geometry == Geometry.Empty)
+                return result;
+
+            if (shape.HasFill)
+            {
+                var visibleFill = Geometry.Combine(geometry, mask, GeometryCombineMode.Exclude,
+                    null, 0.001, ToleranceType.Absolute);
+                AddBakedPolygons(result, visibleFill, shape.FillColor, shape.FillOpacity);
+            }
+            if (shape.HasStroke && shape.StrokeWidth > 0)
+            {
+                var pen = new Pen(Brushes.Black, shape.StrokeWidth)
+                {
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round,
+                    DashCap = PenLineCap.Round,
+                    LineJoin = PenLineJoin.Round
+                };
+                pen.Freeze();
+                var widened = geometry.GetWidenedPathGeometry(pen, 0.001, ToleranceType.Absolute);
+                var visibleStroke = Geometry.Combine(widened, mask, GeometryCombineMode.Exclude,
+                    null, 0.001, ToleranceType.Absolute);
+                AddBakedPolygons(result, visibleStroke, shape.StrokeColor, shape.StrokeOpacity);
+            }
+        }
+        catch
+        {
+            // 几何布尔运算失败时不输出错误图形，避免破坏整个文件。
+        }
+        return result;
+    }
+
+    private static void AddBakedPolygons(List<UInkShape> output, Geometry? geometry, Color color, double opacity)
+    {
+        if (geometry is null || geometry.IsEmpty())
+            return;
+        PathGeometry flat;
+        try
+        {
+            flat = geometry.GetFlattenedPathGeometry(0.25, ToleranceType.Absolute);
+        }
+        catch
+        {
+            return;
+        }
+        foreach (var figure in flat.Figures)
+        {
+            var pts = new List<Point> { figure.StartPoint };
+            foreach (var segment in figure.Segments)
+            {
+                if (segment is PolyLineSegment poly)
+                {
+                    foreach (var p in poly.Points)
+                        AppendDistinctPoint(pts, p);
+                }
+                else if (segment is LineSegment line)
+                {
+                    AppendDistinctPoint(pts, line.Point);
+                }
+                else if (segment is QuadraticBezierSegment quad)
+                {
+                    AppendDistinctPoint(pts, quad.Point1);
+                    AppendDistinctPoint(pts, quad.Point2);
+                }
+                else if (segment is BezierSegment bez)
+                {
+                    AppendDistinctPoint(pts, bez.Point1);
+                    AppendDistinctPoint(pts, bez.Point2);
+                    AppendDistinctPoint(pts, bez.Point3);
+                }
+            }
+            if (pts.Count > 1 && Math.Abs(pts[0].X - pts[^1].X) < 1e-4 && Math.Abs(pts[0].Y - pts[^1].Y) < 1e-4)
+                pts.RemoveAt(pts.Count - 1);
+            if (pts.Count < 3)
+                continue;
+            var polyShape = new UInkShape
+            {
+                ShapeType = 6,
+                HasFill = true,
+                FillColor = color,
+                FillOpacity = Math.Clamp(opacity, 0, 1),
+                HasStroke = false
+            };
+            foreach (var pt in pts)
+                polyShape.Points.Add(pt);
+            output.Add(polyShape);
+        }
+    }
+
+    private static void AppendDistinctPoint(List<Point> pts, Point p)
+    {
+        if (pts.Count == 0)
+        {
+            pts.Add(p);
+            return;
+        }
+        var last = pts[^1];
+        if (Math.Abs(last.X - p.X) < 1e-6 && Math.Abs(last.Y - p.Y) < 1e-6)
+            return;
+        pts.Add(p);
     }
 
     private static void WriteColor(MpWriter writer, Color color)
@@ -610,41 +740,42 @@ public static class UInkSerializer
                 var target = pages[i];
                 target.Strokes.Clear();
                 target.Shapes.Clear();
+                target.UInkUndoSnapshots.Clear();
                 target.UInkPageGuid = display.PageGuidValid ? display.PageGuid : null;
 
+                bool captureSnapshots = display.Layers.Count == 1;
                 foreach (var layer in display.Layers)
                 {
-                    int lastClear = -1;
-                    for (int k = 0; k < layer.Entries.Count; k++)
-                        if (layer.Entries[k].BlockType == 6)
-                            lastClear = k;
-
-                    for (int k = lastClear + 1; k < layer.Entries.Count; k++)
+                    var state = new LayerRuntimeState();
+                    var validEntries = new List<ContentEntry>(layer.Entries.Count);
+                    foreach (var item in layer.Entries)
                     {
-                        var entry = layer.Entries[k];
-                        if (entry.BlockType == 3)
-                        {
-                            var stroke = BuildStroke(entry.Map);
-                            if (stroke is not null)
-                            {
-                                target.Strokes.Add(stroke);
-                                result.StrokeCount++;
-                            }
-                        }
-                        else if (entry.BlockType == 5)
-                        {
-                            var shape = BuildShape(entry.Map);
-                            if (shape is not null)
-                            {
-                                target.Shapes.Add(shape);
-                                result.ShapeCount++;
-                            }
-                        }
-                        else if (entry.BlockType == 4)
-                        {
-                            result.MediaCount++;
-                        }
+                        if (item.BlockType != 0)
+                            validEntries.Add(item);
                     }
+
+                    for (int k = 0; k < validEntries.Count; k++)
+                    {
+                        var entry = validEntries[k];
+                        ProcessContentEntry(entry, state);
+                        bool groupEnds = k == validEntries.Count - 1
+                            || validEntries[k + 1].UndoId != entry.UndoId
+                            || entry.BlockType == 6;
+                        if (captureSnapshots && groupEnds)
+                            state.Snapshots.Add(PageInkSnapshot.Capture(state.Strokes, state.Shapes));
+                    }
+
+                    foreach (var stroke in state.Strokes)
+                        target.Strokes.Add(stroke);
+                    foreach (var shape in state.Shapes)
+                        target.Shapes.Add(shape);
+                    result.StrokeCount += state.Strokes.Count;
+                    result.ShapeCount += state.Shapes.Count;
+                    result.MediaCount += state.MediaCount;
+                    if (state.HasInkeysFeature)
+                        doc.HasInkeysFeatures = true;
+                    if (captureSnapshots && state.HasInkeysFeature)
+                        target.UInkUndoSnapshots.AddRange(state.Snapshots);
                 }
             }
 
@@ -673,10 +804,10 @@ public static class UInkSerializer
             parts.Add("已跳过不认识的块");
         if (doc.HasUnknownKeys)
             parts.Add("已忽略不认识的字段");
-        if (doc.HasEraseSkip)
-            parts.Add("已跳过 Erase Ink（橡皮轨迹）");
-        if (doc.HasClearFallback)
-            parts.Add("已按低等级规则只显示最后一个 Clear 之后的内容");
+        if (doc.HasInvalidClear)
+            parts.Add("含无效的 Clear（撤回组编号冲突或字段错误），已忽略并默认只读恢复/另存");
+        if (doc.HasInkeysFeatures)
+            parts.Add("已按 Inkeys 附加级显示橡皮轨迹与 Clear 区间（保存时会烘焙为兼容格式，默认需另存）");
         if (doc.HasSkippedShape)
             parts.Add("已跳过未知或无效的图形");
         if (result.MediaCount > 0)
@@ -700,7 +831,8 @@ public static class UInkSerializer
         if (doc.Version > Version11) parts.Add("文件来自更新的版本");
         if (doc.Version < 11) parts.Add("文件来自 UInk 1.0");
         if (doc.HasUnknownBlocks || doc.HasUnknownKeys) parts.Add("含未知块或字段");
-        if (doc.HasEraseSkip || doc.HasClearFallback) parts.Add("含橡皮/Clear 回退");
+        if (doc.HasInvalidClear) parts.Add("含无效 Clear");
+        if (doc.HasInkeysFeatures) parts.Add("含 Inkeys 橡皮/Clear（保存另存为烘焙版）");
         if (doc.NeedsSaveAs) parts.Add("保存时请另存为新文件");
         return parts.Count == 0 ? "" : string.Join("；", parts);
     }
@@ -713,19 +845,22 @@ public static class UInkSerializer
         if (inkTypeValue is null || inkTypeValue.Value == 0)
             return null;
 
-        var pointsNode = MpValues.AsList(map.TryGetValue("points", out var pn) ? pn : null);
-        if (pointsNode is null || pointsNode.Count == 0)
-            return null;
-
         if (!TryParseColor(map.TryGetValue("color", out var cn) ? cn : null, out var color))
             color = Colors.Black;
 
-        // 核心级：所有非 Erase 的 Ink（含 Highlighter 与未知 inkType）都按 Pen 绘制：
-        // 不透明、圆形笔尖、端头圆头，宽度含义不变（每条点 width 即实际直径）。
-        var raw = new List<(double X, double Y, double W)>(pointsNode.Count);
+        var raw = ParseRawInkPoints(map);
+        if (raw.Count == 0)
+            return null;
+        return CreateStrokeFromRaw(raw, color);
+    }
+
+    private static List<(double X, double Y, double W)> ParseRawInkPoints(Dictionary<string, object?> map)
+    {
+        var raw = new List<(double X, double Y, double W)>();
+        var pointsNode = MpValues.AsList(map.TryGetValue("points", out var pn) ? pn : null);
+        if (pointsNode is null)
+            return raw;
         double x = 0, y = 0;
-        double sumWidth = 0;
-        double minWidth = double.MaxValue, maxWidth = 0;
         foreach (var node in pointsNode)
         {
             var pm = MpValues.AsMap(node);
@@ -739,17 +874,26 @@ public static class UInkSerializer
                 continue;
             x += dxVal.Value;
             y += dyVal.Value;
-            double pw = pwVal.Value;
-            raw.Add((x, y, pw));
+            raw.Add((x, y, pwVal.Value));
+        }
+        return raw;
+    }
+
+    private static Stroke? CreateStrokeFromRaw(List<(double X, double Y, double W)> raw, Color color,
+        bool? forceUniform = null)
+    {
+        if (raw.Count == 0)
+            return null;
+        double sumWidth = 0;
+        double minWidth = double.MaxValue, maxWidth = 0;
+        foreach (var (_, _, pw) in raw)
+        {
             sumWidth += pw;
             if (pw < minWidth) minWidth = pw;
             if (pw > maxWidth) maxWidth = pw;
         }
-        if (raw.Count == 0)
-            return null;
-
         double meanWidth = sumWidth / raw.Count;
-        bool uniform = maxWidth - minWidth < 1e-4;
+        bool uniform = forceUniform ?? (maxWidth - minWidth < 1e-4);
         double baseWidth;
         var pointCollection = new StylusPointCollection(raw.Count);
         if (!uniform)
@@ -782,6 +926,548 @@ public static class UInkSerializer
             StylusTip = StylusTip.Ellipse
         };
         return new Stroke(pointCollection, attributes);
+    }
+
+    // ── Inkeys 附加级：内容流合成、Erase Ink 轨迹与擦除裁剪 ──
+
+    private sealed class LayerRuntimeState
+    {
+        public readonly List<Stroke> Strokes = new();
+        public readonly List<UInkShape> Shapes = new();
+        public readonly List<PageInkSnapshot> Snapshots = new();
+        public int MediaCount;
+        public bool HasInkeysFeature;
+    }
+
+    private static void ProcessContentEntry(ContentEntry entry, LayerRuntimeState state)
+    {
+        switch (entry.BlockType)
+        {
+            case 3:
+                if (entry.IsErase)
+                {
+                    state.HasInkeysFeature = true;
+                    var footprint = BuildEraseFootprint(entry.Map);
+                    if (footprint is not null)
+                        ApplyEraseToState(footprint, state);
+                }
+                else
+                {
+                    var stroke = BuildStroke(entry.Map);
+                    if (stroke is not null)
+                        state.Strokes.Add(stroke);
+                }
+                break;
+            case 5:
+            {
+                var shape = BuildShape(entry.Map);
+                if (shape is not null)
+                    state.Shapes.Add(shape);
+                break;
+            }
+            case 4:
+                state.MediaCount++;
+                break;
+            case 6:
+                state.HasInkeysFeature = true;
+                state.Strokes.Clear();
+                state.Shapes.Clear();
+                state.MediaCount = 0;
+                break;
+        }
+    }
+
+    private static void ApplyEraseToState(Geometry footprint, LayerRuntimeState state)
+    {
+        if (state.Strokes.Count > 0)
+        {
+            var next = new List<Stroke>(state.Strokes.Count);
+            foreach (var stroke in state.Strokes)
+                next.AddRange(SplitStrokeByErase(stroke, footprint));
+            state.Strokes.Clear();
+            state.Strokes.AddRange(next);
+        }
+        if (state.Shapes.Count > 0)
+        {
+            foreach (var shape in state.Shapes)
+            {
+                try
+                {
+                    var bounds = shape.BuildGeometry().Bounds;
+                    if (bounds.IsEmpty)
+                        continue;
+                    double pad = Math.Max(0, shape.StrokeWidth) / 2.0 + 0.5;
+                    bounds.Inflate(pad, pad);
+                    if (!bounds.IntersectsWith(footprint.Bounds))
+                        continue;
+                }
+                catch { }
+                shape.AddEraseMask(footprint);
+            }
+        }
+    }
+
+    private static List<Stroke> SplitStrokeByErase(Stroke stroke, Geometry footprint)
+    {
+        var original = new List<Stroke> { stroke };
+        if (stroke.StylusPoints.Count == 0 || footprint.Bounds.IsEmpty)
+            return original;
+        var raw = new List<(double X, double Y, double W)>(stroke.StylusPoints.Count);
+        var da = stroke.DrawingAttributes;
+        double baseDiameter = Math.Max(da.Width, da.Height);
+        double maxWidth = 0;
+        double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+        foreach (var point in stroke.StylusPoints)
+        {
+            double width = da.IgnorePressure
+                ? baseDiameter
+                : baseDiameter * (0.25 + 1.5 * Math.Clamp(point.PressureFactor, 0f, 1f));
+            width = Math.Max(0.05, width);
+            raw.Add((point.X, point.Y, width));
+            if (width > maxWidth) maxWidth = width;
+            if (point.X < minX) minX = point.X;
+            if (point.Y < minY) minY = point.Y;
+            if (point.X > maxX) maxX = point.X;
+            if (point.Y > maxY) maxY = point.Y;
+        }
+        double half = maxWidth / 2.0;
+        var strokeBounds = new Rect(minX - half, minY - half, (maxX - minX) + maxWidth, (maxY - minY) + maxWidth);
+        if (!strokeBounds.IntersectsWith(footprint.Bounds))
+            return original;
+
+        Geometry? expanded = null;
+        try
+        {
+            expanded = ExpandGeometry(footprint, half + 0.02);
+        }
+        catch { }
+        if (expanded is null || expanded.Bounds.IsEmpty || !strokeBounds.IntersectsWith(expanded.Bounds))
+            return original;
+
+        var fragments = ClipPolylineOutside(raw, expanded);
+        if (fragments.Count == 1 && fragments[0].Count == raw.Count)
+        {
+            bool same = true;
+            for (int i = 0; i < raw.Count; i++)
+            {
+                if (Math.Abs(fragments[0][i].X - raw[i].X) > 1e-4
+                    || Math.Abs(fragments[0][i].Y - raw[i].Y) > 1e-4
+                    || Math.Abs(fragments[0][i].W - raw[i].W) > 1e-3)
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if (same)
+                return original;
+        }
+        var result = new List<Stroke>(fragments.Count);
+        foreach (var fragment in fragments)
+        {
+            var clipped = CreateStrokeFromRaw(fragment, da.Color);
+            if (clipped is not null)
+                result.Add(clipped);
+        }
+        return result;
+    }
+
+    private static Geometry ExpandGeometry(Geometry geometry, double radius)
+    {
+        if (radius <= 0)
+            return geometry;
+        var pen = new Pen(Brushes.Black, radius * 2.0)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            DashCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        };
+        pen.Freeze();
+        var widened = geometry.GetWidenedPathGeometry(pen, 0.001, ToleranceType.Absolute);
+        var combined = Geometry.Combine(geometry, widened, GeometryCombineMode.Union,
+            null, 0.001, ToleranceType.Absolute);
+        if (!combined.IsEmpty() && combined.CanFreeze)
+            combined.Freeze();
+        return combined;
+    }
+
+    private static List<List<(double X, double Y, double W)>> ClipPolylineOutside(
+        List<(double X, double Y, double W)> raw, Geometry exclusion)
+    {
+        var result = new List<List<(double X, double Y, double W)>>();
+        var current = new List<(double X, double Y, double W)>();
+
+        void Flush()
+        {
+            if (current.Count > 0)
+                result.Add(current);
+            current = new List<(double X, double Y, double W)>();
+        }
+
+        static void Append(List<(double X, double Y, double W)> list, (double X, double Y, double W) p)
+        {
+            if (list.Count > 0)
+            {
+                var last = list[^1];
+                if (Math.Abs(last.X - p.X) < 1e-6 && Math.Abs(last.Y - p.Y) < 1e-6)
+                    return;
+            }
+            list.Add(p);
+        }
+
+        static bool Outside(Geometry geo, double x, double y)
+            => !geo.FillContains(new Point(x, y), 0.001, ToleranceType.Absolute);
+
+        static (double X, double Y, double W) Lerp((double X, double Y, double W) a,
+            (double X, double Y, double W) b, double t)
+            => (a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t, a.W + (b.W - a.W) * t);
+
+        if (raw.Count == 1)
+        {
+            if (Outside(exclusion, raw[0].X, raw[0].Y))
+                result.Add(new List<(double X, double Y, double W)> { raw[0] });
+            return result;
+        }
+
+        for (int seg = 0; seg < raw.Count - 1; seg++)
+        {
+            var a = raw[seg];
+            var b = raw[seg + 1];
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            double len = Math.Sqrt(dx * dx + dy * dy);
+            if (len < 1e-9)
+            {
+                if (Outside(exclusion, a.X, a.Y))
+                    Append(current, a);
+                else
+                    Flush();
+                continue;
+            }
+
+            double yMin = Math.Min(a.Y, b.Y), yMax = Math.Max(a.Y, b.Y);
+            double xMin = Math.Min(a.X, b.X), xMax = Math.Max(a.X, b.X);
+            var segBounds = new Rect(new Point(xMin, yMin), new Point(xMax, yMax));
+            if (!segBounds.IntersectsWith(exclusion.Bounds))
+            {
+                Append(current, a);
+                Append(current, b);
+                continue;
+            }
+
+            int steps = Math.Clamp((int)Math.Ceiling(len / 0.75), 2, 2000);
+            bool prevOutside = Outside(exclusion, a.X, a.Y);
+            if (prevOutside)
+                Append(current, a);
+            else if (current.Count > 0)
+                Flush();
+
+            double prevT = 0;
+            for (int k = 1; k <= steps; k++)
+            {
+                double t = k / (double)steps;
+                double x = a.X + dx * t, y = a.Y + dy * t;
+                bool outside = Outside(exclusion, x, y);
+                if (outside != prevOutside)
+                {
+                    double lo = prevT, hi = t;
+                    bool loOut = prevOutside;
+                    for (int it = 0; it < 20; it++)
+                    {
+                        double mid = (lo + hi) / 2.0;
+                        double mx = a.X + dx * mid, my = a.Y + dy * mid;
+                        bool mo = Outside(exclusion, mx, my);
+                        if (mo == loOut) lo = mid; else hi = mid;
+                    }
+                    var boundaryPoint = Lerp(a, b, (lo + hi) / 2.0);
+                    if (prevOutside)
+                    {
+                        Append(current, boundaryPoint);
+                        Flush();
+                    }
+                    else
+                    {
+                        if (current.Count > 0)
+                            Flush();
+                        Append(current, boundaryPoint);
+                    }
+                    prevOutside = outside;
+                }
+                if (prevOutside)
+                    Append(current, Lerp(a, b, t));
+                prevT = t;
+            }
+        }
+        Flush();
+        return result;
+    }
+
+    private static Geometry? BuildEraseFootprint(Dictionary<string, object?> map)
+    {
+        var raw = ParseRawInkPoints(map);
+        if (raw.Count == 0)
+            return null;
+
+        int nibShape = 0;
+        double aspect = 1.0;
+        int orientation = 0;
+        var nibMap = MpValues.AsMap(map.TryGetValue("nib", out var nb) ? nb : null);
+        if (nibMap is not null)
+        {
+            int? shapeVal = MpValues.AsInt(nibMap.TryGetValue("shape", out var sv) ? sv : null);
+            if (shapeVal == 1)
+            {
+                var aspectVal = MpValues.AsFloat(nibMap.TryGetValue("aspect", out var av) ? av : null);
+                if (aspectVal is > 0 && IsFinite(aspectVal.Value))
+                {
+                    nibShape = 1;
+                    aspect = aspectVal.Value;
+                }
+            }
+            int? orientVal = MpValues.AsInt(nibMap.TryGetValue("orientation", out var ov) ? ov : null);
+            orientation = orientVal == 1 ? 1 : 0;
+        }
+        int cap = 0;
+        if (map.TryGetValue("cap", out var capObj) && MpValues.AsInt(capObj) is { } capVal && capVal is >= 0 and <= 2)
+            cap = capVal;
+
+        var polygons = new List<List<Point>>();
+        if (nibShape == 0)
+        {
+            if (raw.Count == 1)
+            {
+                AddCircularNib(polygons, raw[0].X, raw[0].Y, raw[0].W);
+            }
+            else
+            {
+                for (int i = 0; i < raw.Count - 1; i++)
+                {
+                    var a = raw[i];
+                    var b = raw[i + 1];
+                    double len = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+                    double diameter = Math.Min(a.W, b.W);
+                    int steps = Math.Clamp((int)Math.Ceiling(len / Math.Max(1.0, diameter / 2.5)), 1, 400);
+                    for (int s = 0; s <= steps; s++)
+                    {
+                        double t = s / (double)steps;
+                        AddCircularNib(polygons, a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t,
+                            a.W + (b.W - a.W) * t);
+                    }
+                    if (cap == 1)
+                    {
+                        // Square 端帽沿方向向外延伸半个宽度。
+                        double nx = len > 1e-9 ? (b.X - a.X) / len : 0;
+                        double ny = len > 1e-9 ? (b.Y - a.Y) / len : 0;
+                        AddSquareCap(polygons, a.X - nx * a.W / 2, a.Y - ny * a.W / 2, a.W, nx, ny);
+                        AddSquareCap(polygons, b.X + nx * b.W / 2, b.Y + ny * b.W / 2, b.W, nx, ny);
+                    }
+                }
+            }
+        }
+        else if (orientation == 0)
+        {
+            for (int i = 0; i < raw.Count; i++)
+            {
+                var p = raw[i];
+                double h = p.W;
+                double w = aspect * h;
+                polygons.Add(RectCorners(p.X, p.Y, 0, w, h));
+                if (i < raw.Count - 1)
+                {
+                    var q = raw[i + 1];
+                    double qh = q.W;
+                    double qw = aspect * qh;
+                    var corners = new List<Point>(8);
+                    corners.AddRange(RectCorners(p.X, p.Y, 0, w, h));
+                    corners.AddRange(RectCorners(q.X, q.Y, 0, qw, qh));
+                    var hull = ConvexHull(corners);
+                    if (hull.Count >= 3)
+                        polygons.Add(hull);
+                }
+            }
+        }
+        else
+        {
+            var angles = ComputeDirections(raw);
+            for (int i = 0; i < raw.Count; i++)
+            {
+                double h = raw[i].W;
+                double w = aspect * h;
+                polygons.Add(RectCorners(raw[i].X, raw[i].Y, angles[i], w, h));
+                if (i < raw.Count - 1)
+                {
+                    var a = raw[i];
+                    var b = raw[i + 1];
+                    double len = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+                    int steps = Math.Clamp((int)Math.Ceiling(len / 4.0), 1, 400);
+                    double da = angles[i + 1] - angles[i];
+                    while (da > Math.PI) da -= Math.PI * 2;
+                    while (da < -Math.PI) da += Math.PI * 2;
+                    for (int s = 1; s < steps; s++)
+                    {
+                        double t = s / (double)steps;
+                        double hh = a.W + (b.W - a.W) * t;
+                        double ww = aspect * hh;
+                        polygons.Add(RectCorners(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t,
+                            angles[i] + da * t, ww, hh));
+                    }
+                }
+            }
+        }
+
+        if (polygons.Count == 0)
+            return null;
+        var group = new GeometryGroup { FillRule = FillRule.Nonzero };
+        foreach (var poly in polygons)
+        {
+            if (poly.Count < 3)
+                continue;
+            var normalized = EnsureCounterClockwise(poly);
+            var geo = BuildPolygonGeometry(normalized);
+            if (geo is not null)
+                group.Children.Add(geo);
+        }
+        return group.Children.Count > 0 ? group : null;
+    }
+
+    private static double[] ComputeDirections(List<(double X, double Y, double W)> raw)
+    {
+        var angles = new double[raw.Count];
+        if (raw.Count == 1)
+            return angles;
+        for (int i = 0; i < raw.Count; i++)
+        {
+            double inX = 0, inY = 0, outX = 0, outY = 0;
+            if (i > 0)
+            {
+                double dx = raw[i].X - raw[i - 1].X, dy = raw[i].Y - raw[i - 1].Y;
+                double len = Math.Sqrt(dx * dx + dy * dy);
+                if (len > 1e-9) { inX = dx / len; inY = dy / len; }
+            }
+            if (i < raw.Count - 1)
+            {
+                double dx = raw[i + 1].X - raw[i].X, dy = raw[i + 1].Y - raw[i].Y;
+                double len = Math.Sqrt(dx * dx + dy * dy);
+                if (len > 1e-9) { outX = dx / len; outY = dy / len; }
+            }
+            double dirX = 0, dirY = 0;
+            bool hasIn = Math.Abs(inX) > 1e-9 || Math.Abs(inY) > 1e-9;
+            bool hasOut = Math.Abs(outX) > 1e-9 || Math.Abs(outY) > 1e-9;
+            if (hasIn && hasOut)
+            {
+                dirX = inX + outX;
+                dirY = inY + outY;
+                double norm = Math.Sqrt(dirX * dirX + dirY * dirY);
+                if (norm < 1e-6) { dirX = outX; dirY = outY; }
+                else { dirX /= norm; dirY /= norm; }
+            }
+            else if (hasOut) { dirX = outX; dirY = outY; }
+            else if (hasIn) { dirX = inX; dirY = inY; }
+            angles[i] = Math.Atan2(dirY, dirX);
+        }
+        return angles;
+    }
+
+    private static void AddCircularNib(List<List<Point>> polygons, double x, double y, double diameter)
+    {
+        double r = Math.Max(0.05, diameter / 2.0);
+        const int sides = 24;
+        var pts = new List<Point>(sides);
+        for (int i = 0; i < sides; i++)
+        {
+            double a = i * Math.PI * 2.0 / sides;
+            pts.Add(new Point(x + Math.Cos(a) * r, y + Math.Sin(a) * r));
+        }
+        polygons.Add(pts);
+    }
+
+    private static void AddSquareCap(List<List<Point>> polygons, double x, double y, double width,
+        double dirX, double dirY)
+    {
+        double half = width / 2.0;
+        double px = -dirY, py = dirX;
+        polygons.Add(new List<Point>
+        {
+            new(x - px * half, y - py * half),
+            new(x + px * half, y + py * half),
+            new(x + px * half + dirX * half * 2, y + py * half + dirY * half * 2),
+            new(x - px * half + dirX * half * 2, y - py * half + dirY * half * 2)
+        });
+    }
+
+    private static List<Point> RectCorners(double cx, double cy, double angle, double width, double height)
+    {
+        double cos = Math.Cos(angle), sin = Math.Sin(angle);
+        double hw = width / 2.0, hh = height / 2.0;
+        // 宽沿 angle 方向，高沿垂直方向。
+        return new List<Point>(4)
+        {
+            new(cx - cos * hw + sin * hh, cy - sin * hw - cos * hh),
+            new(cx + cos * hw + sin * hh, cy + sin * hw - cos * hh),
+            new(cx + cos * hw - sin * hh, cy + sin * hw + cos * hh),
+            new(cx - cos * hw - sin * hh, cy - sin * hw + cos * hh)
+        };
+    }
+
+    private static List<Point> ConvexHull(List<Point> input)
+    {
+        var pts = input.Distinct().OrderBy(p => p.X).ThenBy(p => p.Y).ToList();
+        if (pts.Count <= 3)
+            return pts;
+        double Cross(Point o, Point a, Point b)
+            => (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X);
+        var hull = new List<Point>();
+        foreach (var p in pts)
+        {
+            while (hull.Count >= 2 && Cross(hull[^2], hull[^1], p) <= 0)
+                hull.RemoveAt(hull.Count - 1);
+            hull.Add(p);
+        }
+        int lower = hull.Count + 1;
+        for (int i = pts.Count - 2; i >= 0; i--)
+        {
+            var p = pts[i];
+            while (hull.Count >= lower && Cross(hull[^2], hull[^1], p) <= 0)
+                hull.RemoveAt(hull.Count - 1);
+            hull.Add(p);
+        }
+        if (hull.Count > 1)
+            hull.RemoveAt(hull.Count - 1);
+        return hull;
+    }
+
+    private static List<Point> EnsureCounterClockwise(List<Point> poly)
+    {
+        double area = 0;
+        for (int i = 0; i < poly.Count; i++)
+        {
+            var a = poly[i];
+            var b = poly[(i + 1) % poly.Count];
+            area += a.X * b.Y - b.X * a.Y;
+        }
+        if (area < 0)
+        {
+            var reversed = new List<Point>(poly);
+            reversed.Reverse();
+            return reversed;
+        }
+        return poly;
+    }
+
+    private static Geometry? BuildPolygonGeometry(IReadOnlyList<Point> poly)
+    {
+        if (poly.Count < 3)
+            return null;
+        var geo = new StreamGeometry { FillRule = FillRule.Nonzero };
+        using (var ctx = geo.Open())
+        {
+            ctx.BeginFigure(poly[0], true, true);
+            var rest = new List<Point>(poly.Count - 1);
+            for (int i = 1; i < poly.Count; i++)
+                rest.Add(poly[i]);
+            ctx.PolyLineTo(rest, true, false);
+        }
+        geo.Freeze();
+        return geo;
     }
 
     private static UInkShape? BuildShape(Dictionary<string, object?> map)
@@ -898,6 +1584,9 @@ public static class UInkSerializer
     private sealed class ContentEntry
     {
         public int BlockType;
+        public int ContentId;
+        public int UndoId;
+        public bool IsErase;
         public Dictionary<string, object?> Map = null!;
     }
 
@@ -950,6 +1639,8 @@ public static class UInkSerializer
         public bool HasUnknownInkType;
         public bool HasEraseSkip;
         public bool HasClearFallback;
+        public bool HasInkeysFeatures;
+        public bool HasInvalidClear;
         public bool HasSkippedShape;
         public bool HasMediaSkip;
         public bool HasInvalidFields;
@@ -959,7 +1650,8 @@ public static class UInkSerializer
 
         public bool NeedsSaveAs =>
             Version != Version11 || HasUnknownBlocks || HasUnknownKeys || HasUnknownInkType || HasEraseSkip
-            || HasClearFallback || HasSkippedShape || HasMediaSkip || HasInvalidFields || HasCorruption || IsTruncated;
+            || HasClearFallback || HasInkeysFeatures || HasInvalidClear || HasSkippedShape || HasMediaSkip
+            || HasInvalidFields || HasCorruption || IsTruncated;
 
         public bool HasAnyFallback =>
             HasUnknownBlocks || HasUnknownKeys || HasUnknownInkType || HasEraseSkip || HasClearFallback
@@ -1170,12 +1862,16 @@ public static class UInkSerializer
                     int inkKind = CheckInkMap(map, doc);
                     if (inkKind < 0)
                         break; // 无效块跳过
-                    if (inkKind == 0)
+                    int inkContentId = MpValues.AsInt(map.TryGetValue("contentId", out var ic) ? ic : null) ?? 0;
+                    int inkUndoId = MpValues.AsInt(map.TryGetValue("undoId", out var iu) ? iu : null) ?? 0;
+                    currentCanvas.Entries.Add(new ContentEntry
                     {
-                        doc.HasEraseSkip = true;
-                        break; // Erase Ink 跳过
-                    }
-                    currentCanvas.Entries.Add(new ContentEntry { BlockType = 3, Map = map });
+                        BlockType = 3,
+                        Map = map,
+                        ContentId = inkContentId,
+                        UndoId = inkUndoId,
+                        IsErase = inkKind == 0
+                    });
                     break;
                 }
                 case 5:
@@ -1187,7 +1883,13 @@ public static class UInkSerializer
                     }
                     int shapeCheck = CheckShapeMap(map, doc);
                     if (shapeCheck == 1)
-                        currentCanvas.Entries.Add(new ContentEntry { BlockType = 5, Map = map });
+                        currentCanvas.Entries.Add(new ContentEntry
+                        {
+                            BlockType = 5,
+                            Map = map,
+                            ContentId = MpValues.AsInt(map.TryGetValue("contentId", out var sc) ? sc : null) ?? 0,
+                            UndoId = MpValues.AsInt(map.TryGetValue("undoId", out var su) ? su : null) ?? 0
+                        });
                     break;
                 }
                 case 4:
@@ -1202,7 +1904,13 @@ public static class UInkSerializer
                         { "type", "contentId", "undoId", "mediaType", "resourceId", "geometry", "width", "height",
                           "crop", "fit", "transform", "opacity", "renderOnlyWhenLatest", "extra" }))
                         doc.HasUnknownKeys = true;
-                    currentCanvas.Entries.Add(new ContentEntry { BlockType = 4, Map = map });
+                    currentCanvas.Entries.Add(new ContentEntry
+                    {
+                        BlockType = 4,
+                        Map = map,
+                        ContentId = MpValues.AsInt(map.TryGetValue("contentId", out var mc) ? mc : null) ?? 0,
+                        UndoId = MpValues.AsInt(map.TryGetValue("undoId", out var mu) ? mu : null) ?? 0
+                    });
                     break;
                 }
                 case 6:
@@ -1213,7 +1921,19 @@ public static class UInkSerializer
                         break;
                     }
                     if (CheckClearMap(map, doc))
-                        currentCanvas.Entries.Add(new ContentEntry { BlockType = 6, Map = map });
+                    {
+                        currentCanvas.Entries.Add(new ContentEntry
+                        {
+                            BlockType = 6,
+                            Map = map,
+                            ContentId = MpValues.AsInt(map.TryGetValue("contentId", out var cc) ? cc : null) ?? 0,
+                            UndoId = MpValues.AsInt(map.TryGetValue("undoId", out var cu) ? cu : null) ?? 0
+                        });
+                    }
+                    else
+                    {
+                        doc.HasInvalidClear = true;
+                    }
                     break;
                 }
                 default:
@@ -1222,6 +1942,8 @@ public static class UInkSerializer
                     continue;
             }
         }
+
+        ValidateClearEntries(canvases.Values, doc);
 
         if (hasExtension && doc.Devices.Count == 0)
         {
@@ -1493,9 +2215,7 @@ public static class UInkSerializer
             doc.HasInvalidFields = true;
             return -1;
         }
-        if (inkType.Value == 0)
-            return 0;
-        if (inkType.Value is not (1 or 2 or 3))
+        if (inkType.Value is not (0 or 1 or 2 or 3))
             doc.HasUnknownInkType = true;
 
         if (!TryParseColor(map.TryGetValue("color", out var cn) ? cn : null, out _, doc))
@@ -1558,7 +2278,7 @@ public static class UInkSerializer
             if (cap is null || cap is < 0 or > 2)
                 doc.HasInvalidFields = true;
         }
-        return 1;
+        return inkType.Value == 0 ? 0 : 1;
     }
 
     private static bool CheckClearMap(Dictionary<string, object?> map, ParsedDocument doc)
@@ -1569,8 +2289,47 @@ public static class UInkSerializer
             doc.HasInvalidFields = true;
             return false;
         }
-        doc.HasClearFallback = true;
         return true;
+    }
+
+    /// <summary>CLEAR-4 / CLEAR-12 / CLEAR-13：Clear 必须独占撤回组且不能与相邻块共用 undoId；
+    /// 无效 Clear 忽略（保留其前面的可见内容）并标记文档需另存。</summary>
+    private static void ValidateClearEntries(IEnumerable<CanvasEntry> canvases, ParsedDocument doc)
+    {
+        doc.HasInkeysFeatures = false;
+        foreach (var canvas in canvases)
+        {
+            var entries = canvas.Entries;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry.BlockType != 6)
+                    continue;
+                bool valid = true;
+                if (i == 0)
+                {
+                    if (entry.UndoId != 0)
+                        valid = false;
+                }
+                else if (entries[i - 1].UndoId >= entry.UndoId)
+                {
+                    valid = false;
+                }
+                if (i + 1 < entries.Count && entries[i + 1].UndoId <= entry.UndoId)
+                    valid = false;
+                if (!valid)
+                {
+                    entry.BlockType = 0;
+                    doc.HasInvalidClear = true;
+                    doc.HasInvalidFields = true;
+                }
+            }
+            foreach (var e in entries)
+            {
+                if ((e.BlockType == 3 && e.IsErase) || e.BlockType == 6)
+                    doc.HasInkeysFeatures = true;
+            }
+        }
     }
 
     /// <summary>返回 1=有效 Shape，0=未知 shapeType 跳过，-1=无效跳过。</summary>

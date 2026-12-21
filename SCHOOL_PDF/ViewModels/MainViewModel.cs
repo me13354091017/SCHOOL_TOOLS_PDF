@@ -937,6 +937,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                         continue;
                     ScalePageStrokes(page, sx, sy);
                 }
+                InkTool.ImportPageUndoHistory(Pages);
                 CurrentUInkSourcePath = Path.GetFullPath(path);
                 CurrentUInkNeedsSaveAs = info.RequiresSaveAs || result.NeedsSaveAs;
                 _currentUInkIdentity = info.Identity;
@@ -957,8 +958,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>把一页墨迹与图形按 sx/sy 缩放（UInk 跨文档导入时统一坐标）。</summary>
     internal static void ScalePageStrokes(Models.PageModel page, double sx, double sy)
     {
-        if (page.Strokes.Count == 0 && page.Shapes.Count == 0)
+        if (page.Strokes.Count == 0 && page.Shapes.Count == 0 && page.UInkUndoSnapshots.Count == 0)
             return;
+        foreach (var snapshot in page.UInkUndoSnapshots)
+            snapshot.Scale(sx, sy);
         if (page.Strokes.Count > 0)
         {
             var scaled = new StrokeCollection();

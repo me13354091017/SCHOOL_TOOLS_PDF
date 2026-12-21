@@ -7,7 +7,7 @@
 ![Version](https://img.shields.io/badge/version-v1.2.1-2ea44f)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
-SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF 工具。它把 PDF 阅读器和手写批注层放在同一个窗口里：讲课时可以直接在讲义上圈重点、写推导、画示意图，也可以用激光笔指着屏幕讲；下课后把批注保存回原 PDF，或者直接打印出来。1.1.0 起内置 OCR 与文档转换：扫描件可以识别、校对并保存成可搜索 PDF，也能导出 Word、Excel、PPT、HTML、Markdown、EPUB 等格式，Word / Excel 也能反向转回 PDF。1.2.0 起新增窗口化板中板、右侧白板页预览、PDF 全屏优化与 ClassIsland 时间/课表联动，并配套独立插件；1.2.1 起完善 UInk 1.1 核心级读写、七种基础图形、回退保护与原子保存。
+SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF 工具。它把 PDF 阅读器和手写批注层放在同一个窗口里：讲课时可以直接在讲义上圈重点、写推导、画示意图，也可以用激光笔指着屏幕讲；下课后把批注保存回原 PDF，或者直接打印出来。1.1.0 起内置 OCR 与文档转换：扫描件可以识别、校对并保存成可搜索 PDF，也能导出 Word、Excel、PPT、HTML、Markdown、EPUB 等格式，Word / Excel 也能反向转回 PDF。1.2.0 起新增窗口化板中板、右侧白板页预览、PDF 全屏优化与 ClassIsland 时间/课表联动，并配套独立插件；1.2.1 起完善 UInk 1.1 核心级读写、七种基础图形、回退保护与原子保存，并支持 Inkeys 附加级读取与兼容烘焙导出。
 
 - 测试版发布在独立测试仓库 [SCHOOL_TOOLS_PDF_TEST](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_TEST)；
 - ClassIsland 课表与自动化联动由独立插件仓库 [SCHOOL_TOOLS_PDF_ClassIsland](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_ClassIsland) 提供。
@@ -86,12 +86,14 @@ SCHOOL_TOOLS_PDF（简称 STP）是 SCHOOL_TOOLS 系列的 Windows 课堂 PDF �
 - ClassIsland 联动：联动插件把当前课程、剩余时间、下节课与今日课表推送至 `127.0.0.1:17890`；配套插件见 [插件仓库](https://github.com/me13354091017/SCHOOL_TOOLS_PDF_ClassIsland)
 - 独立「联动设置」栏目：联动总开关、课表与时间同步、允许自动化命令；上课自动打开板中板/切画笔/收起设置；下课自动保存墨迹到原 PDF、自动关闭 STP、自动退出板中板，其中保存与关闭可分别开关
 
-### UInk 1.1 核心级读写（v1.2.1 更新）
+### UInk 1.1 核心级 + Inkeys 附加级
 
 - Header 严格校验与隐式 Device / Workspace 单例，兼容缺少注册表的 UInk 1.1 文件
 - Canvas 按唯一键覆盖版本，按实际对象流计算页序，保留空白页并重排重复或空洞的 pageIndex
 - 绘制直线、折线、矩形、正方形、椭圆、圆、多边形七种基础图形，还原几何、旋转、描边与单色填充
-- 笔迹逐点还原 width 粗细，修正单点笔迹直径；未知块、未知键、未知 inkType、Clear 与 Erase 按核心级规则回退
+- 笔迹逐点还原 width 粗细，修正单点笔迹直径；未知块、未知键、未知 inkType 按规则回退
+- **Inkeys 附加级读取**：Erase Ink 按对象流顺序擦除此前的 Ink 与 Shape（不作用于 Media），支持圆形、矩形、方形与 FollowDirection 橡皮笔尖；Clear 清空当前 Canvas 并保留各撤回组区间，打开后可用撤销/重做逐组撤回 Clear 与橡皮
+- **Inkeys 兼容导出**：保存含橡皮/Clear 的文件时烘焙橡皮、删除最后一个 Clear 之前的内容并生成紧凑的新逻辑文件（默认另存保护，不覆盖原文件）
 - PDF 与白板完整保存采用临时文件、完整回读校验、原子替换；同一逻辑文件保留 Header / Device / Workspace / 页面 GUID
 - 长数组 MessagePack 编码支持 65535 / 65536 点长笔迹；侧车 `.uink` 私有数据迁入标准块 `extra`，页内笔迹与图形同时写出标准 Ink / Shape 块，侧车图形随文档与画板槽位一起保存并恢复，保留旧版读取兼容
 - 导入 UInk 与打开 UInk 统一按来源页尺寸缩放、先校验后导入，导入完成后同步刷新缩略图与侧车

@@ -13,9 +13,9 @@ using SchoolPdf.Services.UInk;
 
 namespace SchoolPdf.Features.Diagnostics;
 
-/// <summary>UInk 1.1 核心级读/写自检：--self-test-uink &lt;样例目录&gt; &lt;报告路径&gt;
+/// <summary>UInk 1.1 核心级 + Inkeys 附加级读/写自检：--self-test-uink &lt;样例目录&gt; &lt;报告路径&gt;
 /// 用公开 16 个样例验证 Header/隐式单例、Canvas 唯一键与页序、七种 Shape/逐点宽度、回退/截断/损坏恢复、
-/// 以及写入端的长数组编码、身份 GUID 保留、另存新逻辑文件新 Header GUID、完整保存校验。</summary>
+/// Inkeys Erase Ink/Clear 区间与撤回快照、兼容烘焙导出，以及写入端的长数组编码、GUID 保留与完整保存校验。</summary>
 internal static class UInkSelfTest
 {
     private static readonly List<string> Lines = new();
@@ -24,7 +24,7 @@ internal static class UInkSelfTest
 
     public static int Run(string samplesDir, string reportPath)
     {
-        Line($"UInk 核心级自检开始 {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        Line($"UInk 核心级 + Inkeys 附加级自检开始 {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         try
         {
             if (!Directory.Exists(samplesDir))
@@ -38,6 +38,7 @@ internal static class UInkSelfTest
                 TestShapesAndCurves(samplesDir);
                 TestCompatAndFuture(samplesDir);
                 TestFallbackAndRecovery(samplesDir);
+                TestInkeysSynthetic();
                 TestLayersAndDevices(samplesDir);
                 TestOtherFixtures(samplesDir);
                 TestLongArrayEncoding();
@@ -51,7 +52,7 @@ internal static class UInkSelfTest
         }
 
         int code = _fail == 0 ? 0 : 1;
-        Line($"UInk 核心级自检结束：通过 {_pass} / 失败 {_fail}");
+        Line($"UInk 核心级 + Inkeys 附加级自检结束：通过 {_pass} / 失败 {_fail}");
         try
         {
             string? dir = Path.GetDirectoryName(reportPath);
@@ -297,17 +298,216 @@ internal static class UInkSelfTest
             Check("corrupt-middle 只显示蓝笔", ColorOf(pagesC[0].Strokes[0]) == 0x1E5AFF);
 
         var (infoE, resE, pagesE) = LoadApply(dir, "inkeys-erase-clear.uink");
-        Check("erase-clear 跳过 Erase 与 Clear 前内容：仅 B、C、D 三笔 0 Shape",
-            resE.Ok && infoE.PageCount == 1 && resE.StrokeCount == 3 && resE.ShapeCount == 0,
-            $"k={resE.StrokeCount}, s={resE.ShapeCount}");
-        Check("erase-clear 标记 Clear/Erase 回退并默认另存",
-            infoE.RequiresSaveAs && infoE.HasFallbackContent && infoE.WarningText.Contains("Clear"),
-            infoE.WarningText);
-        if (pagesE.Count == 1 && pagesE[0].Strokes.Count == 3)
-            Check("erase-clear B 完整（2 点）、C/D 保留",
-                pagesE[0].Strokes[0].StylusPoints.Count == 2
-                && pagesE[0].Strokes[1].StylusPoints.Count == 2 && pagesE[0].Strokes[2].StylusPoints.Count == 2,
-                string.Join(",", pagesE[0].Strokes.Select(s => s.StylusPoints.Count)));
+        Check("erase-clear 按 Inkeys 附加级读取：1 页，B 被切成两段 + C + D 共 4 段、0 Shape",
+            resE.Ok && infoE.PageCount == 1 && resE.StrokeCount == 4 && resE.ShapeCount == 0,
+            $"k={resE.StrokeCount}, s={resE.ShapeCount}, err={resE.Error}");
+        Check("erase-clear 标记 Inkeys 内容并要求烘焙另存",
+            infoE.RequiresSaveAs && !infoE.HasFallbackContent && infoE.WarningText.Contains("Inkeys")
+            && resE.Note.Contains("Inkeys"),
+            infoE.WarningText + " | " + resE.Note);
+        if (pagesE.Count == 1)
+        {
+            var page = pagesE[0];
+            var red = page.Strokes.Where(s => ColorOf(s) == 0xE5484D).OrderBy(s => s.StylusPoints[0].X).ToList();
+            Check("erase-clear 当前画面 B 在 x=450 附近被 40 宽方形橡皮切断，D 完整",
+                red.Count == 2 && Math.Abs(StrokeBounds(red[0]).Right - 430) < 1.0
+                && Math.Abs(StrokeBounds(red[1]).Left - 470) < 1.0
+                && page.Strokes.Count(s => ColorOf(s) == 0x22A06B) == 1
+                && page.Strokes.Count(s => ColorOf(s) == 0x7C3AED) == 1,
+                red.Count == 2 ? $"{StrokeBounds(red[0]).Right:F2}/{StrokeBounds(red[1]).Left:F2}" : "red!=2");
+            Check("erase-clear 保存 8 个撤回组快照（含 Clear 前后区间）", page.UInkUndoSnapshots.Count == 8,
+                page.UInkUndoSnapshots.Count.ToString());
+            if (page.UInkUndoSnapshots.Count == 8)
+            {
+                var beforeClear = page.UInkUndoSnapshots[2];
+                var emptyAfterClear = page.UInkUndoSnapshots[3];
+                var blue = beforeClear.Strokes.Where(s => ColorOf(s) == 0x1E5AFF).OrderBy(s => s.StylusPoints[0].X).ToList();
+                Check("撤回 Clear 前快照：A 被 26.7 宽矩形橡皮切断，矩形带擦除遮罩",
+                    blue.Count == 2 && Math.Abs(StrokeBounds(blue[0]).Right - 436.6667) < 1.0
+                    && Math.Abs(StrokeBounds(blue[1]).Left - 463.3333) < 1.0
+                    && beforeClear.Shapes.Count == 1 && beforeClear.Shapes[0].EraseMasks.Count == 1,
+                    blue.Count == 2 ? $"{StrokeBounds(blue[0]).Right:F2}/{StrokeBounds(blue[1]).Left:F2}" : "blue!=2");
+                Check("Clear 后快照为空画布", emptyAfterClear.Strokes.Count == 0 && emptyAfterClear.Shapes.Count == 0);
+            }
+
+            // 兼容导出（COMPAT-5/6）：只保留最后 Clear 后内容，烘焙橡皮、重编号、换 Header.guid，生成紧凑文件。
+            byte[] baked = UInkSerializer.Build(new[] { page }, "inkeys-export", null, null, null,
+                UInkSerializer.Version11, 1.0, infoE.Identity, true);
+            bool bakedValid = UInkSerializer.TryValidateComplete(baked, out string bakedErr);
+            var bakedModels = new List<PageModel> { new() { PageIndex = 0, ContentWidth = 600, ContentHeight = 600 } };
+            var bakedRes = UInkSerializer.Apply(baked, bakedModels);
+            bool bakedInspect = UInkSerializer.TryInspect(baked, out var bakedInfo, out _);
+            Check("Inkeys 兼容导出：完整校验通过、无 Erase/Clear、仅保留 B/C/D 共 4 段、Header 换新",
+                bakedValid && bakedInspect && bakedRes.Ok && !bakedInfo.HasInkeysFeatures
+                && !bakedInfo.RequiresSaveAs && bakedRes.StrokeCount == 4 && bakedRes.ShapeCount == 0
+                && bakedInfo.Identity.HeaderGuid != infoE.Identity.HeaderGuid,
+                bakedErr + $" k={bakedRes.StrokeCount} s={bakedRes.ShapeCount}");
+            if (bakedRes.Ok && bakedModels[0].Strokes.Count == 4)
+            {
+                var bakedRed = bakedModels[0].Strokes.Where(s => ColorOf(s) == 0xE5484D)
+                    .OrderBy(s => s.StylusPoints[0].X).ToList();
+                Check("兼容导出烘焙后 B 缺口保持约 40 宽",
+                    bakedRed.Count == 2 && Math.Abs(StrokeBounds(bakedRed[0]).Right - 430) < 1.0
+                    && Math.Abs(StrokeBounds(bakedRed[1]).Left - 470) < 1.0);
+            }
+        }
+    }
+
+    private static void TestInkeysSynthetic()
+    {
+        Line("── Inkeys 合成用例：圆形橡皮、图形烘焙导出、无效 Clear 容错");
+        byte[] circleDoc = BuildSimpleUInk(
+            w => WriteTestInk(w, 0, 0, 1, 0x1E5AFF, new (float X, float Y, float W)[] { (200, 300, 8), (500, 0, 8) }),
+            w => WriteTestInk(w, 1, 1, 0, 0, new (float X, float Y, float W)[] { (450, 200, 40), (0, 300, 40) },
+                nibShape: 0, aspect: 0, orientation: 0, cap: 0),
+            w => WriteTestInk(w, 2, 2, 1, 0x22A06B, new (float X, float Y, float W)[] { (200, 300, 8), (500, 0, 8) }));
+        var circleModels = new List<PageModel> { new() { PageIndex = 0, ContentWidth = 1000, ContentHeight = 600 } };
+        bool circleInspect = UInkSerializer.TryInspect(circleDoc, out var circleInfo, out string circleInspectErr);
+        var circleRes = UInkSerializer.Apply(circleDoc, circleModels);
+        var blueFrags = circleModels[0].Strokes.Where(s => ColorOf(s) == 0x1E5AFF).OrderBy(s => s.StylusPoints[0].X).ToList();
+        var greenAfter = circleModels[0].Strokes.Where(s => ColorOf(s) == 0x22A06B).ToList();
+        Check("圆形橡皮按顺序擦断之前笔迹，之后笔迹完整",
+            circleInspect && circleRes.Ok && blueFrags.Count == 2 && greenAfter.Count == 1
+            && Math.Abs(StrokeBounds(blueFrags[0]).Right - 430) < 1.0
+            && Math.Abs(StrokeBounds(blueFrags[1]).Left - 470) < 1.0
+            && Math.Abs(StrokeBounds(greenAfter[0]).Left - 196) < 1.0
+            && Math.Abs(StrokeBounds(greenAfter[0]).Right - 704) < 1.0,
+            circleInspectErr + (blueFrags.Count == 2 ? $" blue={StrokeBounds(blueFrags[0]).Right:F1}/{StrokeBounds(blueFrags[1]).Left:F1}" : " blue!=2"));
+
+        byte[] shapeDoc = BuildSimpleUInk(
+            w => WriteTestRect(w, 0, 0, 450, 500, 400, 160, 4, 0x1E5AFF),
+            w => WriteTestInk(w, 1, 1, 0, 0, new (float X, float Y, float W)[] { (450, 240, 40), (0, 360, 40) },
+                nibShape: 1, aspect: 0.6666667f, orientation: 0, cap: 2));
+        var shapeModels = new List<PageModel> { new() { PageIndex = 0, ContentWidth = 1000, ContentHeight = 800 } };
+        var shapeRes = UInkSerializer.Apply(shapeDoc, shapeModels);
+        bool shapeDrawOk = false;
+        if (shapeRes.Ok && shapeModels[0].Shapes.Count == 1)
+        {
+            try
+            {
+                var visual = new System.Windows.Media.DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                    shapeModels[0].Shapes[0].Draw(dc);
+                shapeDrawOk = true;
+            }
+            catch { shapeDrawOk = false; }
+        }
+        Check("矩形橡皮为 Shape 附加擦除遮罩且裁剪绘制不抛异常",
+            shapeRes.Ok && shapeModels[0].Shapes.Count == 1 && shapeModels[0].Shapes[0].EraseMasks.Count == 1 && shapeDrawOk);
+
+        byte[] shapeExport = UInkSerializer.Build(shapeModels, "shape-bake", null, null, null,
+            UInkSerializer.Version11, 1.0, null, true);
+        var shapeBakedModels = new List<PageModel> { new() { PageIndex = 0, ContentWidth = 1000, ContentHeight = 800 } };
+        bool shapeExportValid = UInkSerializer.TryValidateComplete(shapeExport, out string shapeExportErr);
+        bool shapeExportInspect = UInkSerializer.TryInspect(shapeExport, out var shapeExportInfo, out _);
+        var shapeBakedRes = UInkSerializer.Apply(shapeExport, shapeBakedModels);
+        Check("带擦除遮罩的 Shape 导出时烘焙为兼容 Polygon，不含 Erase/Clear",
+            shapeExportValid && shapeExportInspect && shapeBakedRes.Ok && !shapeExportInfo.HasInkeysFeatures
+            && shapeBakedRes.ShapeCount > 0
+            && shapeBakedModels[0].Shapes.All(sh => sh.ShapeType == 6 && sh.HasFill && !sh.HasStroke
+                && sh.EraseMasks.Count == 0 && ColorOf(sh.FillColor) == 0x1E5AFF),
+            shapeExportErr + $" shapes={shapeBakedRes.ShapeCount}");
+
+        byte[] invalidClearDoc = BuildSimpleUInk(
+            w => WriteTestInk(w, 0, 0, 1, 0x1E5AFF, new (float X, float Y, float W)[] { (100, 100, 8), (200, 0, 8) }),
+            w => WriteTestClear(w, 1, 1),
+            w => WriteTestInk(w, 2, 1, 1, 0xE5484D, new (float X, float Y, float W)[] { (100, 200, 8), (200, 0, 8) }));
+        var badModels = new List<PageModel> { new() { PageIndex = 0, ContentWidth = 600, ContentHeight = 600 } };
+        bool badInspect = UInkSerializer.TryInspect(invalidClearDoc, out var badInfo, out _);
+        var badRes = UInkSerializer.Apply(invalidClearDoc, badModels);
+        Check("无效 Clear（与后一块共用 undoId）被忽略并标记另存",
+            badInspect && badRes.Ok && badRes.StrokeCount == 2 && badInfo.RequiresSaveAs
+            && badInfo.WarningText.Contains("无效 Clear") && !badInfo.HasInkeysFeatures
+            && badRes.Note.Contains("无效"),
+            badInfo.WarningText + " | " + badRes.Note);
+    }
+
+    private static byte[] BuildSimpleUInk(params Action<MpWriter>[] blocks)
+    {
+        var writer = new MpWriter();
+        writer.WriteArray(7);
+        writer.WriteUInt16(0);
+        writer.WriteUInt16((ushort)UInkSerializer.Version11);
+        writer.WriteString(Guid.NewGuid().ToString("D"));
+        writer.WriteUInt32(1);
+        writer.WriteUInt32(1);
+        writer.WriteUInt32(1);
+        writer.WriteUInt64(0);
+        writer.WriteMap(5);
+        writer.WriteString("type"); writer.WriteUInt16(2);
+        writer.WriteString("pageGuid"); writer.WriteString(Guid.NewGuid().ToString("D"));
+        writer.WriteString("pageIndex"); writer.WriteUInt32(0);
+        writer.WriteString("pageNumber"); writer.WriteUInt32(1);
+        writer.WriteString("layerIndex"); writer.WriteUInt32(0);
+        foreach (var block in blocks)
+            block(writer);
+        return writer.ToArray();
+    }
+
+    private static void WriteTestInk(MpWriter w, int contentId, int undoId, int inkType, int color,
+        (float X, float Y, float W)[] points, int nibShape = 0, float aspect = 0, int orientation = 0, int cap = 0)
+    {
+        w.WriteMap(nibShape >= 0 && inkType == 0 ? 10 : 8);
+        w.WriteString("type"); w.WriteUInt16(3);
+        w.WriteString("contentId"); w.WriteUInt32((uint)contentId);
+        w.WriteString("undoId"); w.WriteUInt32((uint)undoId);
+        w.WriteString("inkType"); w.WriteInt32(inkType);
+        w.WriteString("color"); w.WriteMap(1); w.WriteString("fallback"); w.WriteUInt32((uint)color);
+        w.WriteString("opacity"); w.WriteFloat32(1f);
+        w.WriteString("texture"); w.WriteInt32(0);
+        if (inkType == 0)
+        {
+            w.WriteString("nib");
+            if (nibShape == 1)
+            {
+                w.WriteMap(3);
+                w.WriteString("shape"); w.WriteInt32(1);
+                w.WriteString("aspect"); w.WriteFloat32(aspect);
+                w.WriteString("orientation"); w.WriteInt32(orientation);
+            }
+            else
+            {
+                w.WriteMap(2);
+                w.WriteString("shape"); w.WriteInt32(0);
+                w.WriteString("orientation"); w.WriteInt32(orientation);
+            }
+            w.WriteString("cap"); w.WriteInt32(cap);
+        }
+        w.WriteString("points"); w.WriteArray(points.Length);
+        foreach (var p in points)
+        {
+            w.WriteMap(3);
+            w.WriteString("x"); w.WriteFloat32(p.X);
+            w.WriteString("y"); w.WriteFloat32(p.Y);
+            w.WriteString("width"); w.WriteFloat32(p.W);
+        }
+    }
+
+    private static void WriteTestRect(MpWriter w, int contentId, int undoId, float cx, float cy,
+        float width, float height, float strokeWidth, int color)
+    {
+        w.WriteMap(6);
+        w.WriteString("type"); w.WriteUInt16(5);
+        w.WriteString("contentId"); w.WriteUInt32((uint)contentId);
+        w.WriteString("undoId"); w.WriteUInt32((uint)undoId);
+        w.WriteString("shapeType"); w.WriteInt32(2);
+        w.WriteString("geometry"); w.WriteMap(4);
+        w.WriteString("centerX"); w.WriteFloat32(cx);
+        w.WriteString("centerY"); w.WriteFloat32(cy);
+        w.WriteString("width"); w.WriteFloat32(width);
+        w.WriteString("height"); w.WriteFloat32(height);
+        w.WriteString("stroke"); w.WriteMap(3);
+        w.WriteString("color"); w.WriteMap(1); w.WriteString("fallback"); w.WriteUInt32((uint)color);
+        w.WriteString("opacity"); w.WriteFloat32(1f);
+        w.WriteString("width"); w.WriteFloat32(strokeWidth);
+    }
+
+    private static void WriteTestClear(MpWriter w, int contentId, int undoId)
+    {
+        w.WriteMap(3);
+        w.WriteString("type"); w.WriteUInt16(6);
+        w.WriteString("contentId"); w.WriteUInt32((uint)contentId);
+        w.WriteString("undoId"); w.WriteUInt32((uint)undoId);
     }
 
     private static void TestLayersAndDevices(string dir)
@@ -453,6 +653,12 @@ internal static class UInkSelfTest
         // 完整保存必须拒绝截断数据（模拟校验失败）
         byte[] truncated = first.Take(first.Length - 3).ToArray();
         Check("截断的 UInk 无法通过完整校验", !UInkSerializer.TryValidateComplete(truncated, out _));
+    }
+
+    private static Rect StrokeBounds(Stroke stroke)
+    {
+        try { return stroke.GetGeometry().Bounds; }
+        catch { return Rect.Empty; }
     }
 
     private static bool Near(double a, double b, double eps = 1e-3) => Math.Abs(a - b) <= eps;
