@@ -915,7 +915,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
             // 打开 .uink 时禁用侧车保存/恢复：始终以 .uink 文件内墨迹为准
             {
-                var result = UInkSerializer.Apply(data, Pages);
+                var result = UInkSerializer.Apply(data, Pages, path);
                 if (!result.Ok)
                 {
                     await ShowOpenFailedDialog(path, result.Error);
@@ -958,7 +958,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>把一页墨迹与图形按 sx/sy 缩放（UInk 跨文档导入时统一坐标）。</summary>
     internal static void ScalePageStrokes(Models.PageModel page, double sx, double sy)
     {
-        if (page.Strokes.Count == 0 && page.Shapes.Count == 0 && page.UInkUndoSnapshots.Count == 0)
+        if (page.Strokes.Count == 0 && page.Shapes.Count == 0 && page.MediaItems.Count == 0
+            && page.UInkUndoSnapshots.Count == 0 && page.UInkHiddenStrokes.Count == 0
+            && page.UInkHiddenShapes.Count == 0)
             return;
         foreach (var snapshot in page.UInkUndoSnapshots)
             snapshot.Scale(sx, sy);
@@ -967,6 +969,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             var scaled = new StrokeCollection();
             foreach (var stroke in page.Strokes)
             {
+                if (stroke is Models.UInkStroke rich)
+                {
+                    var ink = rich.Ink.Clone();
+                    ink.Scale(sx, sy);
+                    scaled.Add(new Models.UInkStroke(ink));
+                    continue;
+                }
                 var da = stroke.DrawingAttributes.Clone();
                 da.Width = Math.Max(0.4, da.Width * (sx + sy) / 2);
                 da.Height = Math.Max(0.4, da.Height * (sx + sy) / 2);
@@ -979,9 +988,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             foreach (var stroke in scaled)
                 page.Strokes.Add(stroke);
         }
+        if (page.UInkHiddenStrokes.Count > 0)
+        {
+            for (int i = 0; i < page.UInkHiddenStrokes.Count; i++)
+            {
+                var ink = page.UInkHiddenStrokes[i].Ink.Clone();
+                ink.Scale(sx, sy);
+                page.UInkHiddenStrokes[i] = new Models.UInkStroke(ink);
+            }
+        }
         if (page.Shapes.Count > 0)
         {
-            var scaledShapes = new List<UInkShape>(page.Shapes.Count);
+            var scaledShapes = new List<Models.UInkShape>(page.Shapes.Count);
             foreach (var shape in page.Shapes)
             {
                 var copy = shape.Clone();
@@ -991,6 +1009,33 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             page.Shapes.Clear();
             foreach (var shape in scaledShapes)
                 page.Shapes.Add(shape);
+            foreach (var group in page.ObjectGroups)
+            {
+                group.Parts = page.Shapes.Where(s => s.ObjectGroupId == group.Id).ToList();
+                if (group.Parts.Count > 0) group.Root = group.Parts[0];
+            }
+        }
+        if (page.UInkHiddenShapes.Count > 0)
+        {
+            for (int i = 0; i < page.UInkHiddenShapes.Count; i++)
+            {
+                var copy = page.UInkHiddenShapes[i].Clone();
+                copy.Scale(sx, sy);
+                page.UInkHiddenShapes[i] = copy;
+            }
+        }
+        if (page.MediaItems.Count > 0)
+        {
+            var scaledMedia = new List<Models.UInkMedia>(page.MediaItems.Count);
+            foreach (var item in page.MediaItems)
+            {
+                var copy = item.Clone();
+                copy.Scale(sx, sy);
+                scaledMedia.Add(copy);
+            }
+            page.MediaItems.Clear();
+            foreach (var item in scaledMedia)
+                page.MediaItems.Add(item);
         }
     }
 

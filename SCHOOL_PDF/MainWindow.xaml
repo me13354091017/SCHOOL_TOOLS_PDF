@@ -234,6 +234,12 @@
         <!-- 页面墨迹层模板（块级懒加载）：只有进入加载窗口的页才实例化这层 InkCanvas； -->
         <DataTemplate x:Key="PageInkLayerTemplate">
             <Grid Width="{Binding ContentWidth}" Height="{Binding ContentHeight}" Background="Transparent">
+                <!-- UInk 背景（底色/点阵/网格）与 Media 层：位于 PDF 页面之上、墨迹之下 -->
+                <ink:UInkBackdropLayer BackgroundModel="{Binding Background}"
+                                       MediaItems="{Binding MediaItems}"
+                                       Width="{Binding ContentWidth}"
+                                       Height="{Binding ContentHeight}"
+                                       IsHitTestVisible="False" />
                 <!-- PageInkCanvas = InkCanvas 子类：构造函数内替换为时间笔锋的自定义 DynamicRenderer（该属性为 protected，无法外部替换） -->
                 <ink:PageInkCanvas Strokes="{Binding Strokes}"
                            Width="{Binding ContentWidth}"

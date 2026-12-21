@@ -20,6 +20,41 @@ public sealed class PageModel : ViewModelBase
     /// <summary>从 UInk 导入的七种基础图形（只读叠加层，不参与 InkCanvas 的 Stroke 编辑）。</summary>
     public ObservableCollection<UInkShape> Shapes { get; } = new();
 
+    /// <summary>UInk 完整级背景（底色 + 点阵/网格图案）。未设置时保持透明，露出底层 PDF。</summary>
+    public UInkBackground Background { get; set; } = new();
+
+    /// <summary>UInk 标准/完整级 Media（图片、SVG、PDF 页、音频、视频）。</summary>
+    public ObservableCollection<UInkMedia> MediaItems { get; } = new();
+
+    /// <summary>标准级对象层分组（对象 id、revision、preset/construction/style/aux、全部部件）。</summary>
+    public List<UInkObjectGroup> ObjectGroups { get; } = new();
+
+    /// <summary>被 renderOnlyWhenLatest 隐藏的原稿（撤回最新修正后可恢复，完整保存时保留）。</summary>
+    public List<UInkStroke> UInkHiddenStrokes { get; } = new();
+    public List<UInkShape> UInkHiddenShapes { get; } = new();
+
+    /// <summary>完整级多设备/嵌套 Workspace 合成信息（页面仍可常规显示主表面）。</summary>
+    public UInkFullComposition? UInkComposition { get; set; }
+
+    // ---- 标准级 Workspace / PPT / 页序元数据 ----
+    public int UInkWorkspaceType { get; set; } = 1; // 0 屏幕批注, 1 白板, 2 PPT, 3-127 按白板, 128+ 私有
+    public string? UInkWorkspaceHostId { get; set; }
+    public int UInkWorkspaceCurrentPageIndex { get; set; }
+    public string? UInkWorkspaceGuid { get; set; }
+    public string? UInkDeviceGuid { get; set; }
+    public int UInkPageState { get; set; }      // 1 Retained（不放入正常页序）
+    public int UInkPageKind { get; set; }       // 1 EndScreen
+    public int UInkBinding { get; set; }        // 0 SlideId, 1 PageIndex
+    public string? UInkSlideId { get; set; }
+    public bool UInkSlideBound { get; set; } = true;
+    public string? UInkSlideWarning { get; set; }
+    public int UInkPageNumber { get; set; }
+    public double UInkViewportX { get; set; }
+    public double UInkViewportY { get; set; }
+    public double UInkViewportScale { get; set; } = 1.0;
+    public bool UInkIsRetained => UInkPageState == 1;
+    public bool UInkIsEndScreen => UInkPageKind == 1;
+
     /// <summary>UInk 源文件中该页的 pageGuid（完整保存回同一逻辑文件时用于保留页面 GUID）。</summary>
     public string? UInkPageGuid { get; set; }
 
@@ -32,16 +67,40 @@ public sealed class PageModel : ViewModelBase
     {
         Strokes.Clear();
         Shapes.Clear();
+        MediaItems.Clear();
         if (snapshot is null)
             return;
         foreach (var stroke in snapshot.Strokes)
             Strokes.Add(CloneStroke(stroke));
         foreach (var shape in snapshot.Shapes)
             Shapes.Add(shape.Clone());
+        foreach (var media in snapshot.MediaItems)
+            MediaItems.Add(media.Clone());
     }
 
     public static Stroke CloneStroke(Stroke stroke)
-        => new(stroke.StylusPoints.Clone(), stroke.DrawingAttributes.Clone());
+    {
+        if (stroke is UInkStroke rich)
+            return rich.CloneRich();
+        return new Stroke(stroke.StylusPoints.Clone(), stroke.DrawingAttributes.Clone());
+    }
+
+    public static Stroke ScaleStroke(Stroke stroke, double sx, double sy)
+    {
+        if (stroke is UInkStroke rich)
+        {
+            var ink = rich.Ink.Clone();
+            ink.Scale(sx, sy);
+            return new UInkStroke(ink);
+        }
+        var da = stroke.DrawingAttributes.Clone();
+        da.Width = Math.Max(0.4, da.Width * (sx + sy) / 2);
+        da.Height = Math.Max(0.4, da.Height * (sx + sy) / 2);
+        var points = new StylusPointCollection(stroke.StylusPoints.Count);
+        foreach (var point in stroke.StylusPoints)
+            points.Add(new StylusPoint(point.X * sx, point.Y * sy, point.PressureFactor));
+        return new Stroke(points, da);
+    }
 
     private int _contentWidth;
 
@@ -123,14 +182,19 @@ public sealed class PageInkSnapshot
 {
     public List<Stroke> Strokes { get; } = new();
     public List<UInkShape> Shapes { get; } = new();
+    public List<UInkMedia> MediaItems { get; } = new();
 
-    public static PageInkSnapshot Capture(IEnumerable<Stroke> strokes, IEnumerable<UInkShape> shapes)
+    public static PageInkSnapshot Capture(IEnumerable<Stroke> strokes, IEnumerable<UInkShape> shapes,
+        IEnumerable<UInkMedia>? media = null)
     {
         var snapshot = new PageInkSnapshot();
         foreach (var stroke in strokes)
             snapshot.Strokes.Add(PageModel.CloneStroke(stroke));
         foreach (var shape in shapes)
             snapshot.Shapes.Add(shape.Clone());
+        if (media is not null)
+            foreach (var m in media)
+                snapshot.MediaItems.Add(m.Clone());
         return snapshot;
     }
 
@@ -139,21 +203,18 @@ public sealed class PageInkSnapshot
         if (sx <= 0 || sy <= 0)
             return;
         for (int i = 0; i < Strokes.Count; i++)
-        {
-            var stroke = Strokes[i];
-            var da = stroke.DrawingAttributes.Clone();
-            da.Width = Math.Max(0.4, da.Width * (sx + sy) / 2);
-            da.Height = Math.Max(0.4, da.Height * (sx + sy) / 2);
-            var points = new StylusPointCollection(stroke.StylusPoints.Count);
-            foreach (var point in stroke.StylusPoints)
-                points.Add(new StylusPoint(point.X * sx, point.Y * sy, point.PressureFactor));
-            Strokes[i] = new Stroke(points, da);
-        }
+            Strokes[i] = PageModel.ScaleStroke(Strokes[i], sx, sy);
         for (int i = 0; i < Shapes.Count; i++)
         {
             var shape = Shapes[i].Clone();
             shape.Scale(sx, sy);
             Shapes[i] = shape;
+        }
+        for (int i = 0; i < MediaItems.Count; i++)
+        {
+            var media = MediaItems[i].Clone();
+            media.Scale(sx, sy);
+            MediaItems[i] = media;
         }
     }
 }

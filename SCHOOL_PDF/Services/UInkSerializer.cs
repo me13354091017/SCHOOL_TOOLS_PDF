@@ -15,15 +15,15 @@ namespace SchoolPdf.Services;
 /// 七种基础 Shape、Ink 逐点宽度、Inkeys 附加级 Erase Ink/Clear 区间与撤回快照、未知内容跳过与损坏恢复）。
 /// 读取声明核心级 + Inkeys 附加级；写入核心级，并在保存 Inkeys 文件时烘焙橡皮、删除 Clear 前内容后紧凑导出。
 /// 基础级（虚线/箭头/圆角/对象层/Highlighter 合成等）不在声明范围。</summary>
-public static class UInkSerializer
+public static partial class UInkSerializer
 {
     public const string FileExtension = ".uink";
     public const int VersionIccCe = 10;
     public const int Version11 = 11;
 
-    public const string WriteLevelText = "UInk 1.0 核心级（兼容 ICC-CE，含 Inkeys 兼容导出）";
-    public const string WriteLevelText11 = "UInk 1.1 核心级（新标准，含 Inkeys 兼容导出）";
-    public const string ReadLevelText = "UInk 1.0/1.1 核心级 + Inkeys 附加级";
+    public const string WriteLevelText = "UInk 1.0 基础级（兼容 ICC-CE，含 Inkeys 兼容导出）";
+    public const string WriteLevelText11 = "UInk 1.1 完整级（新标准，含 Inkeys 兼容导出）";
+    public const string ReadLevelText = "UInk 1.0/1.1 完整级 + Inkeys 附加级";
 
     public const string SaveFilter =
         "UInk 1.1（新标准，默认） (*.uink)|*.uink|UInk 1.0（兼容 ICC-CE） (*.uink)|*.uink";
@@ -67,6 +67,17 @@ public static class UInkSerializer
         public bool Truncated;
         public int ValidPrefixBytes;
         public string WarningText = "";
+
+        // 标准级 Workspace / 页序摘要
+        public int WorkspaceType;
+        public string WorkspaceHostId = "";
+        public int CurrentPageIndex;
+        public int NormalPageCount;
+        public int RetainedPageCount;
+        public List<int> PageStates = new();
+        public List<int> PageKinds = new();
+        public List<int> Bindings = new();
+        public List<string> SlideIds = new();
     }
 
     // ══════════════════════════ 公开检查/身份 ══════════════════════════
@@ -97,6 +108,24 @@ public static class UInkSerializer
         info.Truncated = doc.IsTruncated;
         info.ValidPrefixBytes = doc.ValidPrefixBytes;
         info.WarningText = BuildWarningText(doc, false);
+        var primaryWorkspace = doc.Pages.Count > 0
+            ? doc.Workspaces.FirstOrDefault(w => w.Guid == doc.Pages[0].WorkspaceKey) ?? doc.Workspaces.FirstOrDefault()
+            : doc.Workspaces.FirstOrDefault();
+        if (primaryWorkspace is not null)
+        {
+            info.WorkspaceType = NormalizeWorkspaceType(primaryWorkspace.Type);
+            info.WorkspaceHostId = primaryWorkspace.HostId ?? "";
+            info.CurrentPageIndex = primaryWorkspace.CurrentPageIndex;
+        }
+        info.RetainedPageCount = doc.Pages.Count(p => p.PageState == 1);
+        info.NormalPageCount = doc.Pages.Count(p => p.PageState != 1);
+        foreach (var page in doc.Pages)
+        {
+            info.PageStates.Add(page.PageState);
+            info.PageKinds.Add(page.PageKind);
+            info.Bindings.Add(page.Binding);
+            info.SlideIds.Add(page.SlideId ?? "");
+        }
         return true;
     }
 
@@ -204,17 +233,27 @@ public static class UInkSerializer
         writer.WriteUInt32((uint)Math.Max(1, maxWidth));
         writer.WriteString("height");
         writer.WriteUInt32((uint)Math.Max(1, maxHeight));
+        var firstPage = list.Count > 0 ? list[0] : null;
+        int workspaceType = firstPage?.UInkWorkspaceType ?? 1;
+        if (workspaceType is not (0 or 1 or 2)) workspaceType = 1;
+        string? hostId = firstPage?.UInkWorkspaceHostId;
+        bool hasHost = !string.IsNullOrEmpty(hostId);
         writer.WriteString("workspaces");
         writer.WriteArray(1);
-        writer.WriteMap(4);
+        writer.WriteMap(hasHost ? 5 : 4);
         writer.WriteString("guid");
         writer.WriteString(workspaceGuid);
         writer.WriteString("workspaceType");
-        writer.WriteInt32(1);
+        writer.WriteInt32(workspaceType);
         writer.WriteString("name");
         writer.WriteString(string.IsNullOrWhiteSpace(documentName) ? "墨迹" : documentName);
+        if (hasHost)
+        {
+            writer.WriteString("hostId");
+            writer.WriteString(hostId!);
+        }
         writer.WriteString("currentPageIndex");
-        writer.WriteUInt32(0);
+        writer.WriteUInt32((uint)Math.Max(0, firstPage?.UInkWorkspaceCurrentPageIndex ?? 0));
 
         if (hasPdf)
         {
@@ -249,7 +288,12 @@ public static class UInkSerializer
         {
             var page = list[pagePos];
             string pageGuid = ResolveBuildPageGuid(page, pagePos, identity);
-            writer.WriteMap(10);
+            bool writePageState = page.UInkPageState != 0;
+            bool writePageKind = page.UInkPageKind != 0;
+            bool writeBinding = page.UInkBinding != 0;
+            bool writeSlideId = !string.IsNullOrEmpty(page.UInkSlideId);
+            writer.WriteMap(10 + (writePageState ? 1 : 0) + (writePageKind ? 1 : 0)
+                + (writeBinding ? 1 : 0) + (writeSlideId ? 1 : 0));
             writer.WriteString("type");
             writer.WriteUInt16(2);
             writer.WriteString("workspaceGuid");
@@ -261,19 +305,50 @@ public static class UInkSerializer
             writer.WriteString("pageIndex");
             writer.WriteUInt32((uint)pagePos);
             writer.WriteString("pageNumber");
-            writer.WriteUInt32((uint)(pagePos + 1));
+            writer.WriteUInt32((uint)Math.Max(1, page.UInkPageNumber > 0 ? page.UInkPageNumber : pagePos + 1));
             writer.WriteString("layerIndex");
             writer.WriteUInt32(0);
             writer.WriteString("layerNumber");
             writer.WriteUInt32(0);
+            if (writePageState)
+            {
+                writer.WriteString("pageState");
+                writer.WriteInt32(page.UInkPageState);
+            }
+            if (writePageKind)
+            {
+                writer.WriteString("pageKind");
+                writer.WriteInt32(page.UInkPageKind);
+            }
+            if (writeBinding)
+            {
+                writer.WriteString("binding");
+                writer.WriteInt32(page.UInkBinding);
+            }
+            if (writeSlideId)
+            {
+                writer.WriteString("slideId");
+                writer.WriteString(page.UInkSlideId!);
+            }
             writer.WriteString("background");
-            writer.WriteMap(2);
-            writer.WriteString("color");
-            writer.WriteMap(1);
-            writer.WriteString("fallback");
-            writer.WriteUInt32(0xFFFFFF);
-            writer.WriteString("pattern");
-            writer.WriteInt32(0);
+            if (page.Background.HasBackground)
+            {
+                writer.WriteMap(2);
+                writer.WriteString("color");
+                WriteColorFull(writer, page.Background.Color);
+                writer.WriteString("pattern");
+                writer.WriteInt32(page.Background.Pattern);
+            }
+            else
+            {
+                writer.WriteMap(2);
+                writer.WriteString("color");
+                writer.WriteMap(1);
+                writer.WriteString("fallback");
+                writer.WriteUInt32(0xFFFFFF);
+                writer.WriteString("pattern");
+                writer.WriteInt32(0);
+            }
             writer.WriteString("viewport");
             writer.WriteMap(3);
             writer.WriteString("x");
@@ -284,10 +359,38 @@ public static class UInkSerializer
             writer.WriteFloat32(1);
 
             int contentId = 0;
+            // 隐藏原稿先写并且带 renderOnlyWhenLatest=true：后续有可见内容时自动隐藏，撤回可见修正后恢复。
+            foreach (var hidden in page.UInkHiddenStrokes)
+            {
+                var clone = hidden.Ink.Clone();
+                clone.RenderOnlyWhenLatest = true;
+                WriteRichStrokeBlock(writer, clone, ref contentId, coord);
+            }
+            foreach (var hiddenShape in page.UInkHiddenShapes)
+            {
+                var clone = hiddenShape.Clone();
+                clone.RenderOnlyWhenLatest = true;
+                WriteShapeBlock(writer, clone, ref contentId, coord, null, true);
+            }
             foreach (var stroke in page.Strokes)
                 WriteStrokeBlock(writer, stroke, ref contentId, coord, formatVersion);
+            var groupUndoIds = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var shape in page.Shapes)
-                WriteShapeBlock(writer, shape, ref contentId, coord);
+            {
+                int? undoOverride = null;
+                if (!string.IsNullOrEmpty(shape.ObjectGroupId))
+                {
+                    if (!groupUndoIds.TryGetValue(shape.ObjectGroupId!, out int groupUndo))
+                    {
+                        groupUndo = contentId;
+                        groupUndoIds[shape.ObjectGroupId!] = groupUndo;
+                    }
+                    undoOverride = groupUndo;
+                }
+                WriteShapeBlock(writer, shape, ref contentId, coord, undoOverride);
+            }
+            foreach (var media in page.MediaItems)
+                WriteMediaBlock(writer, media, ref contentId, coord);
         }
         return writer.ToArray();
     }
@@ -306,6 +409,14 @@ public static class UInkSerializer
     /// <summary>写一个标准 Ink 笔迹块（类型 3，含逐点宽度）；侧车与完整 .uink 共用同一实现，避免两套编码漂移。</summary>
     internal static void WriteStrokeBlock(MpWriter writer, Stroke stroke, ref int contentId, double coord, int formatVersion)
     {
+        if (stroke is UInkStroke rich)
+        {
+            var scaled = rich.Ink.Clone();
+            if (Math.Abs(coord - 1) > 1e-9)
+                scaled.Scale(coord, coord);
+            WriteRichStrokeBlock(writer, scaled, ref contentId, 1.0);
+            return;
+        }
         var da = stroke.DrawingAttributes;
         var points = stroke.StylusPoints;
         if (points.Count == 0)
@@ -405,7 +516,7 @@ public static class UInkSerializer
                 int type = MpValues.AsInt(map.TryGetValue("type", out var tv) ? tv : null) ?? -1;
                 if (type != 5)
                     continue;
-                var shape = BuildShape(map);
+                var shape = BuildShapeFull(map, new ParsedDocument());
                 if (shape is not null)
                     list.Add(shape);
             }
@@ -418,37 +529,44 @@ public static class UInkSerializer
     }
 
     /// <summary>把标准块字典（类型 5）解析为图形，供侧车解析器按页收集。</summary>
-    internal static UInkShape? ParseShapeBlock(Dictionary<string, object?> map) => BuildShape(map);
+    internal static UInkShape? ParseShapeBlock(Dictionary<string, object?> map) => BuildShapeFull(map, new ParsedDocument());
 
     /// <summary>写一个标准 Shape 图形块（类型 5）；侧车与完整 .uink 共用同一实现。
     /// 含 Inkeys 擦除遮罩的图形在导出时烘焙成可见区域的 Polygon 片段（COMPAT-5/6），不写出私有字段。</summary>
-    internal static void WriteShapeBlock(MpWriter writer, UInkShape shape, ref int contentId, double coord)
+    internal static void WriteShapeBlock(MpWriter writer, UInkShape shape, ref int contentId, double coord,
+        int? undoIdOverride = null, bool stripObject = false)
     {
         if (shape.EraseMasks.Count > 0)
         {
+            int groupUndo = undoIdOverride ?? contentId;
             foreach (var baked in BakeErasedShape(shape))
-                WriteSingleShapeBlock(writer, baked, ref contentId, coord);
+                WriteSingleShapeBlock(writer, baked, ref contentId, coord, groupUndo, true);
             return;
         }
-        WriteSingleShapeBlock(writer, shape, ref contentId, coord);
+        WriteSingleShapeBlock(writer, shape, ref contentId, coord, undoIdOverride, stripObject);
     }
 
-    private static void WriteSingleShapeBlock(MpWriter writer, UInkShape shape, ref int contentId, double coord)
+    private static void WriteSingleShapeBlock(MpWriter writer, UInkShape shape, ref int contentId, double coord,
+        int? undoIdOverride = null, bool stripObject = false)
     {
         var s = shape.Clone();
         s.Scale(coord, coord);
         int shapeType = s.ShapeType;
         if (shapeType is < 0 or > 6)
             return;
-
-        int keyCount = 5 + (s.HasStroke ? 1 : 0) + (s.HasFill ? 1 : 0);
+        int undoId = undoIdOverride ?? contentId;
+        bool writeObject = !stripObject && !string.IsNullOrEmpty(s.ObjectGroupId)
+            && (s.ObjectId is not null || s.ObjectRefId is not null);
+        bool writeRol = s.RenderOnlyWhenLatest;
+        int keyCount = 5 + (s.HasStroke ? 1 : 0) + (s.HasFill ? 1 : 0)
+            + (writeObject ? 1 : 0) + (writeRol ? 1 : 0);
         writer.WriteMap(keyCount);
         writer.WriteString("type");
         writer.WriteUInt16(5);
         writer.WriteString("contentId");
         writer.WriteUInt32((uint)contentId);
         writer.WriteString("undoId");
-        writer.WriteUInt32((uint)contentId);
+        writer.WriteUInt32((uint)undoId);
         writer.WriteString("shapeType");
         writer.WriteInt32(shapeType);
         writer.WriteString("geometry");
@@ -457,13 +575,43 @@ public static class UInkSerializer
         if (s.HasStroke)
         {
             writer.WriteString("stroke");
-            writer.WriteMap(3);
+            bool hasDash = s.DashArray.Count >= 2 && s.DashArray.Count % 2 == 0;
+            int strokeKeys = 3 + (hasDash ? 1 : 0) + (Math.Abs(s.DashOffset) > 1e-9 ? 1 : 0)
+                + (s.LineCap != 0 ? 1 : 0) + (s.LineJoin != 0 ? 1 : 0)
+                + (s.StartMarker != 0 ? 1 : 0) + (s.EndMarker != 0 ? 1 : 0);
+            writer.WriteMap(strokeKeys);
             writer.WriteString("color");
-            WriteColor(writer, s.StrokeColor);
+            WriteColorFull(writer, s.StrokeColorValue);
             writer.WriteString("opacity");
             writer.WriteFloat32((float)Math.Clamp(s.StrokeOpacity, 0, 1));
             writer.WriteString("width");
             writer.WriteFloat32((float)Math.Max(0.05, s.StrokeWidth));
+            if (s.LineCap != 0)
+            {
+                writer.WriteString("lineCap"); writer.WriteInt32(s.LineCap);
+            }
+            if (s.LineJoin != 0)
+            {
+                writer.WriteString("lineJoin"); writer.WriteInt32(s.LineJoin);
+            }
+            if (hasDash)
+            {
+                writer.WriteString("dashArray");
+                writer.WriteArray(s.DashArray.Count);
+                foreach (var d in s.DashArray) writer.WriteFloat32((float)d);
+            }
+            if (Math.Abs(s.DashOffset) > 1e-9)
+            {
+                writer.WriteString("dashOffset"); writer.WriteFloat32((float)s.DashOffset);
+            }
+            if (s.StartMarker != 0)
+            {
+                writer.WriteString("startMarker"); writer.WriteInt32(s.StartMarker);
+            }
+            if (s.EndMarker != 0)
+            {
+                writer.WriteString("endMarker"); writer.WriteInt32(s.EndMarker);
+            }
         }
         if (s.HasFill)
         {
@@ -472,9 +620,16 @@ public static class UInkSerializer
             writer.WriteString("fillType");
             writer.WriteInt32(0);
             writer.WriteString("color");
-            WriteColor(writer, s.FillColor);
+            WriteColorFull(writer, s.FillColorValue);
             writer.WriteString("opacity");
             writer.WriteFloat32((float)Math.Clamp(s.FillOpacity, 0, 1));
+        }
+        if (writeObject)
+            WriteObjectMeta(writer, s);
+        if (writeRol)
+        {
+            writer.WriteString("renderOnlyWhenLatest");
+            writer.WriteBool(true);
         }
         contentId++;
     }
@@ -715,78 +870,9 @@ public static class UInkSerializer
     }
 
     /// <summary>读取 .uink 并写入 pages（按页序重编号后的第 i 页替换第 i 页内容；空白页也保留）。</summary>
-    public static ImportResult Apply(byte[] data, IList<PageModel> pages)
+    public static ImportResult Apply(byte[] data, IList<PageModel> pages, string? sourceFilePath = null)
     {
-        var result = new ImportResult();
-        try
-        {
-            if (!ParseDocument(data, out var doc, out string error))
-            {
-                result.Error = error;
-                return result;
-            }
-
-            result.Version = doc.Version;
-            result.PageCount = doc.Pages.Count;
-            result.HasFallback = doc.HasAnyFallback;
-            result.NeedsSaveAs = doc.NeedsSaveAs;
-            result.IsTruncated = doc.IsTruncated;
-            result.HasCorruption = doc.HasCorruption;
-            result.ValidPrefixBytes = doc.ValidPrefixBytes;
-
-            for (int i = 0; i < doc.Pages.Count && i < pages.Count; i++)
-            {
-                var display = doc.Pages[i];
-                var target = pages[i];
-                target.Strokes.Clear();
-                target.Shapes.Clear();
-                target.UInkUndoSnapshots.Clear();
-                target.UInkPageGuid = display.PageGuidValid ? display.PageGuid : null;
-
-                bool captureSnapshots = display.Layers.Count == 1;
-                foreach (var layer in display.Layers)
-                {
-                    var state = new LayerRuntimeState();
-                    var validEntries = new List<ContentEntry>(layer.Entries.Count);
-                    foreach (var item in layer.Entries)
-                    {
-                        if (item.BlockType != 0)
-                            validEntries.Add(item);
-                    }
-
-                    for (int k = 0; k < validEntries.Count; k++)
-                    {
-                        var entry = validEntries[k];
-                        ProcessContentEntry(entry, state);
-                        bool groupEnds = k == validEntries.Count - 1
-                            || validEntries[k + 1].UndoId != entry.UndoId
-                            || entry.BlockType == 6;
-                        if (captureSnapshots && groupEnds)
-                            state.Snapshots.Add(PageInkSnapshot.Capture(state.Strokes, state.Shapes));
-                    }
-
-                    foreach (var stroke in state.Strokes)
-                        target.Strokes.Add(stroke);
-                    foreach (var shape in state.Shapes)
-                        target.Shapes.Add(shape);
-                    result.StrokeCount += state.Strokes.Count;
-                    result.ShapeCount += state.Shapes.Count;
-                    result.MediaCount += state.MediaCount;
-                    if (state.HasInkeysFeature)
-                        doc.HasInkeysFeatures = true;
-                    if (captureSnapshots && state.HasInkeysFeature)
-                        target.UInkUndoSnapshots.AddRange(state.Snapshots);
-                }
-            }
-
-            result.Note = BuildImportNote(doc, result);
-            return result;
-        }
-        catch (Exception ex)
-        {
-            result.Error = "读取 UInk 失败：" + ex.Message;
-            return result;
-        }
+        return ApplyFull(data, pages, sourceFilePath);
     }
 
     private static string BuildImportNote(ParsedDocument doc, ImportResult result)
@@ -811,7 +897,7 @@ public static class UInkSerializer
         if (doc.HasSkippedShape)
             parts.Add("已跳过未知或无效的图形");
         if (result.MediaCount > 0)
-            parts.Add($"已跳过 {result.MediaCount} 个媒体");
+            parts.Add($"已读取 {result.MediaCount} 个媒体（资源包缺失项保留占位）");
         if (doc.NeedsSaveAs)
             parts.Add("保存时默认另存为新文件，避免丢失未知内容");
         if (parts.Count == 0)
@@ -1569,8 +1655,14 @@ public static class UInkSerializer
     private sealed class DeviceEntry
     {
         public string Guid = "";
+        public int DeviceType;
+        public string Name = "";
+        public double X, Y;
         public int Width = 1920;
         public int Height = 1080;
+        public string? ParentDeviceGuid;
+        public int ZIndex;
+        public double ScaleFactor = 1.0;
     }
 
     private sealed class WorkspaceEntry
@@ -1578,7 +1670,9 @@ public static class UInkSerializer
         public string Guid = "";
         public int Type;
         public string Name = "";
+        public string? HostId;
         public int CurrentPageIndex;
+        public string? ParentWorkspaceGuid;
     }
 
     private sealed class ContentEntry
@@ -1602,6 +1696,14 @@ public static class UInkSerializer
         public int LayerIndex;
         public int LayerNumber;
         public long LastOrder;
+        public UInkBackground Background = new();
+        public double ViewportX;
+        public double ViewportY;
+        public double ViewportScale = 1.0;
+        public int PageState;
+        public int PageKind;
+        public int Binding;
+        public string? SlideId;
         public readonly List<ContentEntry> Entries = new();
     }
 
@@ -1613,6 +1715,10 @@ public static class UInkSerializer
         public bool PageGuidValid;
         public int PageIndex;
         public int PageNumber;
+        public int PageState;
+        public int PageKind;
+        public int Binding;
+        public string? SlideId;
         public long LastOrder;
         public readonly List<CanvasEntry> Layers = new();
     }
@@ -1627,6 +1733,7 @@ public static class UInkSerializer
         public bool DevicesImplicit = true;
         public bool WorkspacesImplicit = true;
         public readonly List<DisplayPage> Pages = new();
+        public readonly List<CanvasEntry> AllCanvases = new();
 
         public byte[]? PdfBytes;
         public string PdfName = "";
@@ -1670,7 +1777,7 @@ public static class UInkSerializer
       "background", "viewport", "pageState", "pageKind", "binding", "slideId", "extra" };
     private static readonly HashSet<string> InkKeys = new(StringComparer.Ordinal)
     { "type", "contentId", "undoId", "inkType", "color", "opacity", "texture", "points", "nib", "cap", "renderOnlyWhenLatest", "extra" };
-    private static readonly HashSet<string> PointKeys = new(StringComparer.Ordinal) { "x", "y", "width" };
+    private static readonly HashSet<string> PointKeys = new(StringComparer.Ordinal) { "x", "y", "width", "color", "opacity" };
     private static readonly HashSet<string> ColorKeys = new(StringComparer.Ordinal) { "fallback", "space", "components" };
     private static readonly HashSet<string> NibKeys = new(StringComparer.Ordinal) { "shape", "aspect", "orientation" };
     private static readonly HashSet<string> ShapeKeys = new(StringComparer.Ordinal)
@@ -1681,6 +1788,14 @@ public static class UInkSerializer
     { "color", "opacity", "width", "dashArray", "dashOffset", "lineCap", "lineJoin", "startMarker", "endMarker" };
     private static readonly HashSet<string> FillKeys = new(StringComparer.Ordinal) { "fillType", "color", "opacity" };
     private static readonly HashSet<string> ClearKeys = new(StringComparer.Ordinal) { "type", "contentId", "undoId", "extra" };
+    private static readonly HashSet<string> MediaKeys = new(StringComparer.Ordinal)
+    { "type", "contentId", "undoId", "path", "mimeType", "width", "height", "transform", "opacity", "fit", "crop",
+      "pageCount", "pageIndex", "autoplay", "loop", "volume", "startTime", "playbackRate", "renderOnlyWhenLatest", "extra" };
+    private static readonly HashSet<string> ObjectKeys = new(StringComparer.Ordinal)
+    { "id", "ref", "partIndex", "revision", "preset", "partCount", "transform", "construction", "style", "aux", "extra" };
+    private static readonly HashSet<string> BackgroundKeys = new(StringComparer.Ordinal) { "color", "pattern", "extra" };
+    private static readonly HashSet<string> ViewportKeys = new(StringComparer.Ordinal) { "x", "y", "scale", "extra" };
+    private static readonly HashSet<string> CropKeys = new(StringComparer.Ordinal) { "x", "y", "width", "height", "extra" };
 
     private static bool HasUnknownKeys(Dictionary<string, object?> map, HashSet<string> known)
     {
@@ -1859,7 +1974,7 @@ public static class UInkSerializer
                         doc.HasInvalidFields = true;
                         break;
                     }
-                    int inkKind = CheckInkMap(map, doc);
+                    int inkKind = CheckInkMapFull(map, doc);
                     if (inkKind < 0)
                         break; // 无效块跳过
                     int inkContentId = MpValues.AsInt(map.TryGetValue("contentId", out var ic) ? ic : null) ?? 0;
@@ -1881,7 +1996,7 @@ public static class UInkSerializer
                         doc.HasInvalidFields = true;
                         break;
                     }
-                    int shapeCheck = CheckShapeMap(map, doc);
+                    int shapeCheck = CheckShapeMapFull(map, doc);
                     if (shapeCheck == 1)
                         currentCanvas.Entries.Add(new ContentEntry
                         {
@@ -1899,18 +2014,21 @@ public static class UInkSerializer
                         doc.HasInvalidFields = true;
                         break;
                     }
-                    doc.HasMediaSkip = true;
-                    if (HasUnknownKeys(map, new HashSet<string>(StringComparer.Ordinal)
-                        { "type", "contentId", "undoId", "mediaType", "resourceId", "geometry", "width", "height",
-                          "crop", "fit", "transform", "opacity", "renderOnlyWhenLatest", "extra" }))
-                        doc.HasUnknownKeys = true;
-                    currentCanvas.Entries.Add(new ContentEntry
+                    int mediaCheck = CheckMediaMapFull(map, doc);
+                    if (mediaCheck == 1)
                     {
-                        BlockType = 4,
-                        Map = map,
-                        ContentId = MpValues.AsInt(map.TryGetValue("contentId", out var mc) ? mc : null) ?? 0,
-                        UndoId = MpValues.AsInt(map.TryGetValue("undoId", out var mu) ? mu : null) ?? 0
-                    });
+                        currentCanvas.Entries.Add(new ContentEntry
+                        {
+                            BlockType = 4,
+                            Map = map,
+                            ContentId = MpValues.AsInt(map.TryGetValue("contentId", out var mc) ? mc : null) ?? 0,
+                            UndoId = MpValues.AsInt(map.TryGetValue("undoId", out var mu) ? mu : null) ?? 0
+                        });
+                    }
+                    else if (mediaCheck == 0)
+                    {
+                        doc.HasMediaSkip = true;
+                    }
                     break;
                 }
                 case 6:
@@ -1957,6 +2075,7 @@ public static class UInkSerializer
         }
 
         BuildDisplayPages(doc, canvases);
+        doc.AllCanvases.AddRange(canvases.Values);
         return true;
     }
 
@@ -1995,8 +2114,44 @@ public static class UInkSerializer
                     doc.HasInvalidFields = true;
                     w = 1920; h = 1080;
                 }
-                doc.Devices.Add(new DeviceEntry { Guid = normalized, Width = w, Height = h });
+                int deviceType = MpValues.AsInt(dm.TryGetValue("deviceType", out var dt) ? dt : null) ?? 0;
+                if (deviceType is not (0 or 1))
+                {
+                    doc.HasInvalidFields = true;
+                    deviceType = 0;
+                }
+                double x = MpValues.AsDouble(dm.TryGetValue("x", out var xv) ? xv : null) ?? 0;
+                double y = MpValues.AsDouble(dm.TryGetValue("y", out var yv) ? yv : null) ?? 0;
+                if (!IsFinite(x) || !IsFinite(y))
+                {
+                    doc.HasInvalidFields = true; x = 0; y = 0;
+                }
+                string? parentRaw = MpValues.AsString(dm.TryGetValue("parentDeviceGuid", out var pdv) ? pdv : null);
+                string? parentGuid = null;
+                if (parentRaw is not null)
+                {
+                    if (IsValidUuid(parentRaw)) parentGuid = NormalizeUuid(parentRaw);
+                    else doc.HasInvalidFields = true;
+                }
+                int zIndex = MpValues.AsInt(dm.TryGetValue("zIndex", out var ziv) ? ziv : null) ?? 0;
+                double scaleFactor = 1.0;
+                if (MpValues.AsMap(dm.TryGetValue("hardware", out var hw) ? hw : null) is { } hwMap)
+                {
+                    var sf = MpValues.AsFloat(hwMap.TryGetValue("scaleFactor", out var sfv) ? sfv : null);
+                    if (sf is > 0 && IsFinite(sf.Value)) scaleFactor = sf.Value;
+                }
+                doc.Devices.Add(new DeviceEntry
+                {
+                    Guid = normalized,
+                    DeviceType = deviceType,
+                    Name = MpValues.AsString(dm.TryGetValue("name", out var nm) ? nm : null) ?? "",
+                    X = x, Y = y, Width = w, Height = h,
+                    ParentDeviceGuid = parentGuid,
+                    ZIndex = zIndex,
+                    ScaleFactor = scaleFactor
+                });
             }
+            ResolveDeviceParents(doc);
         }
         if (doc.Devices.Count == 0)
         {
@@ -2021,14 +2176,24 @@ public static class UInkSerializer
                 if (!IsValidUuid(guid)) { doc.HasInvalidFields = true; continue; }
                 string normalized = NormalizeUuid(guid!);
                 if (!seen.Add(normalized)) { doc.HasInvalidFields = true; continue; }
+                string? parentRaw = MpValues.AsString(wm.TryGetValue("parentWorkspaceGuid", out var wpv) ? wpv : null);
+                string? parentGuid = null;
+                if (parentRaw is not null)
+                {
+                    if (IsValidUuid(parentRaw)) parentGuid = NormalizeUuid(parentRaw);
+                    else doc.HasInvalidFields = true;
+                }
                 doc.Workspaces.Add(new WorkspaceEntry
                 {
                     Guid = normalized,
                     Type = MpValues.AsInt(wm.TryGetValue("workspaceType", out var wt) ? wt : null) ?? 0,
                     Name = MpValues.AsString(wm.TryGetValue("name", out var nm) ? nm : null) ?? "",
-                    CurrentPageIndex = MpValues.AsInt(wm.TryGetValue("currentPageIndex", out var cp) ? cp : null) ?? 0
+                    HostId = MpValues.AsString(wm.TryGetValue("hostId", out var hi) ? hi : null),
+                    CurrentPageIndex = MpValues.AsInt(wm.TryGetValue("currentPageIndex", out var cp) ? cp : null) ?? 0,
+                    ParentWorkspaceGuid = parentGuid
                 });
             }
+            ResolveWorkspaceParents(doc);
         }
         if (doc.Workspaces.Count == 0)
         {
@@ -2120,6 +2285,78 @@ public static class UInkSerializer
         }
         int layerNumber = MpValues.AsInt(map.TryGetValue("layerNumber", out var lnv) ? lnv : null) ?? 0;
 
+        var background = new UInkBackground();
+        if (map.TryGetValue("background", out var bgObj) && bgObj is not null)
+        {
+            if (MpValues.AsMap(bgObj) is { } bgMap)
+            {
+                HasUnknownKeys(bgMap, BackgroundKeys, doc);
+                background.HasBackground = true;
+                if (bgMap.TryGetValue("color", out var bgColor) && bgColor is not null)
+                {
+                    if (TryParseColorFull(bgColor, out var parsedBg, doc))
+                        background.Color = parsedBg;
+                    else
+                        background.Color = UInkColor.FromColor(Colors.White);
+                }
+                int pattern = MpValues.AsInt(bgMap.TryGetValue("pattern", out var bp) ? bp : null) ?? 0;
+                if (pattern < 0 || pattern > 2)
+                {
+                    doc.HasInvalidFields = true;
+                    pattern = 0;
+                }
+                background.Pattern = pattern;
+            }
+            else
+            {
+                doc.HasInvalidFields = true;
+                background.HasBackground = true;
+            }
+        }
+
+        double vpX = 0, vpY = 0, vpScale = 1;
+        if (map.TryGetValue("viewport", out var vpObj) && vpObj is not null)
+        {
+            if (MpValues.AsMap(vpObj) is { } vpMap)
+            {
+                HasUnknownKeys(vpMap, ViewportKeys, doc);
+                vpX = MpValues.AsDouble(vpMap.TryGetValue("x", out var vx) ? vx : null) ?? 0;
+                vpY = MpValues.AsDouble(vpMap.TryGetValue("y", out var vy) ? vy : null) ?? 0;
+                vpScale = MpValues.AsDouble(vpMap.TryGetValue("scale", out var vs) ? vs : null) ?? 1;
+                if (!IsFinite(vpX) || !IsFinite(vpY) || !IsFinite(vpScale) || vpScale <= 0)
+                {
+                    doc.HasInvalidFields = true;
+                    vpX = 0; vpY = 0; vpScale = 1;
+                }
+            }
+            else
+            {
+                doc.HasInvalidFields = true;
+            }
+        }
+
+        int pageState = MpValues.AsInt(map.TryGetValue("pageState", out var psv) ? psv : null) ?? 0;
+        if (pageState != 0 && pageState != 1)
+        {
+            doc.HasInvalidFields = true;
+            pageState = 0;
+        }
+        int pageKind = MpValues.AsInt(map.TryGetValue("pageKind", out var pkv) ? pkv : null) ?? 0;
+        if (pageKind != 0 && pageKind != 1)
+        {
+            doc.HasInvalidFields = true;
+            pageKind = 0;
+        }
+        int binding = MpValues.AsInt(map.TryGetValue("binding", out var bv) ? bv : null) ?? 0;
+        if (binding != 0 && binding != 1)
+        {
+            doc.HasInvalidFields = true;
+            binding = 0;
+        }
+        string? slideId = null;
+        if (map.TryGetValue("slideId", out var sidRaw) && sidRaw is not null)
+            slideId = ReadScalarId(sidRaw, doc);
+
         return new CanvasEntry
         {
             Map = map,
@@ -2131,7 +2368,15 @@ public static class UInkSerializer
             PageNumber = pageNumber,
             LayerIndex = layerIndex,
             LayerNumber = layerNumber,
-            LastOrder = order
+            LastOrder = order,
+            Background = background,
+            ViewportX = vpX,
+            ViewportY = vpY,
+            ViewportScale = vpScale,
+            PageState = pageState,
+            PageKind = pageKind,
+            Binding = binding,
+            SlideId = slideId
         };
     }
 
@@ -2165,6 +2410,7 @@ public static class UInkSerializer
                 if (layers.Count == 0)
                     continue;
                 var meta = layers[0];
+                int targetIdx = wsPages.Count;
                 wsPages.Add(new DisplayPage
                 {
                     WorkspaceKey = workspace.Guid,
@@ -2173,9 +2419,13 @@ public static class UInkSerializer
                     PageGuidValid = meta.PageGuidValid,
                     PageIndex = meta.PageIndex,
                     PageNumber = meta.PageNumber,
+                    PageState = meta.PageState,
+                    PageKind = meta.PageKind,
+                    Binding = meta.Binding,
+                    SlideId = meta.SlideId,
                     LastOrder = layers.Max(l => l.LastOrder)
                 });
-                var display = wsPages[^1];
+                var display = wsPages[targetIdx];
                 display.Layers.AddRange(layers);
             }
 

@@ -24,7 +24,7 @@ internal static class UInkSelfTest
 
     public static int Run(string samplesDir, string reportPath)
     {
-        Line($"UInk 核心级 + Inkeys 附加级自检开始 {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        Line($"UInk 完整级 + Inkeys 附加级自检开始 {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         try
         {
             if (!Directory.Exists(samplesDir))
@@ -43,6 +43,7 @@ internal static class UInkSelfTest
                 TestOtherFixtures(samplesDir);
                 TestLongArrayEncoding();
                 TestRoundTripIdentity();
+                TestFullWriteRoundTrip();
             }
         }
         catch (Exception ex)
@@ -52,7 +53,7 @@ internal static class UInkSelfTest
         }
 
         int code = _fail == 0 ? 0 : 1;
-        Line($"UInk 核心级 + Inkeys 附加级自检结束：通过 {_pass} / 失败 {_fail}");
+        Line($"UInk 完整级 + Inkeys 附加级自检结束：通过 {_pass} / 失败 {_fail}");
         try
         {
             string? dir = Path.GetDirectoryName(reportPath);
@@ -99,7 +100,7 @@ internal static class UInkSelfTest
                 ContentHeight = fixedHeight ?? (info.PageHeights.Count > i ? info.PageHeights[i] : info.Height)
             });
         }
-        var result = UInkSerializer.Apply(data, pages);
+        var result = UInkSerializer.Apply(data, pages, Path.Combine(dir, file));
         return (info, result, pages);
     }
 
@@ -512,53 +513,240 @@ internal static class UInkSelfTest
 
     private static void TestLayersAndDevices(string dir)
     {
-        Line("── full-layers-devices.uink：Workspace 顺序 / Device 选择 / 图层叠加");
+        Line("── full-layers-devices.uink：多设备 / 多图层 / 子 Workspace 窗口叠加");
         var (info, result, pages) = LoadApply(dir, "full-layers-devices.uink");
         Check("2 页（W1、W2）", info.PageCount == 2 && result.Ok, $"{info.PageCount} {result.Error}");
         if (pages.Count == 2)
         {
-            Check("W1 页取 D1：1 蓝笔 + 1 黄色矩形（layer0/1 叠加，不含 D2 红笔）",
-                pages[0].Strokes.Count == 1 && ColorOf(pages[0].Strokes[0]) == 0x1E5AFF
-                && pages[0].Shapes.Count == 1 && pages[0].Shapes[0].ShapeType == 2 && pages[0].Shapes[0].HasFill,
-                $"{pages[0].Strokes.Count}/{pages[0].Shapes.Count}");
-            Check("W2 页取 D3：1 绿笔，独立不叠 D1",
+            var w1 = pages[0];
+            Check("W1 主表面：D1 蓝笔 + 黄矩形 + W2 窗口绿笔叠加",
+                w1.Strokes.Count == 2 && ColorOf(w1.Strokes[0]) == 0x1E5AFF
+                && w1.Strokes.Any(s => ColorOf(s) == 0x22A06B)
+                && w1.Shapes.Count == 1 && w1.Shapes[0].ShapeType == 2 && w1.Shapes[0].HasFill,
+                $"{w1.Strokes.Count}/{w1.Shapes.Count}");
+            Check("W1 背景为网格 pattern=2", w1.Background.HasBackground && w1.Background.Pattern == 2,
+                w1.Background.Pattern.ToString());
+            var greenOverlay = w1.Strokes.FirstOrDefault(s => ColorOf(s) == 0x22A06B);
+            Check("窗口绿笔已平移 (960,120)：首点 (1060,420)、带窗口裁剪",
+                greenOverlay is UInkStroke gs && Near(gs.Ink.Points[0].X, 1060) && Near(gs.Ink.Points[0].Y, 420)
+                && gs.Ink.ClipRect is Rect clip && Near(clip.X, 960) && Near(clip.Y, 120)
+                && Near(clip.Width, 800) && Near(clip.Height, 600)
+                && gs.Ink.Points.Count == 3,
+                greenOverlay is UInkStroke g2 && g2.Ink.Points.Count > 0
+                    ? $"{g2.Ink.Points[0].X:F0},{g2.Ink.Points[0].Y:F0} clip={g2.Ink.ClipRect}" : "no rich");
+
+            var comp1 = w1.UInkComposition;
+            Check("W1 合成表：3 Device（含 scaleFactor 1.25 与父子关系）、2 Workspace",
+                comp1 is not null && comp1.Devices.Count == 3 && comp1.Workspaces.Count == 2
+                && Near(comp1.Devices[0].ScaleFactor, 1.25, 1e-4)
+                && comp1.Devices[2].DeviceType == 1
+                && comp1.Devices[2].ParentDeviceGuid == comp1.Devices[0].Guid
+                && comp1.Workspaces.Any(w => w.ParentWorkspaceGuid == comp1.PrimaryWorkspaceGuid));
+            Check("W1 合成额外表面：D2 Secondary 红笔 + W2/D3 WindowOverlay 绿笔（局部坐标）",
+                comp1 is not null
+                && comp1.Surfaces.Any(s => s.Kind == "Secondary" && s.DeviceGuid.EndsWith("0002")
+                    && s.Strokes.Count == 1 && ColorOf(s.Strokes[0]) == 0xE5484D
+                    && s.Strokes[0] is UInkStroke rs && Near(rs.Ink.Points[0].X, 300) && Near(rs.Ink.Points[0].Y, 600))
+                && comp1.Surfaces.Any(s => s.Kind == "WindowOverlay" && s.DeviceGuid.EndsWith("0003")
+                    && s.Background is not null && s.Strokes.Count == 1 && ColorOf(s.Strokes[0]) == 0x22A06B
+                    && Near(s.X, 960) && Near(s.Y, 120) && Near(s.Width, 800) && Near(s.Height, 600)
+                    && s.Transform is { Length: 6 } tr && Near(tr[4], 960) && Near(tr[5], 120)
+                    && s.Strokes[0] is UInkStroke os && os.Ink.Points.Count == 3
+                    && Near(os.Ink.Points[0].X, 100) && Near(os.Ink.Points[2].X, 700)));
+            Check("W2 页独立为 D3 绿笔（局部坐标）",
                 pages[1].Strokes.Count == 1 && pages[1].Shapes.Count == 0
-                && ColorOf(pages[1].Strokes[0]) == 0x22A06B,
+                && ColorOf(pages[1].Strokes[0]) == 0x22A06B
+                && pages[1].Strokes[0] is UInkStroke w2s && Near(w2s.Ink.Points[0].X, 100),
                 pages[1].Strokes.Count > 0 ? ColorOf(pages[1].Strokes[0]).ToString("X6") : "none");
         }
     }
 
     private static void TestOtherFixtures(string dir)
     {
-        Line("── 其余公开样例：basic-appearance / standard-ppt / standard-media / standard-shape-object / full-hdr-advanced / full-shape-preset");
-        var (_, r1, p1) = LoadApply(dir, "basic-appearance.uink");
-        Check("basic-appearance：4 笔 + 6 Shape，矩形直角不透明、椭圆实线",
-            r1.Ok && r1.StrokeCount == 4 && r1.ShapeCount == 6
-            && p1.Count == 1 && p1[0].Shapes.Count == 6
-            && p1[0].Shapes.Where(s => s.ShapeType == 2).All(s => s.CornerRadiusX == 0 && s.CornerRadiusY == 0 && s.FillOpacity == 1),
-            $"k={r1.StrokeCount}, s={r1.ShapeCount}");
+        Line("── 完整级公开样例：基础外观 / 标准 PPT / Media / 对象层 / HDR 高级 / 预设");
 
-        var (_, r2, p2) = LoadApply(dir, "standard-ppt.uink");
-        Check("standard-ppt：5 页、5 笔 + 1 Shape", r2.Ok && r2.PageCount == 5 && r2.StrokeCount == 5 && r2.ShapeCount == 1
-            && p2.All(p => p.Strokes.Count + p.Shapes.Count > 0),
+        var (_, r1, p1) = LoadApply(dir, "basic-appearance.uink");
+        Check("basic-appearance：4 笔 + 6 Shape，背景点阵、半透明、笔尖、端帽、虚线与圆角",
+            r1.Ok && r1.StrokeCount == 4 && r1.ShapeCount == 6 && p1.Count == 1
+            && p1[0].Background.HasBackground && p1[0].Background.Pattern == 1,
+            $"k={r1.StrokeCount}, s={r1.ShapeCount}");
+        if (r1.Ok && p1.Count == 1)
+        {
+            var page = p1[0];
+            var strokes = page.Strokes.OfType<UInkStroke>().Select(s => s.Ink).ToList();
+            Check("Pen 半透明 0.5、4 点、宽 8", strokes.Count == 4 && Near(strokes[0].Opacity, 0.5)
+                && strokes[0].Points.Count == 4 && Near(strokes[0].Points[0].Width, 8), strokes.Count.ToString());
+            Check("Highlighter 矩形笔尖 aspect=0.125、Fixed、cap=2、opacity=0.4",
+                strokes.Count == 4 && strokes[1].InkType == 2 && Near(strokes[1].Opacity, 0.4)
+                && strokes[1].Nib.IsRectangle && Near(strokes[1].Nib.Aspect, 0.125, 1e-4)
+                && strokes[1].Nib.Orientation == 0 && strokes[1].Cap == 2
+                && Near(strokes[1].Points[0].Width, 24));
+            Check("Square(cap=1) 与 Butt(cap=2) 粗笔迹",
+                strokes.Count == 4 && strokes[2].Cap == 1 && strokes[3].Cap == 2);
+            var sh = page.Shapes;
+            Check("双向虚线箭头 dash=[16,8]、两端 OpenArrow",
+                sh.Count == 6 && sh[0].ShapeType == 0 && sh[0].HasDash
+                && sh[0].DashArray.SequenceEqual(new[] { 16.0, 8.0 })
+                && sh[0].StartMarker == 1 && sh[0].EndMarker == 1);
+            Check("点线 [0,18] Round 圆点", sh.Count == 6 && sh[1].HasDash
+                && sh[1].DashArray.SequenceEqual(new[] { 0.0, 18.0 }) && sh[1].LineCap == 0);
+            Check("Butt+Miter+endMarker 折线与 Square+Bevel 折线",
+                sh.Count == 6 && sh[2].ShapeType == 1 && sh[2].LineCap == 2 && sh[2].LineJoin == 1
+                && sh[2].EndMarker == 1 && !sh[2].HasDash
+                && sh[3].LineCap == 1 && sh[3].LineJoin == 2);
+            Check("圆角矩形 rx=24 ry=16、fillOpacity=0.3",
+                sh.Count == 6 && sh[4].ShapeType == 2 && Near(sh[4].CornerRadiusX, 24)
+                && Near(sh[4].CornerRadiusY, 16) && Near(sh[4].FillOpacity, 0.3));
+            Check("椭圆 strokeOpacity=0.6、dash=[24,12]、dashOffset=6",
+                sh.Count == 6 && sh[5].ShapeType == 4 && Near(sh[5].StrokeOpacity, 0.6)
+                && sh[5].DashArray.SequenceEqual(new[] { 24.0, 12.0 }) && Near(sh[5].DashOffset, 6));
+        }
+
+        var (info2, r2, p2) = LoadApply(dir, "standard-ppt.uink");
+        Check("standard-ppt：5 页、5 笔 + 1 Shape，workspaceType=2、hostId、currentPageIndex=1",
+            r2.Ok && r2.PageCount == 5 && r2.StrokeCount == 5 && r2.ShapeCount == 1
+            && info2.WorkspaceType == 2 && info2.WorkspaceHostId == "INKEYS-PPT-7B58E2A1"
+            && info2.CurrentPageIndex == 1 && info2.NormalPageCount == 4 && info2.RetainedPageCount == 1,
             $"p={r2.PageCount}, k={r2.StrokeCount}, s={r2.ShapeCount}");
+        if (p2.Count == 5)
+        {
+            Check("PPT SlideID 256/257 保留为未绑定并提示，不按页码伪附着",
+                p2[0].UInkSlideId == "256" && p2[0].UInkBinding == 0 && !p2[0].UInkSlideBound
+                && !string.IsNullOrEmpty(p2[0].UInkSlideWarning)
+                && p2[1].UInkSlideId == "257" && !p2[1].UInkSlideBound
+                && !string.IsNullOrEmpty(p2[1].UInkSlideWarning));
+            Check("binding=1 按 pageIndex+1 绑定；Retained 页 state=1；末页 pageKind=1",
+                p2[2].UInkBinding == 1 && p2[2].UInkSlideBound
+                && p2[3].UInkPageState == 1 && p2[3].UInkSlideId == "258"
+                && p2[4].UInkPageKind == 1);
+        }
 
         var (_, r3, p3) = LoadApply(dir, "standard-media.uink");
-        Check("standard-media：核心级跳过 7 个 Media，仅 1 红笔",
-            r3.Ok && r3.PageCount == 1 && r3.StrokeCount == 1 && r3.ShapeCount == 0 && r3.MediaCount == 7
-            && p3.Count == 1 && ColorOf(p3[0].Strokes[0]) == 0xE5484D,
-            $"k={r3.StrokeCount}, m={r3.MediaCount}");
+        Check("standard-media：1 笔 + 7 个 Media，viewport=(100,50,1.5) 已应用",
+            r3.Ok && r3.PageCount == 1 && r3.StrokeCount == 1 && r3.ShapeCount == 0
+            && r3.MediaCount == 7 && p3.Count == 1
+            && p3[0].MediaItems.Count == 7
+            && Near(p3[0].UInkViewportX, 100) && Near(p3[0].UInkViewportY, 50) && Near(p3[0].UInkViewportScale, 1.5),
+            $"k={r3.StrokeCount}, m={r3.MediaCount}, err={r3.Error}");
+        if (r3.Ok && p3.Count == 1)
+        {
+            var page = p3[0];
+            Check("⑤ 红笔 viewport 后 Device (75,315)→(525,315)、宽 9",
+                page.Strokes.Count == 1 && page.Strokes[0] is UInkStroke rs
+                && rs.Ink.Points.Count == 2 && Near(rs.Ink.Points[0].X, 75) && Near(rs.Ink.Points[0].Y, 315)
+                && Near(rs.Ink.Points[1].X, 525) && Near(rs.Ink.Points[1].Y, 315)
+                && Near(rs.Ink.Points[0].Width, 9));
+            var media = page.MediaItems;
+            Check("Media 顺序/contentId：0,1,2,3,5,6,7",
+                media.Select(m => m.ContentId).SequenceEqual(new[] { 0, 1, 2, 3, 5, 6, 7 }),
+                string.Join(",", media.Select(m => m.ContentId)));
+            if (media.Count == 7)
+            {
+                Check("① quadrants Contain：框 (60,75) 480×480、图像 32×16 已解码",
+                    media[0].Fit == 1 && Near(media[0].Width, 480) && Near(media[0].Height, 480)
+                    && Near(media[0].Transform[4], 60) && Near(media[0].Transform[5], 75)
+                    && media[0].Image is not null && !media[0].IsMissing
+                    && Near(media[0].NaturalWidth, 32) && Near(media[0].NaturalHeight, 16),
+                    $"img={media[0].Image is not null} status={media[0].Status}");
+                Check("② quadrants Cover：框 (630,75) 240×240", media[1].Fit == 2
+                    && Near(media[1].Width, 240) && Near(media[1].Height, 240)
+                    && Near(media[1].Transform[4], 630) && Near(media[1].Transform[5], 75));
+                Check("③ crop 左半 Fill + 旋转 90°：Transform 映射到 Canvas (930,75)-(1170,315)",
+                    media[2].Fit == 0 && media[2].Crop is { } crop
+                    && Near(crop.Width, 16) && Near(crop.Height, 16)
+                    && media[2].Transform.SequenceEqual(new[] { 0.0, 1.0, -1.0, 0.0, 1170.0, 75.0 }),
+                    string.Join(",", media[2].Transform.Select(v => v.ToString("F1"))));
+                Check("④ SVG fit=None 64×64→96×96、opacity 0.6、静态栅格化成功",
+                    media[3].Fit == 3 && Near(media[3].Width, 96) && Near(media[3].Opacity, 0.6)
+                    && media[3].Image is not null && !media[3].IsMissing && media[3].Status == "SVG",
+                    media[3].Status);
+                Check("⑥ missing.png 缺失保留占位 360×202.5 @(60,615)",
+                    media[4].IsMissing && Near(media[4].Width, 360) && Near(media[4].Height, 202.5)
+                    && Near(media[4].Transform[4], 60) && Near(media[4].Transform[5], 615));
+                Check("⑦ PDF 资源包读取实际第 2 页并渲染",
+                    media[5].IsPdf && media[5].Image is not null && !media[5].IsMissing
+                    && media[5].ActualPageCount == 2 && media[5].ActualPageIndex == 1
+                    && Near(media[5].Width, 480) && Near(media[5].Height, 270)
+                    && Near(media[5].Transform[4], 510) && Near(media[5].Transform[5], 615),
+                    $"pdfimg={media[5].Image is not null} status={media[5].Status} pages={media[5].ActualPageCount} idx={media[5].ActualPageIndex}");
+                Check("⑧ WAV 参数保留：音量 0.8、不自动播放、不循环、资源字节已加载",
+                    media[6].IsAudio && Near(media[6].Volume, 0.8, 1e-4) && !media[6].Autoplay
+                    && !media[6].Loop && media[6].ResourceBytes is { Length: > 1000 }
+                    && !media[6].IsMissing);
+            }
+        }
 
-        var (_, r4, _) = LoadApply(dir, "standard-shape-object.uink");
-        Check("standard-shape-object：1 笔 + 16 个独立 Shape", r4.Ok && r4.StrokeCount == 1 && r4.ShapeCount == 16,
-            $"k={r4.StrokeCount}, s={r4.ShapeCount}");
+        var (_, r4, p4) = LoadApply(dir, "standard-shape-object.uink");
+        Check("standard-shape-object：1 笔 + 16 Shape；箭头/长方体 2 个有效对象组；对象3 缺部件回退",
+            r4.Ok && r4.StrokeCount == 1 && r4.ShapeCount == 16 && p4.Count == 1
+            && p4[0].ObjectGroups.Count == 2
+            && p4[0].ObjectGroups[0].PartCount == 2 && p4[0].ObjectGroups[0].Parts.Count == 2
+            && p4[0].ObjectGroups[1].PartCount == 12 && p4[0].ObjectGroups[1].Parts.Count == 12
+            && p4[0].Shapes.Count(s => s.ObjectGroupId is null) == 2
+            && p4[0].UInkUndoSnapshots.Count == 4,
+            $"k={r4.StrokeCount}, s={r4.ShapeCount}, groups={p4[0].ObjectGroups.Count}, snaps={p4[0].UInkUndoSnapshots.Count}");
+        if (r4.Ok && p4.Count == 1 && p4[0].ObjectGroups.Count == 2)
+        {
+            Check("长方体 12 部件中 3 条隐藏边 dash=[12,18]",
+                p4[0].ObjectGroups[1].Parts.Count(s => s.HasDash
+                    && s.DashArray.SequenceEqual(new[] { 12.0, 18.0 })) == 3);
+        }
 
-        var (_, r5, _) = LoadApply(dir, "full-hdr-advanced.uink");
-        Check("full-hdr-advanced：4 笔 + 2 Shape（原稿与修正同时显示）", r5.Ok && r5.StrokeCount == 4 && r5.ShapeCount == 2,
-            $"k={r5.StrokeCount}, s={r5.ShapeCount}");
+        var (_, r5, p5) = LoadApply(dir, "full-hdr-advanced.uink");
+        Check("full-hdr-advanced：可见 3 笔 + 2 Shape（1 原稿被隐藏）",
+            r5.Ok && r5.StrokeCount == 3 && r5.ShapeCount == 2 && p5.Count == 1
+            && p5[0].UInkHiddenStrokes.Count == 1 && p5[0].UInkUndoSnapshots.Count == 6,
+            $"k={r5.StrokeCount}, s={r5.ShapeCount}, hidden={p5[0].UInkHiddenStrokes.Count}, snaps={p5[0].UInkUndoSnapshots.Count}");
+        if (r5.Ok && p5.Count == 1)
+        {
+            var page = p5[0];
+            var rich = page.Strokes.OfType<UInkStroke>().Select(s => s.Ink).ToList();
+            Check("① scrgb HDR 颜色保留 fallback+components [1.8,0.65,0.1]",
+                rich.Count == 3 && rich[0].Color.IsHdr && rich[0].Color.Space == "scrgb"
+                && rich[0].Color.Components.SequenceEqual(new[] { 1.8f, 0.65f, 0.1f })
+                && rich[0].Color.Fallback == Color.FromRgb(0xFF, 0xCC, 0x00),
+                $"space={rich[0].Color.Space} comps={string.Join(",", rich[0].Color.Components)}");
+            Check("② Advanced Highlighter 点级锚点成对：idx1 橙 0.6、idx3 洋红 0.3",
+                rich.Count == 3 && rich[1].InkType == 3 && Near(rich[1].Opacity, 0.5)
+                && rich[1].Nib.IsRectangle && rich[1].Points.Count == 5
+                && rich[1].Points[1].Color is not null && Near(rich[1].Points[1].Opacity ?? -1, 0.6)
+                && rich[1].Points[1].Color!.Fallback == Color.FromRgb(0xFF, 0x8A, 0x00)
+                && rich[1].Points[3].Color is not null && Near(rich[1].Points[3].Opacity ?? -1, 0.3)
+                && rich[1].Points[3].Color!.Fallback == Color.FromRgb(0xD6, 0x33, 0x84));
+            Check("③ 私有纹理 130 保留不丢、按宽度 8 绘制",
+                rich.Count == 3 && rich[2].Texture == 130 && Near(rich[2].Points[0].Width, 8));
+            Check("④ srgb 扩展描边 #3366FF 保存；⑥ Circle r120 可见",
+                page.Shapes.Count == 2
+                && page.Shapes[0].StrokeColorValue.HasExtended
+                && page.Shapes[0].StrokeColorValue.Space == "srgb"
+                && page.Shapes[0].StrokeColorValue.Components.SequenceEqual(new[] { 0.2f, 0.4f, 1f })
+                && page.Shapes[1].ShapeType == 5 && Near(page.Shapes[1].Radius, 120));
+            Check("撤回 ⑥ 后 ⑤ 重新显示：第 5 组快照 4 笔，第 6 组快照 3 笔",
+                page.UInkUndoSnapshots.Count == 6
+                && page.UInkUndoSnapshots[4].Strokes.Count == 4
+                && page.UInkUndoSnapshots[5].Strokes.Count == 3);
+        }
 
-        var (_, r6, _) = LoadApply(dir, "full-shape-preset.uink");
-        Check("full-shape-preset：16 个 Shape", r6.Ok && r6.ShapeCount == 16, $"s={r6.ShapeCount}");
+        var (_, r6, p6) = LoadApply(dir, "full-shape-preset.uink");
+        Check("full-shape-preset：16 Shape、3 个对象组（cuboid/circle/未知 preset 整体对象层）",
+            r6.Ok && r6.ShapeCount == 16 && p6.Count == 1
+            && p6[0].ObjectGroups.Count == 3
+            && p6[0].ObjectGroups[0].Preset == "cuboid" && p6[0].ObjectGroups[0].PartCount == 12
+            && p6[0].ObjectGroups[1].Preset == "circle" && p6[0].ObjectGroups[1].PartCount == 2
+            && p6[0].ObjectGroups[2].Preset == "x-example-unknown" && p6[0].ObjectGroups[2].PartCount == 2,
+            $"s={r6.ShapeCount}, groups={p6[0].ObjectGroups.Count}");
+        if (r6.Ok && p6.Count == 1 && p6[0].ObjectGroups.Count == 3)
+        {
+            var g0 = p6[0].ObjectGroups[0];
+            Check("cuboid revision=3、transform [1.5..700,620]、隐藏边 3 条 dash=[12,18]",
+                g0.Revision == 3 && g0.Transform is { Length: 6 } gt
+                && Near(gt[0], 1.5) && Near(gt[4], 700) && Near(gt[5], 620)
+                && g0.Parts.Count(s => s.HasDash && s.DashArray.SequenceEqual(new[] { 12.0, 18.0 })) == 3);
+            Check("circle aux=1 含中心辅助点；预设注册表识别 cuboid/circle、不识别私有 x-example-unknown",
+                p6[0].ObjectGroups[1].Aux == 1
+                && UInkPresetRegistry.IsKnown("cuboid") && UInkPresetRegistry.IsKnown("circle")
+                && !UInkPresetRegistry.IsKnown("x-example-unknown"));
+        }
     }
 
     private static void TestLongArrayEncoding()
@@ -653,6 +841,120 @@ internal static class UInkSelfTest
         // 完整保存必须拒绝截断数据（模拟校验失败）
         byte[] truncated = first.Take(first.Length - 3).ToArray();
         Check("截断的 UInk 无法通过完整校验", !UInkSerializer.TryValidateComplete(truncated, out _));
+    }
+
+    private static void TestFullWriteRoundTrip()
+    {
+        Line("── 完整级写入：HDR/点级锚点/扩展参数/背景/Media/隐藏原稿/对象层");
+        var page = new PageModel { PageIndex = 0, ContentWidth = 1920, ContentHeight = 1080 };
+        page.Background.HasBackground = true;
+        page.Background.Pattern = 1;
+        page.Background.Color = UInkColor.FromColor(Color.FromRgb(0xFA, 0xF7, 0xF0));
+        var hdr = UInkColor.Create(Color.FromRgb(0xFF, 0xCC, 0x00), "scrgb", new[] { 1.8f, 0.65f, 0.1f });
+        var ink = new UInkInk
+        {
+            InkType = 3,
+            Color = hdr,
+            Opacity = 0.5,
+            Texture = 130,
+            Nib = new UInkNib { Shape = 1, Aspect = 0.125, Orientation = 0 },
+            Cap = 2,
+            RenderOnlyWhenLatest = false
+        };
+        ink.Points.Add(new UInkInkPoint { X = 100, Y = 200, Width = 24 });
+        ink.Points.Add(new UInkInkPoint { X = 300, Y = 220, Width = 24,
+            Color = UInkColor.FromColor(Color.FromRgb(0xFF, 0x8A, 0x00)), Opacity = 0.6 });
+        ink.Points.Add(new UInkInkPoint { X = 500, Y = 200, Width = 12 });
+        page.Strokes.Add(new UInkStroke(ink));
+
+        var shape = new UInkShape
+        {
+            ShapeType = 2, CenterX = 400, CenterY = 500, Width = 320, Height = 180,
+            CornerRadiusX = 24, CornerRadiusY = 16,
+            HasStroke = true, StrokeColor = Color.FromRgb(0x33, 0x66, 0xFF), StrokeWidth = 6,
+            StrokeOpacity = 0.6, LineCap = 2, LineJoin = 1,
+            HasFill = true, FillColor = Color.FromRgb(0x1E, 0x5A, 0xFF), FillOpacity = 0.3
+        };
+        shape.StrokeColorValue = UInkColor.Create(Color.FromRgb(0x33, 0x66, 0xFF), "srgb", new[] { 0.2f, 0.4f, 1f });
+        shape.DashArray.AddRange(new[] { 24.0, 12.0 });
+        shape.DashOffset = 6;
+        page.Shapes.Add(shape);
+
+        var line = new UInkShape
+        {
+            ShapeType = 0, HasStroke = true, StrokeColor = Color.FromRgb(0x1E, 0x5A, 0xFF),
+            StrokeWidth = 4
+        };
+        line.Points.Add(new Point(700, 700));
+        line.Points.Add(new Point(900, 700));
+        line.DashArray.AddRange(new[] { 16.0, 8.0 });
+        line.StartMarker = 1; line.EndMarker = 1; line.LineJoin = 2;
+        line.ObjectGroupId = "eeeeeeee-0010-4000-8000-000000000001";
+        line.ObjectId = line.ObjectGroupId; line.ObjectRevision = 2; line.ObjectPreset = "arrow";
+        line.ObjectPartCount = 1; line.ObjectPartIndex = 0;
+        line.ObjectTransform = new double[] { 1, 0, 0, 1, 700, 700 };
+        line.ObjectConstruction = new Dictionary<string, object?> { ["start"] = new Dictionary<string, object?> { ["x"] = 700, ["y"] = 700 } };
+        page.Shapes.Add(line);
+
+        var media = new UInkMedia { ContentId = 99, Path = "audio/chime.wav", MimeType = "audio/wav",
+            Width = 0, Height = 0, Volume = 0.8, Autoplay = false, Loop = false };
+        page.MediaItems.Add(media);
+        var hiddenInk = new UInkInk { InkType = 1, Color = UInkColor.FromColor(Colors.DimGray), Opacity = 1 };
+        hiddenInk.Points.Add(new UInkInkPoint { X = 1000, Y = 300, Width = 5 });
+        hiddenInk.Points.Add(new UInkInkPoint { X = 1100, Y = 300, Width = 5 });
+        hiddenInk.RenderOnlyWhenLatest = true;
+        page.UInkHiddenStrokes.Add(new UInkStroke(hiddenInk));
+
+        byte[] data = UInkSerializer.Build(new[] { page }, "full-write", null, null, null,
+            UInkSerializer.Version11, 1.0, null, true);
+        bool valid = UInkSerializer.TryValidateComplete(data, out string vErr);
+        var models = new List<PageModel> { new() { PageIndex = 0, ContentWidth = 1920, ContentHeight = 1080 } };
+        var res = UInkSerializer.Apply(data, models);
+        Check("完整级写入通过完整校验并可回读", valid && res.Ok, vErr + res.Error);
+        if (valid && res.Ok && models.Count == 1)
+        {
+            var p = models[0];
+            Check("完整级回读背景/可见1笔/隐藏原稿1笔/2 Shape/1 Media",
+                p.Background.HasBackground && p.Background.Pattern == 1
+                && p.Strokes.Count == 1 && p.UInkHiddenStrokes.Count == 1
+                && p.Shapes.Count == 2 && p.MediaItems.Count == 1 && p.ObjectGroups.Count == 1
+                && !res.NeedsSaveAs,
+                $"bg={p.Background.Pattern} k={p.Strokes.Count} h={p.UInkHiddenStrokes.Count} s={p.Shapes.Count} m={p.MediaItems.Count} g={p.ObjectGroups.Count} nosave={res.NeedsSaveAs}");
+            var ri = (p.Strokes[0] as UInkStroke)?.Ink;
+            Check("完整级回读 Ink：HDR scrgb、texture130、矩形 Nib、cap2、opacity0.5、点级锚点/宽度",
+                ri is not null && ri.Color.IsHdr && ri.Color.Components.SequenceEqual(new[] { 1.8f, 0.65f, 0.1f })
+                && ri.Texture == 130 && ri.InkType == 3 && Near(ri.Opacity, 0.5)
+                && ri.Nib.IsRectangle && Near(ri.Nib.Aspect, 0.125, 1e-4) && ri.Cap == 2
+                && ripplePointsOk(ri),
+                ri is null ? "no rich" : $"space={ri.Color.Space} texture={ri.Texture} n={ri.Points.Count}");
+            var rs = p.Shapes[0];
+            Check("完整级回读 Shape：圆角/透明度/虚线偏移/线端/线接/填充与 srgb 扩展色",
+                Near(rs.CornerRadiusX, 24) && Near(rs.CornerRadiusY, 16)
+                && Near(rs.StrokeOpacity, 0.6) && Near(rs.FillOpacity, 0.3)
+                && rs.LineCap == 2 && rs.LineJoin == 1
+                && rs.DashArray.SequenceEqual(new[] { 24.0, 12.0 }) && Near(rs.DashOffset, 6)
+                && rs.StrokeColorValue.HasExtended && rs.StrokeColorValue.Space == "srgb"
+                && rs.StrokeColorValue.Components.SequenceEqual(new[] { 0.2f, 0.4f, 1f }));
+            var ls = p.Shapes[1];
+            Check("对象层写入回读：1 组 1 部件、revision2、preset arrow、OpenArrow/虚线",
+                ls.ObjectGroupId is not null && ls.ObjectRevision == 2 && ls.ObjectPreset == "arrow"
+                && ls.StartMarker == 1 && ls.EndMarker == 1 && ls.HasDash && ls.LineJoin == 2
+                && p.ObjectGroups[0].Parts.Count == 1
+                && p.ObjectGroups[0].Construction is not null);
+            Check("Media 音频写入回读：volume0.8、不自动播放不循环",
+                p.MediaItems[0].IsAudio && Near(p.MediaItems[0].Volume, 0.8, 1e-4)
+                && !p.MediaItems[0].Autoplay && !p.MediaItems[0].Loop);
+        }
+    }
+
+    private static bool ripplePointsOk(UInkInk ink)
+    {
+        if (ink.Points.Count != 3) return false;
+        if (!Near(ink.Points[0].Width, 24) || !Near(ink.Points[2].Width, 12)) return false;
+        var p1 = ink.Points[1];
+        return p1.Color is not null && Near(p1.Opacity ?? -1, 0.6)
+            && p1.Color.Fallback == Color.FromRgb(0xFF, 0x8A, 0x00)
+            && ink.Points[0].Color is null && ink.Points[2].Color is null;
     }
 
     private static Rect StrokeBounds(Stroke stroke)
