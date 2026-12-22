@@ -612,7 +612,8 @@
                             <!-- 整层等比缩放（槽位固定）：DisplayScale = 用户缩放 × 宽度适配。
                                  页面尺寸固定不重建 → 宽度变化无占位闪动 -->
                             <Grid.LayoutTransform>
-                                <ScaleTransform ScaleX="{Binding DisplayScale}" ScaleY="{Binding DisplayScale}"/>
+                                <!-- 缩放由代码后置同步写入 ScaleX/ScaleY：不再异步绑定，保证手势每帧“改缩放→量布局→补偿滚动”同帧一致 -->
+                                <ScaleTransform x:Name="PagesScaleTransform"/>
                             </Grid.LayoutTransform>
                         <ItemsControl x:Name="PagesItemsControl" ItemsSource="{Binding Pages}">
                             <ItemsControl.ItemsPanel>

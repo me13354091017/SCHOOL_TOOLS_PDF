@@ -43,8 +43,14 @@ public partial class MainWindow : Window
     // 所以双指手势改由 PreviewTouchMove 的触点几何直接驱动（任何工具下都可用），Manipulation 仅保留单指浏览平移。
     private bool _pdfRawGestureActive;
     private bool _rawGestureQueued;                 // 本帧已排队原生手势步（合并两指各自的 TouchMove，防交替更新抖动）
-    private Point _rawLastCentroid;
-    private double _rawLastSpread = 1.0;
+    // 原生手势锚点：整个连续捏合/拖动期间固定“起点手指下的内容点”，每帧用绝对比例和实时质心反算滚动偏移。
+    // 不再逐帧读取上一帧偏移做增量反馈，避免布局/滚动尚未刷新的帧被重复补偿而晃动跳转。
+    private Point _rawAnchorContent;                // 手势开始时手指质心对应的 PagesScaleRoot 未缩放内容坐标
+    private double _rawGestureStartZoom = 1.0;      // 手势开始时的 ZoomLevel（绝对倍率 = 起始倍率 × 当前开合 / 起始开合）
+    private double _rawGestureStartSpread = 1.0;    // 手势开始时的两指均半径（用于算绝对倍率）
+    private Point _rawAppliedCentroid;              // 上一次真正应用时的质心（抖动门保留未过阈值的累计位移）
+    private double _rawAppliedSpread = 1.0;         // 上一次真正应用时的开合（抖动门保留累计开合）
+    private bool _rawGestureAnchorValid;            // 锚点是否可用（布局尚未稳定等异常时为 false，下帧重捕）
     private const double PanInertiaDeceleration = 0.00096;   // 双指平移甩动惯性减速度（DIP/ms²，WPF 惯例值 10×96/1e6：约 1 DIP/ms 初速 ~1s 停下）
     private readonly Dictionary<InkCanvas, Binding> _suppressedEditingBindings = new();   // 抑制前保存的 EditingMode 绑定（恢复时接回）
     private readonly Dictionary<InkCanvas, int> _suppressedStrokeBase = new();   // 手势抑制开始时的笔画基线（恢复时删掉之后新增的）
@@ -474,6 +480,7 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MainViewModel.DisplayScale))
             {
+                SyncPdfScaleTransform();   // DisplayScale 变化同步写入 LayoutTransform，不依赖绑定调度延迟
                 _viewModel.InkTool.DisplayScale = _viewModel.DisplayScale;
                 UpdateInkCursor();   // 光标直径 = 实际粗细 × DisplayScale，缩放/缩略图面板开合时实时跟随
                 UpdateEraserShapes();   // 缩放变化时 EraserShape 页面坐标需反向补偿，保持屏幕擦除洞恒定
@@ -490,6 +497,7 @@ public partial class MainWindow : Window
             }
         };
         _viewModel.InkTool.DisplayScale = _viewModel.DisplayScale;   // 初始同步
+        SyncPdfScaleTransform();
         _inkToShape.DisplayScale = _viewModel.DisplayScale;          // 墨迹纠正初始同步
         // 墨迹纠正全局开关：单一真源 = Data\Settings.json（AppSettings.IsInkToShapeEnabled）。
         // 画板墨迹面板的开关改动经事件回流到 VM，再经 ApplyInkToShapeEnabled 推回画板（同值赋值不回环）。
@@ -1174,6 +1182,12 @@ public partial class MainWindow : Window
     /// 是否可用由 IsPdfGestureAllowed 按「工具模式 × 手指数 × 多指书写」门控。</summary>
     private void PagesControl_ManipulationStarting(object? sender, ManipulationStartingEventArgs e)
     {
+        // 原生触点手势已经接管本手势：把 WPF Manipulation 整体让位，避免两条路径抢同一组触点产生视图跳动
+        if (_pdfRawGestureActive)
+        {
+            e.Handled = true;
+            return;
+        }
         _isTouchZooming = false;
         _touchGesture = TouchGestureKind.Undecided;   // 每次手势重新判定 pan/zoom（改动A）
         _pdfPanAllowed = false;                       // 新一笔手势：未接管过平移前不得惯性
@@ -1433,8 +1447,61 @@ public partial class MainWindow : Window
         }));
     }
 
-    /// <summary>原生双指手势一步：按触点数门控，用质心位移做平移、均半径变化做缩放。
-    /// 缩放锚点直接按缩放前后内容坐标映射补偿，避免滚动偏移/居中内边距误差在连续缩放中累积导致跳页。</summary>
+    /// <summary>把 ViewModel 的 DisplayScale 同步写到整层 LayoutTransform；代码后置直写，避免绑定异步传输造成
+    /// “缩放已改但布局仍是旧倍率”的中间帧。缩放每一帧都在同一次布局里完成锚点补偿。</summary>
+    private void SyncPdfScaleTransform()
+    {
+        if (PagesScaleTransform == null)
+            return;
+        double scale = _viewModel.DisplayScale;
+        if (!double.IsFinite(scale) || scale <= 0)
+            return;
+        if (Math.Abs(PagesScaleTransform.ScaleX - scale) < 1e-9
+            && Math.Abs(PagesScaleTransform.ScaleY - scale) < 1e-9)
+            return;
+        PagesScaleTransform.ScaleX = scale;
+        PagesScaleTransform.ScaleY = scale;
+    }
+
+    /// <summary>记录原生手势新锚点：当前手指质心对应的未缩放内容坐标 + 起始缩放/开合基线。
+    /// 换指（加/抬指）后调用，保证同一份手势内以固定内容点绝对定位，而不是逐帧增量反馈。</summary>
+    private bool CaptureRawGestureAnchor(Point centroid, double spread)
+    {
+        var sv = _pdfScrollViewer;
+        var root = PagesScaleRoot;
+        if (sv == null || root == null)
+        {
+            _rawGestureAnchorValid = false;
+            return false;
+        }
+        try
+        {
+            sv.UpdateLayout();   // 取锚点前先让缩放/滚动/布局全部落定
+            var inverse = root.TransformToVisual(sv).Inverse;
+            if (inverse == null)
+            {
+                _rawGestureAnchorValid = false;
+                return false;
+            }
+            _rawAnchorContent = inverse.Transform(centroid);
+            _rawGestureStartZoom = _viewModel.ZoomLevel;
+            _rawGestureStartSpread = Math.Max(1.0, spread);
+            _rawAppliedCentroid = centroid;
+            _rawAppliedSpread = _rawGestureStartSpread;
+            _rawGestureAnchorValid = true;
+            return true;
+        }
+        catch
+        {
+            _rawGestureAnchorValid = false;
+            return false;
+        }
+    }
+
+    /// <summary>原生双指手势一步：以手势起点手指下的“固定内容锚点”做绝对定位。
+    /// 每帧绝对倍率 = 起始倍率 × 当前开合 / 起始开合，再让固定内容点跟随实时质心；
+    /// 不再逐帧读取视觉变换做增量反馈，避免布局未刷新时重复补偿造成缩放晃动和页面跳转。
+    /// 亚像素质心位移与 &lt;0.4% 开合不立刻应用，但保留累计量（相对上次实际应用基线），不会丢位移或来回抖。</summary>
     private void PdfRawGestureStep()
     {
         if (!_pdfRawGestureActive)
@@ -1450,49 +1517,103 @@ public partial class MainWindow : Window
         if (!TryGetTouchCentroidSpread(out var centroid, out var spread))
             return;
 
-        if (_pdfTouchSetChanged)
+        if (_pdfTouchSetChanged || !_rawGestureAnchorValid || _rawGestureStartZoom <= 0)
         {
-            // 换指帧：只重设基线，不应用位移（否则质心突变会把视图甩出去）
+            // 换指帧：重置基准锚点（不应用旧质心差），防质心突变把视图甩出去
             _pdfTouchSetChanged = false;
-            _rawLastCentroid = centroid;
-            _rawLastSpread = spread;
+            if (!CaptureRawGestureAnchor(centroid, spread))
+            {
+                // 没有 ScrollViewer（或布局变换暂不可逆）：退化为只改缩放不动滚动
+                if (spread > 1.0 && _rawAppliedSpread > 1.0)
+                {
+                    double delta = spread / _rawAppliedSpread;
+                    if (Math.Abs(delta - 1.0) > 0.004 && _viewModel.ZoomBy(delta))
+                        _isTouchZooming = true;
+                }
+                _rawAppliedCentroid = centroid;
+                _rawAppliedSpread = Math.Max(1.0, spread);
+            }
             return;
         }
 
-        double dx = centroid.X - _rawLastCentroid.X;
-        double dy = centroid.Y - _rawLastCentroid.Y;
-        // 亚像素噪声门：手指抖动 ±0.15 像素以内的质心变化不滚动，避免书写模式手势时页面高频颤动
-        if (Math.Abs(dx) < 0.15) dx = 0;
-        if (Math.Abs(dy) < 0.15) dy = 0;
+        // 质心抖动门：单轴 <0.15 DIP 先不应用（保留相对上次应用的累计位移，跨帧累积后一次补齐）
+        double appliedX = _rawAppliedCentroid.X;
+        double appliedY = _rawAppliedCentroid.Y;
+        if (Math.Abs(centroid.X - appliedX) >= 0.15)
+            appliedX = centroid.X;
+        if (Math.Abs(centroid.Y - appliedY) >= 0.15)
+            appliedY = centroid.Y;
 
-        double zoomFactor = 1.0;
-        if (_rawLastSpread > 1.0)
+        // 开合抖动门：<0.4% 不立刻缩放，但基线不动，开合累计后按从手势起点算出的绝对倍率一次补齐
+        double appliedSpread = _rawAppliedSpread;
+        if (_rawGestureStartSpread > 1.0 && _pdfTouchPoints.Count >= 2)
         {
-            double factor = spread / _rawLastSpread;
-            // 抖动门：两指轻微开合（<0.4%）不缩放；只有越过门槛才更新基线，
-            // 避免之前每帧都重置基线导致在门槛附近来回微缩放抖动。
-            if (Math.Abs(factor - 1.0) > 0.004)
-            {
-                zoomFactor = factor;
-                _rawLastSpread = spread;
-                _isTouchZooming = true;
-            }
+            if (Math.Abs(spread / Math.Max(0.001, _rawAppliedSpread) - 1.0) > 0.004)
+                appliedSpread = spread;
         }
         else
         {
-            _rawLastSpread = spread;
+            appliedSpread = spread;
         }
 
-        if (zoomFactor == 1.0 && dx == 0 && dy == 0)
+        var appliedCentroid = new Point(appliedX, appliedY);
+        double targetZoom = Math.Clamp(
+            _rawGestureStartZoom * (appliedSpread / Math.Max(1.001, _rawGestureStartSpread)), 0.05, 5.0);
+        bool zoomChanged = Math.Abs(targetZoom - _viewModel.ZoomLevel) > 1e-9;
+        bool moved = Math.Abs(appliedX - _rawAppliedCentroid.X) > 1e-9
+            || Math.Abs(appliedY - _rawAppliedCentroid.Y) > 1e-9;
+        if (!zoomChanged && !moved)
+            return;
+
+        var sv = _pdfScrollViewer;
+        var root = PagesScaleRoot;
+        if (sv == null || root == null)
         {
-            _rawLastCentroid = centroid;
+            if (zoomChanged)
+            {
+                _viewModel.ZoomLevel = targetZoom;
+                SyncPdfScaleTransform();
+                _isTouchZooming = true;
+            }
+            _rawAppliedCentroid = appliedCentroid;
+            _rawAppliedSpread = appliedSpread;
             return;
         }
 
-        var anchorOld = _rawLastCentroid;
-        var anchorNew = new Point(anchorOld.X + dx, anchorOld.Y + dy);
-        _rawLastCentroid = centroid;
-        ApplyPdfViewportGesture(anchorOld, anchorNew, zoomFactor);
+        if (zoomChanged)
+        {
+            _viewModel.ZoomLevel = targetZoom;
+            SyncPdfScaleTransform();   // 必须在 UpdateLayout 之前把新倍率写进 LayoutTransform
+            _isTouchZooming = true;
+            sv.UpdateLayout();
+        }
+
+        try
+        {
+            // 缩放后：固定内容锚点当前在视口里的位置 q；要让它落在实时质心，偏移需加 (q - 质心)
+            var targetViewport = root.TransformToVisual(sv).Transform(_rawAnchorContent);
+            double curX = sv.HorizontalOffset;
+            double curY = sv.VerticalOffset;
+            double newX = curX + targetViewport.X - appliedX;
+            double newY = curY + targetViewport.Y - appliedY;
+            if (double.IsFinite(newX) && double.IsFinite(newY))
+            {
+                sv.ScrollToHorizontalOffset(Math.Clamp(newX, 0, Math.Max(0, sv.ScrollableWidth)));
+                sv.ScrollToVerticalOffset(Math.Clamp(newY, 0, Math.Max(0, sv.ScrollableHeight)));
+                // 立即 Arrange 滚动后的内容：同一输入帧内可能连续多次 TouchMove，
+                // 下一次读取 Offset/TransformToVisual 必须与当前滚动一致，否则会重复补偿而晃动。
+                sv.UpdateLayout();
+            }
+            _rawAppliedCentroid = appliedCentroid;
+            _rawAppliedSpread = appliedSpread;
+        }
+        catch
+        {
+            // 变换异常：下帧重新捕获锚点，避免在坏基准上继续累积
+            _rawGestureAnchorValid = false;
+            _rawAppliedCentroid = appliedCentroid;
+            _rawAppliedSpread = appliedSpread;
+        }
     }
 
     /// <summary>PDF 视口手势变换（平移 + 以锚点为中心的缩放）：
@@ -1525,6 +1646,7 @@ public partial class MainWindow : Window
             {
                 sv.ScrollToHorizontalOffset(sv.HorizontalOffset - pdx);
                 sv.ScrollToVerticalOffset(sv.VerticalOffset - pdy);
+                sv.UpdateLayout();   // 连续滚轮/手势帧之间保持 Offset 与视觉变换一致
             }
             return false;
         }
@@ -1554,6 +1676,7 @@ public partial class MainWindow : Window
         double ratio = changed ? _viewModel.ZoomLevel / oldZoom : 1.0;
         if (changed)
         {
+            SyncPdfScaleTransform();   // 先同步写 LayoutTransform，再布局取真实位置
             _isTouchZooming = true;
             sv.UpdateLayout();
         }
@@ -1568,6 +1691,7 @@ public partial class MainWindow : Window
                 double curY = sv.VerticalOffset;
                 sv.ScrollToHorizontalOffset(curX + nowViewport.X - anchorNew.X);
                 sv.ScrollToVerticalOffset(curY + nowViewport.Y - anchorNew.Y);
+                sv.UpdateLayout();   // 立即 Arrange，防连续事件在旧视觉位置上重复补偿
                 return true;
             }
             catch
@@ -1579,6 +1703,8 @@ public partial class MainWindow : Window
         // 兜底/平移：用比例公式；注意锚点可不同（缩放与平移同一帧发生时）
         sv.ScrollToHorizontalOffset((oldOffsetX + anchorOld.X) * ratio - anchorNew.X);
         sv.ScrollToVerticalOffset((oldOffsetY + anchorOld.Y) * ratio - anchorNew.Y);
+        if (changed)
+            sv.UpdateLayout();
         return changed;
     }
 
@@ -1607,8 +1733,10 @@ public partial class MainWindow : Window
         if (!TryGetTouchCentroidSpread(out var centroid, out var spread))
             return;
         _pdfRawGestureActive = true;
-        _rawLastCentroid = centroid;
-        _rawLastSpread = spread;
+        _rawGestureAnchorValid = false;          // 下一步按当前质心捕获固定内容锚点
+        _rawGestureStartZoom = _viewModel.ZoomLevel;
+        _rawGestureStartSpread = Math.Max(1.0, spread);
+        _rawAppliedSpread = _rawGestureStartSpread;
         _touchGesture = TouchGestureKind.Zoom;   // 原生路径自己算倍率：WPF 惯性不再参与
         _isTouchZooming = false;
         SuppressInkForPdfGesture();              // 与 WPF 路径同一套停墨（浏览模式无墨迹可停，直接空转）
@@ -1620,7 +1748,9 @@ public partial class MainWindow : Window
         if (!_pdfRawGestureActive)
             return;
         _pdfRawGestureActive = false;
-        _rawLastSpread = 1.0;
+        _rawGestureAnchorValid = false;
+        _rawGestureStartSpread = 1.0;
+        _rawAppliedSpread = 1.0;
         _isTouchZooming = false;
         ConsoleLog.Write("PDF手势", "原生手势结束");
     }
