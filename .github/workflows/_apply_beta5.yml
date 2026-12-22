@@ -1,0 +1,27 @@
+name: Apply beta5 fixes
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply patch and commit
+        run: |
+          curl -L -o /tmp/fix.zip 'https://aka.doubaocdn.com/s/0YhO8l6oMK'
+          unzip -o /tmp/fix.zip -d .
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git add SCHOOL_PDF/Board/BoardView.xaml SCHOOL_PDF/Board/BoardView.xaml.cs SCHOOL_PDF/Board/MainWindow_cs/MW_BoardCore.cs SCHOOL_PDF/Board/MainWindow_cs/MW_BoardFloatBar.cs SCHOOL_PDF/Board/MainWindow_cs/MW_BoardFileOps.cs SCHOOL_PDF/MainWindow.xaml.cs SCHOOL_PDF/Services/TimePressureInk.cs .github/release-notes-1.2.2-beta.5.md
+          git rm .github/workflows/_apply_beta5.yml
+          git commit -m 'fix(board): 修复板中板橡皮大小不一致并优化窗口化书写性能'
+          git push origin HEAD:main
