@@ -154,7 +154,7 @@ namespace SchoolPdf.Board
         private void inkCanvas_EditingModeChanged(object sender, RoutedEventArgs e)
         {
             // 停顿强制识别提交在绘笔画时会瞬时切模式：内部切换不触发本处理器的副作用
-            if (_pauseCommitSwitchingMode || _multiTouchModeGuard || _reapplyingEraserShape) return;
+            if (_pauseCommitSwitchingMode || _multiTouchModeGuard) return;
             // 多触摸画笔模式：固定 None，让时间笔锋叠加层成为唯一收墨管线。
             // 否则每根手指 TouchDown 切模式都会让 InkCanvas 释放笔捕获 → LostStylusCapture 误杀活会话，
             // 湿墨丢失后退回等宽 StrokeVisual 预览（"落笔即最终粗细"、"只有一根有笔锋"、偶发丢一根）。
@@ -435,8 +435,6 @@ namespace SchoolPdf.Board
                 }
             }
 
-            // 面积擦在途期间如果改了橡皮尺寸，等抬手捕获释放后再重进 EraseByPoint 刷新缓存形状
-            FlushPendingPointEraserShape();
         }
 
         // ICA L1286-1293：触摸抬手 → 走鼠标抬手收尾（触摸擦除的提交入口）；全部手指抬起后复位形状等待标志
@@ -468,7 +466,6 @@ namespace SchoolPdf.Board
                     // 守卫吞掉了 EditingModeChanged 的副作用，这里补跑一次光标/武装刷新
                     inkCanvas_EditingModeChanged(inkCanvas, null);
                 }
-                FlushPendingPointEraserShape();   // 面积擦触摸抬手后补做挂起的形状重进
                 // 抬笔事件丢失兜底：所有触点已抬起，仍有未收笔会话则按最后一点补收笔（防僵尸笔/丢笔）
                 inkCanvas.Dispatcher.BeginInvoke(
                     System.Windows.Threading.DispatcherPriority.Background,

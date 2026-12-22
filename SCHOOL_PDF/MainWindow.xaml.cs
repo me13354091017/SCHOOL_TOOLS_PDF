@@ -828,6 +828,14 @@ public partial class MainWindow : Window
     {
         Panel.SetZIndex(InkBar, windowed ? 90 : 10);
         InkBar.Visibility = Visibility.Visible;
+        // 窗口化画板书写期间，下方 PDF 区域保持不变：缓存为单张位图，避免每帧墨迹更新重新合成 PDF 大图层。
+        if (PagesScrollViewer != null)
+        {
+            if (windowed)
+                PagesScrollViewer.CacheMode = new BitmapCache(1.0) { SnapsToDevicePixels = true };
+            else
+                PagesScrollViewer.CacheMode = null;
+        }
         if (!windowed)
             return;
         Board.ApplyFloatBarPen(_viewModel.InkTool.DrawingAttributes, _viewModel.InkTool.DisplayScale, true);

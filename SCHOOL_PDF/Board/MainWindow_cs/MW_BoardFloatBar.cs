@@ -285,9 +285,10 @@ namespace SchoolPdf.Board
         /// 抬笔笔画进入静态层后才显示。</summary>
         private void SetBoardWindowShadow(bool on)
         {
-            if (GridBackgroundCover == null)
-                return;
-            GridBackgroundCover.Effect = on ? _windowShadow : null;
+            if (GridBackgroundCover != null)
+                GridBackgroundCover.Effect = null;
+            if (BoardWindowShadowLayer != null)
+                BoardWindowShadowLayer.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
 
         // ────────── 窗口化：希沃式精简底栏 + 底部拖动条 ──────────

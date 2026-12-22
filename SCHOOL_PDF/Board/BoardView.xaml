@@ -29,6 +29,16 @@
         x:Name="Main_Grid"
         Background="#01FFFFFF"
         PreviewMouseDown="Main_Grid_ShapePanelOutsideDown">
+        <!-- 窗口化浮窗阴影：多层低透明度直角描边模拟投影，替代 DropShadowEffect（避免大尺寸模糊特效每帧离屏合成拖慢书写） -->
+        <Grid
+            x:Name="BoardWindowShadowLayer"
+            Panel.ZIndex="-1"
+            IsHitTestVisible="False"
+            Visibility="Collapsed">
+            <Border Background="#0C000000" CornerRadius="6" Margin="-14,-6,-14,14" />
+            <Border Background="#13000000" CornerRadius="4" Margin="-9,-3,-9,16" />
+            <Border Background="#22000000" CornerRadius="2" Margin="-5,-1,-5,18" />
+        </Grid>
         <Grid Name="GridBackgroundCoverHolder">
             <Grid
                 Name="GridBackgroundCover"

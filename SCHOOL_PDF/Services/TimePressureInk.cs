@@ -227,6 +227,11 @@ public sealed class TimePressureController
         public bool Frozen;             // 停止收点（保留已采样本）：双指手势保留墨迹时由宿主置位
         public bool Translucent;   // 半透明笔（荧光笔）：不做分批提交，避免接缝处重复绘制导致 alpha 叠加圆点
         public long Token;   // 会话令牌：延迟清理只在令牌仍匹配时生效，防误杀同设备的下一笔
+        // 帧渲染去重：笔停住/点龄全部长满后停止无意义重绘（每帧仍重算会占满 UI 线程，窗口化时尤其明显）
+        public int LastRenderedSampleCount = -1;
+        public int LastRenderedBoundary = -1;
+        public double LastRenderedGrowMs = -1;
+        public bool LastRenderSettled;
     }
 
     public TimePressureController(InkCanvas canvas) => _canvas = canvas;
@@ -784,13 +789,22 @@ public sealed class TimePressureController
         TimePressureOverlay.SessionLayer? layer;
         bool translucent;
         double growMs = GrowMs;
+        int totalSamples;
         lock (_sync)
         {
             if (!_sessions.TryGetValue(deviceId, out var session) || !session.InProgress)
                 return;
+            totalSamples = session.Samples.Count;
+            // 没有新采样、已提交边界/长满时间未变，且生长段已经稳定（全部点长满或非时间笔锋）：
+            // 画面与上一帧完全一致，跳过本帧重绘（握笔停顿/悬浮时避免持续 60fps 重算湿墨）。
+            if (!useUpTime && session.UpElapsedMs <= 0 && session.LastRenderSettled
+                && session.LastRenderedSampleCount == totalSamples
+                && session.LastRenderedBoundary == session.CommittedBoundary
+                && Math.Abs(session.LastRenderedGrowMs - growMs) < 0.001)
+                return;
             // 有限窗口快照：只取「已提交边界 - 重叠点」之后的未提交段——已提交段永不重算，
             // 锁内拷贝与随后的成熟扫描均为 O(窗口)（≈ CommitBatchPoints + 当帧新增），
-            // 不再随整笔采样变长（持锁时间短 → 笔线程 AppendSamples 不再被 UI 线程长时间阻塞）。
+            // 不再随整笔采样变长（锁内拷贝短 → 笔线程 AppendSamples 不再被 UI 线程长时间阻塞）。
             snapFrom = Math.Max(0, session.CommittedBoundary - CommitOverlap);
             snapshot = session.Samples.GetRange(snapFrom, session.Samples.Count - snapFrom);
             localBoundary = session.CommittedBoundary - snapFrom;
@@ -840,6 +854,18 @@ public sealed class TimePressureController
             using var dc = _overlay.OpenGrowing(layer);
             DrawStroke(dc, snapshot, growingFrom, count - 1, now, capOnly: false, snapFrom, growMs);
         }
+
+        lock (_sync)
+        {
+            if (_sessions.TryGetValue(deviceId, out var current) && current.InProgress)
+            {
+                current.LastRenderedSampleCount = totalSamples;
+                current.LastRenderedBoundary = current.CommittedBoundary;
+                current.LastRenderedGrowMs = growMs;
+                current.LastRenderSettled = !_collectArmed
+                    || (current.Samples.Count > 0 && now - current.Samples[^1].T >= growMs);
+            }
+        }
     }
 
     /// <summary>绘制一段湿墨。globalOffset = snapshot 首元素在整笔采样中的全局下标。</summary>
@@ -851,7 +877,7 @@ public sealed class TimePressureController
         // 非时间笔锋（屏蔽模式/副设备自绘）：湿墨从落笔起即等宽封顶，无生长动画（生长是时间笔锋专属）
         bool instant = !_collectArmed;
         double tip = TipPressure();
-        var points = new StylusPointCollection();
+        var points = new StylusPointCollection(to - from + 1);
         for (int i = from; i <= to; i++)
         {
             var sample = snapshot[i];
@@ -1045,10 +1071,38 @@ public sealed class TimePressureController
     /// 并强制 FitToCurve=false——WPF 的 FitToCurve 拟合依赖段首切线，分段拟合会得到互不重合的曲线
     /// （重叠区出现"平滑+原始"双线）；折线几何逐段确定，重叠区完全重合，且追加新点不改变已画部分。
     /// 平滑（用户「墨迹平滑」设置）由干墨在松手后呈现。</summary>
+    private DrawingAttributes? _wetAttributesCache;
+    private Color _wetColor;
+    private double _wetWidth = -1, _wetHeight = -1;
+    private bool _wetHighlighter, _wetIgnorePressure;
+    private StylusTip _wetTip;
+    private Matrix _wetTipTransform;
+
+    /// <summary>湿墨绘制属性缓存：同一帧内多段/多帧复用同一克隆，颜色/粗细/笔尖任一变化才重建，
+    /// 避免每帧 Clone 触发属性变更通知与额外分配。</summary>
     private DrawingAttributes WetAttributes()
     {
-        var wet = _canvas.DefaultDrawingAttributes.Clone();
-        wet.FitToCurve = false;
-        return wet;
+        var src = _canvas.DefaultDrawingAttributes;
+        if (_wetAttributesCache == null
+            || _wetColor != src.Color
+            || Math.Abs(_wetWidth - src.Width) > 0.001
+            || Math.Abs(_wetHeight - src.Height) > 0.001
+            || _wetHighlighter != src.IsHighlighter
+            || _wetIgnorePressure != src.IgnorePressure
+            || _wetTip != src.StylusTip
+            || !_wetTipTransform.Equals(src.StylusTipTransform))
+        {
+            var wet = src.Clone();
+            wet.FitToCurve = false;
+            _wetAttributesCache = wet;
+            _wetColor = src.Color;
+            _wetWidth = src.Width;
+            _wetHeight = src.Height;
+            _wetHighlighter = src.IsHighlighter;
+            _wetIgnorePressure = src.IgnorePressure;
+            _wetTip = src.StylusTip;
+            _wetTipTransform = src.StylusTipTransform;
+        }
+        return _wetAttributesCache;
     }
 }

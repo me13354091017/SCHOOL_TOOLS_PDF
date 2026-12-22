@@ -90,7 +90,12 @@ namespace SchoolPdf.Board
             BoardClearInkThumb.RenderTransform = _boardClearInkTransform;
             // 橡皮菜单页签/粗细回填统一在 Loaded 的 RestoreMenuControlsFromSettings 中完成（画板自有记忆，与 PDF 独立）
             // 图形面板提示文字与选中高亮随主题刷新；Loaded 先按当前主题设一次初值
-            Loaded += (_, _) => ApplyShapeHintColor();
+            Loaded += (_, _) =>
+            {
+                ApplyShapeHintColor();
+                HookWindowDpiChanged();
+                RefreshCursorDpi();
+            };
             ThemeService.ThemeChanged += () =>
             {
                 ApplyShapeHintColor();
@@ -462,15 +467,55 @@ namespace SchoolPdf.Board
         /// <summary>按当前开关与编辑模式重放光标（设置变更即时生效）。</summary>
         public void ApplyPenCursor() => ApplyInkCursor();
 
-        private InkCircleCursor? _eraserCursor;        // 黑板擦光标缓存（尺寸没变则复用）
+        private InkCircleCursor? _eraserCursor;        // 黑板擦光标缓存（尺寸/DPI没变则复用）
         private double _eraserCursorWidth = -1;
+        private double _eraserCursorDpi = -1;
         private double _palmEraseWidth;                // 手掌擦除洞宽（屏幕 DIP，0 = 未在手掌擦除；光标与洞等大）
 
-        private InkCircleCursor? _penTipCursor;        // 笔尖光标缓存（宽/高/矩形/旋转/颜色变化才重建）
+        private InkCircleCursor? _penTipCursor;        // 笔尖光标缓存（宽/高/矩形/旋转/颜色/DPI变化才重建）
         private double _penTipWidth = -1, _penTipHeight = -1;
         private bool _penTipIsRect;
         private double _penTipRotateDeg;
         private Color _penTipColor;
+        private double _penTipDpi = -1;
+        private bool _windowDpiHooked;
+
+        /// <summary>光标位图必须按真实屏幕缩放生成：高 DPI 下若仍用 96DPI 位图，光标会比实际笔迹/擦除范围小一圈。</summary>
+        private double GetCursorDpiScale()
+        {
+            try
+            {
+                double scale = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 0;
+                if (scale <= 0.01)
+                    scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+                return scale > 0.01 ? scale : 1.0;
+            }
+            catch
+            {
+                return 1.0;
+            }
+        }
+
+        private void HookWindowDpiChanged()
+        {
+            var window = Window.GetWindow(this);
+            if (window == null || _windowDpiHooked)
+                return;
+            _windowDpiHooked = true;
+            window.DpiChanged += (_, _) => RefreshCursorDpi();
+        }
+
+        /// <summary>窗口加载/跨显示器 DPI 变化时强制重建光标位图，保持光标尺寸与实际笔迹/擦除范围一致。</summary>
+        private void RefreshCursorDpi()
+        {
+            double dpi = GetCursorDpiScale();
+            if (Math.Abs(_eraserCursorDpi - dpi) > 0.001)
+                _eraserCursorDpi = -1;
+            if (Math.Abs(_penTipDpi - dpi) > 0.001)
+                _penTipDpi = -1;
+            ApplyEraserCursor();
+            ApplyInkCursor();
+        }
 
         /// <summary>笔模式判定：非强制橡皮、非形状手绘、非手掌擦除，且编辑模式为书写（Ink）或自绘（None）。</summary>
         private bool IsPenCursorMode =>
@@ -524,11 +569,12 @@ namespace SchoolPdf.Board
                 w *= ViewModels.InkToolViewModel.BrushTipSquash;   // 斜椭圆：与笔尖变换同序（先压扁后旋转）
             var color = da.Color;
 
-            // >0.01 才重建（挡浮点噪声），形状/旋转/颜色/尺寸任一变化即重建
+            // >0.01 才重建（挡浮点噪声），形状/旋转/颜色/尺寸/DPI任一变化即重建
+            double dpi = GetCursorDpiScale();
             if (_penTipCursor == null || Math.Abs(_penTipWidth - w) > 0.01 || Math.Abs(_penTipHeight - h) > 0.01
-                || _penTipIsRect != isRect || _penTipRotateDeg != rotateDeg || _penTipColor != color)
+                || _penTipIsRect != isRect || _penTipRotateDeg != rotateDeg || _penTipColor != color
+                || Math.Abs(_penTipDpi - dpi) > 0.001)
             {
-                double dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
                 var created = InkCircleCursor.CreatePenTip(w, h, dpi, color, isRect, rotateDeg);
                 if (created != null)
                 {
@@ -539,6 +585,7 @@ namespace SchoolPdf.Board
                     _penTipIsRect = isRect;
                     _penTipRotateDeg = rotateDeg;
                     _penTipColor = color;
+                    _penTipDpi = dpi;
                     old?.Dispose();
                 }
             }
@@ -589,16 +636,18 @@ namespace SchoolPdf.Board
         public void ApplyEraserCursor()
         {
             double width = CurrentEraserWidth;
-            // 直径变化 ≥1 DIP 才重建（亚像素差异不可见，避免每次落掌重建位图）
-            if (_eraserCursor == null || Math.Abs(_eraserCursorWidth - width) >= 1.0)
+            double dpi = GetCursorDpiScale();
+            // 直径变化 ≥1 DIP 或 DPI 变化才重建（避免每次落掌重建位图，同时保证高 DPI 光标不缩水）
+            if (_eraserCursor == null || Math.Abs(_eraserCursorWidth - width) >= 1.0
+                || Math.Abs(_eraserCursorDpi - dpi) > 0.001)
             {
-                double dpi = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
                 var created = InkCircleCursor.CreateEraserBoard(width, dpi);
                 if (created != null)
                 {
                     var old = _eraserCursor;
                     _eraserCursor = created;   // 先赋新再释放旧：避免销毁仍被画布引用的光标句柄
                     _eraserCursorWidth = width;
+                    _eraserCursorDpi = dpi;
                     old?.Dispose();
                 }
             }
@@ -608,13 +657,10 @@ namespace SchoolPdf.Board
         }
 
         /// <summary>橡皮粗细变化时按 EraserDiameter 重建面积擦 EraserShape（光标由 ApplyEraserCursor 同步；
-        /// 仅面积擦激活时应用，墨迹擦保持 5×5，与 EraserIcon_Click / ApplyBoardEraserMode 同款 38:56 黑板擦矩形）。</summary>
-        private bool _reapplyingEraserShape;
-        private bool _pointEraserShapePending;
-
+        /// WPF 在每次 StylusInputBegin 时直接读取 InkCanvas.EraserShape 创建命中测试器，无需切换 EditMode 刷新缓存）。</summary>
         public void ApplyEraserShape()
         {
-            if (forcePointEraser && inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint)
+            if (forcePointEraser)
                 SetPointEraserShape(CurrentEraserWidth);
         }
 
@@ -623,79 +669,15 @@ namespace SchoolPdf.Board
                && Math.Abs(current.Width - width) < 0.01
                && Math.Abs(current.Height - height) < 0.01;
 
-        /// <summary>是否有正在进行的鼠标/触摸/手写笔手势（用于避免在擦除途中切 EditingMode）。</summary>
-        private bool IsEraserPointerActive()
-        {
-            if (isMouseDown || dec.Count > 0)
-                return true;
-            try
-            {
-                return inkCanvas.IsMouseCaptured || inkCanvas.IsStylusCaptured;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        /// <summary>设置面积擦矩形：只有尺寸变化时才重进 EraseByPoint 刷新 WPF 在进入编辑模式时缓存的擦除形状。
-        /// 落指时 Main_Grid_TouchDown 会重复调用本方法，若每次都在触点按下途中 None→EraseByPoint，
-        /// 会打断 InkCanvas 正在进行的橡皮手势，表现为只能擦点击瞬间、拖动无法持续擦除（单指模式甚至完全擦不动）。
-        /// 手势进行中只更新 EraserShape，待抬笔后再补一次模式重进。</summary>
+        /// <summary>设置面积擦矩形（宽 = 光标宽，高 = 宽×56/38，与黑板擦光标外缘严格相同）。
+        /// 只更新 EraserShape 属性，不切 EditingMode：WPF 在每笔落笔时读取该形状创建擦除命中测试器，
+        /// 切模式反而会打断擦除手势，也是此前窗口化橡皮只能擦一下的根因。</summary>
         private void SetPointEraserShape(double width)
         {
             double height = InkCircleCursor.EraserBoardHeight(width);
-            if (inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint
-                && !_reapplyingEraserShape
-                && !_pointEraserShapePending
-                && IsPointEraserShape(width, height))
+            if (IsPointEraserShape(width, height))
                 return;
-
-            var shape = new RectangleStylusShape(width, height);
-            if (inkCanvas.EditingMode != InkCanvasEditingMode.EraseByPoint || _reapplyingEraserShape)
-            {
-                inkCanvas.EraserShape = shape;
-                _pointEraserShapePending = false;
-                return;
-            }
-
-            // 先写入新形状；在途手势不切模式，标记为挂起，抬笔后 Flush 时再重进模式。
-            inkCanvas.EraserShape = shape;
-            if (IsEraserPointerActive())
-            {
-                _pointEraserShapePending = true;
-                return;
-            }
-
-            _pointEraserShapePending = false;
-            _reapplyingEraserShape = true;
-            try
-            {
-                inkCanvas.EditingMode = InkCanvasEditingMode.None;
-                inkCanvas.EraserShape = shape;
-                inkCanvas.EditingMode = InkCanvasEditingMode.EraseByPoint;
-            }
-            finally
-            {
-                _reapplyingEraserShape = false;
-            }
-            ApplyInkCursor();
-        }
-
-        /// <summary>抬笔后补做挂起的橡皮形状重进（放到输入事件结束后的 Background，等捕获释放）。</summary>
-        private void FlushPendingPointEraserShape()
-        {
-            if (!_pointEraserShapePending)
-                return;
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-            {
-                if (!_pointEraserShapePending || IsEraserPointerActive())
-                    return;
-                if (forceEraser && forcePointEraser && inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint)
-                    SetPointEraserShape(CurrentEraserWidth);
-                else
-                    _pointEraserShapePending = false;
-            }));
+            inkCanvas.EraserShape = new RectangleStylusShape(width, height);
         }
 
         /// <summary>切到橡皮前清掉选择态（选择遮罩会拦截后续擦除输入），并恢复画布手势使能。</summary>

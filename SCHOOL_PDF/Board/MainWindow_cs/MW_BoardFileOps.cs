@@ -30,7 +30,6 @@ namespace SchoolPdf.Board
 
         private VerticalAlignment _savedCenterAlign;
         private Thickness _savedCenterMargin;
-        private System.Windows.Media.Effects.DropShadowEffect? _windowShadow;
 
         /// <summary>退出/收起画板时还原铺满状态，下次进入不会残留浮窗尺寸。</summary>
         internal void ResetBoardWindowMode()
@@ -333,8 +332,7 @@ namespace SchoolPdf.Board
                 BoardMiniTitle.Visibility = Visibility.Collapsed;
             }
 
-            // 注：不要在落笔/抬笔时切换 Effect——阴影已改挂不含墨迹的 GridBackgroundCover
-            // （见 SetBoardWindowShadow），对 InkCanvas 实时渲染层无影响，也无需每笔摘挂。
+            // 注：窗口化阴影使用独立轻量图层（BoardWindowShadowLayer），不再使用大尺寸 DropShadowEffect。
 
             MiniToolBarModeChanged?.Invoke(on);
         }
@@ -366,14 +364,6 @@ namespace SchoolPdf.Board
                     GridBackgroundCover.Opacity = 1;
                     GridBackgroundCover.Visibility = Visibility.Visible;
                 }
-                _windowShadow = new System.Windows.Media.Effects.DropShadowEffect
-                {
-                    BlurRadius = 28,
-                    ShadowDepth = 6,
-                    Direction = 270,
-                    Opacity = 0.45,
-                    Color = System.Windows.Media.Colors.Black
-                };
                 _boardWindowed = true;
                 ApplyMiniToolBarMode(true);
                 SetBoardWindowShadow(true);
