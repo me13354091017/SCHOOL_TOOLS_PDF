@@ -1,0 +1,32 @@
+name: Apply eraser fix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/_apply_eraser_fix.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and apply changed files
+        run: |
+          set -e
+          curl -L --fail --retry 3 -o fix.zip 'https://aka.doubaocdn.com/s/KzayWZfVm9'
+          unzip -o fix.zip -d .
+      - name: Commit and push
+        run: |
+          set -e
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git add SCHOOL_PDF/Board/BoardView.xaml.cs SCHOOL_PDF/Board/MainWindow_cs/MW_BoardBarHandlers.cs SCHOOL_PDF/Board/MainWindow_cs/MW_BoardIcons.cs SCHOOL_PDF/Board/MainWindow_cs/MW_BoardCore.cs .github/release-notes-1.2.2-beta.4.md
+          git rm .github/workflows/_apply_eraser_fix.yml
+          git commit -m 'fix(board): 修复板中板橡皮无法擦除与窗口化无法持续擦除'
+          git push origin HEAD:main
