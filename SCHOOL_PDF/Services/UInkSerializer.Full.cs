@@ -1139,11 +1139,26 @@ public static partial class UInkSerializer
 
             foreach (var stroke in visibleStrokes)
                 target.Strokes.Add(TransformStroke(stroke, layer.ViewportScale, -layer.ViewportX * layer.ViewportScale, -layer.ViewportY * layer.ViewportScale));
+            var transformedShapeMap = new Dictionary<UInkShape, UInkShape>(ReferenceEqualityComparer.Instance);
             foreach (var shape in visibleShapes)
             {
                 var copy = shape.Clone();
                 ApplyTransform(copy, layer.ViewportScale, -layer.ViewportX * layer.ViewportScale, -layer.ViewportY * layer.ViewportScale);
                 target.Shapes.Add(copy);
+                transformedShapeMap[shape] = copy;
+            }
+            // 导入时 target.Shapes 存的是变换后的克隆；对象组的 Parts/Root 必须同步指向这些克隆，
+            // 否则后续对象选择、整体移动和预设重建会在页面图形集合里找不到根部件。
+            foreach (var group in target.ObjectGroups)
+            {
+                if (group.Root is not null && transformedShapeMap.TryGetValue(group.Root, out var newRoot))
+                {
+                    var mappedParts = new List<UInkShape>(group.Parts.Count);
+                    foreach (var part in group.Parts)
+                        mappedParts.Add(transformedShapeMap.TryGetValue(part, out var mapped) ? mapped : part);
+                    group.Parts = mappedParts;
+                    group.Root = newRoot;
+                }
             }
             foreach (var media in visibleMedia)
             {

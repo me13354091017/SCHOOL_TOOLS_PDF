@@ -894,13 +894,18 @@ internal static class UInkSelfTest
                     validated = bytes.SequenceEqual(dummyMain);
                     if (!validated) throw new InvalidDataException("主文件校验字节不一致");
                 });
-                using var zip = ZipFile.OpenRead(target + ".extra");
-                var names = zip.Entries.Select(e => e.FullName).ToHashSet(StringComparer.Ordinal);
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                int entryCount;
+                using (var zip = ZipFile.OpenRead(target + ".extra"))
+                {
+                    foreach (var entry in zip.Entries) names.Add(entry.FullName);
+                    entryCount = zip.Entries.Count;
+                }
                 Check("资源包写出：生成 .uink.extra，含全部 Media 引用并先通过临时文件校验",
                     File.Exists(target) && File.ReadAllBytes(target).SequenceEqual(dummyMain)
                     && plan.Bytes is { Length: > 1000 } && plan.RequiredPaths.Count >= 4
                     && plan.RequiredPaths.All(names.Contains) && validated,
-                    $"entries={zip.Entries.Count}, required={plan.RequiredPaths.Count}");
+                    $"entries={entryCount}, required={plan.RequiredPaths.Count}");
                 var plan2 = UInkExtraWriter.BuildPlan(target, Array.Empty<UInkMedia>());
                 UInkExtraWriter.CommitWithExtra(target, dummyMain, plan2, _ => { });
                 Check("资源包并集写回：主文件不再引用资源时在主文件落盘后清理旧 .extra",
