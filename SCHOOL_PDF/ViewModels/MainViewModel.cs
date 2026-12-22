@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -123,6 +123,37 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ObservableCollection<PageModel> Pages { get; } = new();
     public ObservableCollection<ThumbnailModel> Thumbnails { get; } = new();
 
+    /// <summary>当前页的完整级多 Device 副屏表面（full-layers-devices D2 等），在右侧副屏栏独立显示。</summary>
+    public ObservableCollection<UInkSurface> SecondarySurfaces { get; } = new();
+    public bool HasSecondarySurfaces => SecondarySurfaces.Count > 0;
+
+    /// <summary>标准级 PPT 保留页（pageState=1）：不进入正常页序，在主界面“保留页”栏单独预览。</summary>
+    public ObservableCollection<PageModel> RetainedPages { get; } = new();
+    public bool HasRetainedPages => RetainedPages.Count > 0;
+
+    /// <summary>刷新当前页的多设备副屏与全文档保留页预览。</summary>
+    private void RefreshUInkAuxiliaryViews()
+    {
+        SecondarySurfaces.Clear();
+        if (_firstVisiblePageIndex >= 0 && _firstVisiblePageIndex < Pages.Count
+            && Pages[_firstVisiblePageIndex].UInkComposition is { } comp)
+        {
+            foreach (var surface in comp.Surfaces)
+                if (surface.Kind == "Secondary")
+                    SecondarySurfaces.Add(surface);
+        }
+        OnPropertyChanged(nameof(HasSecondarySurfaces));
+
+        var retained = Pages.Where(p => p.UInkIsRetained).ToList();
+        if (!RetainedPages.SequenceEqual(retained))
+        {
+            RetainedPages.Clear();
+            foreach (var page in retained)
+                RetainedPages.Add(page);
+        }
+        OnPropertyChanged(nameof(HasRetainedPages));
+    }
+
     /// <summary>打印窗口按页取原始 PDF 尺寸与高分辨率位图；只读，不转移所有权。</summary>
     internal PdfRenderService PdfRender => _pdf;
 
@@ -219,6 +250,23 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public bool IsPreloadingOpen => _isPreloadingOpen;
 
     public int TotalPages => Pages.Count;
+
+    /// <summary>正常页序页数：排除标准级 PPT 保留页。</summary>
+    public int NormalPageCount => Pages.Count(p => !p.UInkIsRetained);
+
+    /// <summary>当前页在正常页序中的 1-based 页码（排除保留页）。</summary>
+    public int CurrentNormalPage
+    {
+        get
+        {
+            if (_firstVisiblePageIndex < 0 || _firstVisiblePageIndex >= Pages.Count)
+                return 1;
+            int n = 0;
+            for (int i = 0; i <= _firstVisiblePageIndex && i < Pages.Count; i++)
+                if (!Pages[i].UInkIsRetained) n++;
+            return Math.Max(1, n);
+        }
+    }
 
     /// <summary>当前可见首页（1-based），滚动/跳页后更新。</summary>
     public int CurrentPage => _firstVisiblePageIndex + 1;
@@ -767,10 +815,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>构建 → 写同目录唯一临时文件 → 回读完整校验 → 原子替换目标（SAVE-1）。</summary>
     internal async Task SaveUInkPackageAsync(string targetPath, int formatVersion)
     {
+        var media = Pages.SelectMany(p => p.MediaItems).ToList();
+        UInkExtraWriter.ExtraWritePlan extraPlan = await Task.Run(
+            () => UInkExtraWriter.BuildPlan(targetPath, media));
         byte[] package = await BuildUInkPackageAsync(formatVersion, targetPath);
         await Task.Run(() =>
         {
-            AtomicFileWriter.WriteAllBytes(targetPath, package, bytes =>
+            UInkExtraWriter.CommitWithExtra(targetPath, package, extraPlan, bytes =>
             {
                 if (!UInkSerializer.TryValidateComplete(bytes, out string validateError))
                     throw new InvalidDataException("UInk 保存校验失败：" + validateError);
@@ -938,11 +989,29 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     ScalePageStrokes(page, sx, sy);
                 }
                 InkTool.ImportPageUndoHistory(Pages);
+                for (int ti = 0; ti < Thumbnails.Count && ti < Pages.Count; ti++)
+                    Thumbnails[ti].IsRetained = Pages[ti].UInkIsRetained;
+                RebuildPageTopDips();
+                RebuildThumbTopDips();
+                OnPropertyChanged(nameof(NormalPageCount));
+                OnPropertyChanged(nameof(CurrentNormalPage));
+                RefreshUInkAuxiliaryViews();
                 CurrentUInkSourcePath = Path.GetFullPath(path);
                 CurrentUInkNeedsSaveAs = info.RequiresSaveAs || result.NeedsSaveAs;
                 _currentUInkIdentity = info.Identity;
                 ConsoleLog.Write("UInk打开",
                     $"已载入 {result.PageCount} 页、{result.StrokeCount} 笔墨迹、{result.ShapeCount} 个图形{(info.PdfBytes is { Length: > 0 } ? "（含内嵌 PDF）" : "（空白画布）")}：{path}");
+                int initialNormal = Math.Clamp(info.CurrentPageIndex, 0, Math.Max(0, TotalPages - 1));
+                int initialIndex = GetNormalPageIndex(initialNormal);
+                if (initialIndex != _firstVisiblePageIndex)
+                {
+                    _firstVisiblePageIndex = initialIndex;
+                    OnPropertyChanged(nameof(CurrentPage));
+                    UpdateThumbnailHighlight();
+                    SyncPageNumberText();
+                }
+                GoToPage(initialIndex + 1);
+                RefreshUInkAuxiliaryViews();
                 if (!string.IsNullOrWhiteSpace(result.Note))
                     UInkNotice?.Invoke(result.Note);
             }
@@ -1844,6 +1913,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _pdf.CloseDocument();
         Pages.Clear();
         Thumbnails.Clear();
+        SecondarySurfaces.Clear();
+        RetainedPages.Clear();
+        OnPropertyChanged(nameof(HasSecondarySurfaces));
+        OnPropertyChanged(nameof(HasRetainedPages));
         _loadedBlockPages.Clear();
         _highlightedThumbIndex = -1;
         _motionDraftLo = _motionDraftHi = -1;
@@ -1928,6 +2001,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
 
         Thumbnails.Clear();   // 虚拟化面板，成本低，同步即可
+        SecondarySurfaces.Clear();
+        RetainedPages.Clear();
+        OnPropertyChanged(nameof(HasSecondarySurfaces));
+        OnPropertyChanged(nameof(HasRetainedPages));
 
         for (int i = 0; i < thumbSizes.Length; i++)
         {
@@ -1980,6 +2057,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         OnPropertyChanged(nameof(TotalPages));
         OnPropertyChanged(nameof(CurrentPage));
+        OnPropertyChanged(nameof(NormalPageCount));
+        OnPropertyChanged(nameof(CurrentNormalPage));
         SyncPageNumberText();
 
         InkTool.ClearHistory();   // 新文档：旧命令引用的 PageModel 已销毁，清空撤销/重做栈
@@ -2013,8 +2092,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             _firstVisiblePageIndex = dominant;
             OnPropertyChanged(nameof(CurrentPage));
+            OnPropertyChanged(nameof(CurrentNormalPage));
             UpdateThumbnailHighlight();
             SyncPageNumberText();
+            RefreshUInkAuxiliaryViews();
         }
 
         // 移动草稿缓存只覆盖视口附近页：滚动换页时增量换挂，避免新进入视口的页仍是高清而反复缓存重建。
@@ -2036,8 +2117,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>把页码输入框文本同步为当前页。</summary>
     private void SyncPageNumberText()
     {
-        if (PageNumberText != CurrentPage.ToString())
-            PageNumberText = CurrentPage.ToString();
+        string text = CurrentNormalPage.ToString();
+        if (PageNumberText != text)
+            PageNumberText = text;
     }
 
     /// <summary>更新缩略图当前页高亮。</summary>
@@ -2054,8 +2136,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>页面顶部/底部的缩放后坐标（前缀和 O(1)，整层等比）。</summary>
-    private double ScaledPageTop(int i) => (_pageTopDips[i] + i * PageVerticalMargin) * DisplayScale;
-    private double ScaledPageBottom(int i) => (_pageTopDips[i + 1] + (i + 1) * PageVerticalMargin) * DisplayScale;
+    private double ScaledPageTop(int i) => _pageTopDips[i] * DisplayScale;
+    private double ScaledPageBottom(int i)
+    {
+        if (i < 0 || i >= Pages.Count) return _pageTopDips[Math.Min(Math.Max(i, 0), _pageTopDips.Length - 1)] * DisplayScale;
+        double height = Pages[i].UInkIsRetained ? 0 : Pages[i].Height;
+        return (_pageTopDips[i] + height) * DisplayScale;
+    }
 
     private (int First, int Last) GetVisiblePageRange(double verticalOffset, double viewportHeight)
     {
@@ -2092,8 +2179,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             firstVisible = n - 1;
         if (lastVisible == -1)
             lastVisible = firstVisible;
-
-        return (firstVisible, lastVisible);
+        while (firstVisible < n && Pages[firstVisible].UInkIsRetained) firstVisible++;
+        while (lastVisible >= 0 && Pages[lastVisible].UInkIsRetained) lastVisible--;
+        if (firstVisible >= n || lastVisible < 0)
+        {
+            // 全为保留页时返回空范围，由面板单独查看
+            return (0, -1);
+        }
+        return (firstVisible, Math.Max(firstVisible, lastVisible));
     }
 
     /// <summary>当前页 = 与视口相交面积最大的页（交界处哪页占得多算哪页；平局取靠前者）。</summary>
@@ -2107,6 +2200,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         double best = -1;
         for (int i = first; i <= last; i++)
         {
+            if (Pages[i].UInkIsRetained) continue;
             double inter = Math.Min(ScaledPageBottom(i), visibleBottom) - Math.Max(ScaledPageTop(i), visibleTop);
             if (inter > best)
             {
@@ -2132,18 +2226,55 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         if (!HasPdf || TotalPages == 0)
             return;
-        RequestScrollToPage?.Invoke(Math.Clamp(page, 1, TotalPages));
+        int idx = Math.Clamp(page, 1, TotalPages) - 1;
+        while (idx < Pages.Count && Pages[idx].UInkIsRetained) idx++;
+        if (idx >= Pages.Count)
+        {
+            idx = Math.Clamp(page, 1, TotalPages) - 1;
+            while (idx >= 0 && Pages[idx].UInkIsRetained) idx--;
+            if (idx < 0) idx = 0;
+        }
+        _firstVisiblePageIndex = idx;
+        OnPropertyChanged(nameof(CurrentPage));
+        OnPropertyChanged(nameof(CurrentNormalPage));
+        SyncPageNumberText();
+        RefreshUInkAuxiliaryViews();
+        RequestScrollToPage?.Invoke(idx + 1);
     }
 
-    public void GoToPreviousPage() => GoToPage(CurrentPage - 1);
+    /// <summary>按正常页序（不包含 PPT 保留页）取得 0-based 实际页面索引。</summary>
+    public int GetNormalPageIndex(int normalIndex)
+    {
+        if (normalIndex <= 0) return 0;
+        int seen = -1;
+        for (int i = 0; i < Pages.Count; i++)
+        {
+            if (Pages[i].UInkIsRetained) continue;
+            seen++;
+            if (seen == normalIndex) return i;
+        }
+        return Math.Max(0, Pages.Count - 1);
+    }
 
-    public void GoToNextPage() => GoToPage(CurrentPage + 1);
+    public void GoToPreviousPage()
+    {
+        int idx = Math.Min(CurrentPage - 2, Pages.Count - 1);
+        while (idx >= 0 && Pages[idx].UInkIsRetained) idx--;
+        if (idx >= 0) GoToPage(idx + 1);
+    }
+
+    public void GoToNextPage()
+    {
+        int idx = Math.Min(CurrentPage, Pages.Count - 1);
+        while (idx < Pages.Count && Pages[idx].UInkIsRetained) idx++;
+        if (idx < Pages.Count) GoToPage(idx + 1);
+    }
 
     /// <summary>计算某页（0-based）顶部的垂直偏移，用于跳页滚动（前缀和 O(1)，整层等比）。</summary>
     public double GetPageVerticalOffset(int pageIndex)
     {
         int i = Math.Min(pageIndex, Pages.Count);
-        return (_pageTopDips[i] + i * PageVerticalMargin) * DisplayScale;
+        return _pageTopDips[i] * DisplayScale;
     }
 
     /// <summary>旋转当前页（±90°，顺时针为正）：页面位图按新方向原生重渲染，显示槽位同步交换；
@@ -2221,7 +2352,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         for (int i = 0; i < Pages.Count; i++)
         {
             _pageTopDips[i] = acc;
-            acc += Pages[i].Height;
+            if (!Pages[i].UInkIsRetained)
+                acc += Pages[i].Height + PageVerticalMargin;
         }
         _pageTopDips[Pages.Count] = acc;
     }
@@ -2234,7 +2366,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         for (int i = 0; i < Thumbnails.Count; i++)
         {
             _thumbTopDips[i] = acc;
-            acc += Thumbnails[i].Height;
+            if (!Thumbnails[i].IsRetained)
+                acc += Thumbnails[i].Height;
         }
         _thumbTopDips[Thumbnails.Count] = acc;
     }
@@ -2251,8 +2384,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         if (!HasPdf)
             return;
-        if (int.TryParse(PageNumberText, out int page))
-            GoToPage(page);
+        if (int.TryParse(PageNumberText, out int page) && page >= 1 && page <= NormalPageCount)
+            GoToPage(GetNormalPageIndex(page - 1) + 1);
         else
             SyncPageNumberText();   // 非法输入回填为当前页
     }

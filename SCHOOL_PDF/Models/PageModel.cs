@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Windows;
@@ -42,12 +42,26 @@ public sealed class PageModel : ViewModelBase
     public int UInkWorkspaceCurrentPageIndex { get; set; }
     public string? UInkWorkspaceGuid { get; set; }
     public string? UInkDeviceGuid { get; set; }
-    public int UInkPageState { get; set; }      // 1 Retained（不放入正常页序）
+    private int _uInkPageState;
+    public int UInkPageState                 // 1 Retained（不放入正常页序）
+    {
+        get => _uInkPageState;
+        set
+        {
+            if (SetField(ref _uInkPageState, value))
+                OnPropertyChanged(nameof(UInkIsRetained));
+        }
+    }
     public int UInkPageKind { get; set; }       // 1 EndScreen
     public int UInkBinding { get; set; }        // 0 SlideId, 1 PageIndex
     public string? UInkSlideId { get; set; }
     public bool UInkSlideBound { get; set; } = true;
-    public string? UInkSlideWarning { get; set; }
+    private string? _uInkSlideWarning;
+    public string? UInkSlideWarning
+    {
+        get => _uInkSlideWarning;
+        set => SetField(ref _uInkSlideWarning, value);
+    }
     public int UInkPageNumber { get; set; }
     public double UInkViewportX { get; set; }
     public double UInkViewportY { get; set; }

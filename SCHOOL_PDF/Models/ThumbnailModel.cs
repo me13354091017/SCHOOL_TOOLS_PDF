@@ -1,4 +1,4 @@
-using System.Windows.Media;
+﻿using System.Windows.Media;
 using SchoolPdf.ViewModels;
 
 namespace SchoolPdf.Models;
@@ -53,6 +53,15 @@ public sealed class ThumbnailModel : ViewModelBase
     }
 
     public string PageNumber => (PageIndex + 1).ToString();
+
+    private bool _isRetained;
+
+    /// <summary>标准级 PPT 保留页标记：不进入正常页序/缩略图页序，由“保留页”栏单独展示。</summary>
+    public bool IsRetained
+    {
+        get => _isRetained;
+        set => SetField(ref _isRetained, value);
+    }
 
     private ImageSource? _image;
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -81,6 +81,20 @@ public static partial class UInkSerializer
 
             result.NeedsSaveAs = doc.NeedsSaveAs;
             result.Note = BuildImportNote(doc, result);
+            var slideWarnings = new List<string>();
+            for (int i = 0; i < doc.Pages.Count && i < pages.Count; i++)
+            {
+                string? warning = pages[i].UInkSlideWarning;
+                if (!string.IsNullOrWhiteSpace(warning) && !slideWarnings.Contains(warning!))
+                    slideWarnings.Add(warning!);
+            }
+            if (slideWarnings.Count > 0)
+            {
+                string extraNote = string.Join("；", slideWarnings);
+                result.Note = string.IsNullOrWhiteSpace(result.Note)
+                    ? "；" + extraNote + "。"
+                    : result.Note.TrimEnd('。') + "；" + extraNote + "。";
+            }
             return result;
         }
         catch (Exception ex)

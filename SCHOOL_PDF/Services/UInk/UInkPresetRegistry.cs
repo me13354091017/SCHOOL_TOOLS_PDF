@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -98,6 +98,8 @@ public static class UInkPresetRegistry
                     error = "未实现预设";
                     return false;
             }
+            if (IsClosedPreset(preset))
+                ApplyClosedDashedParts(style, finalWidth, parts);
             for (int i = 0; i < parts.Count; i++)
             {
                 parts[i].ObjectGroupId = group.Id;
@@ -195,10 +197,11 @@ public static class UInkPresetRegistry
         shape.FillColorValue = style.FillColor.Clone();
         shape.FillOpacity = style.FillOpacity;
         shape.DashOffset = style.DashOffset;
+        shape.DashArray.Clear();
         if (style.LinePattern == 1)
         {
             shape.DashArray.Add(4 * finalWidth);
-            shape.DashArray.Add(3 * finalWidth);
+            shape.DashArray.Add(6 * finalWidth);
         }
         else if (style.LinePattern == 2)
         {
@@ -206,6 +209,118 @@ public static class UInkPresetRegistry
             shape.DashArray.Add(3 * finalWidth);
             shape.LineCap = 0;
         }
+        else if (style.LinePattern == 3)
+        {
+            shape.DashArray.Add(4 * finalWidth);
+            shape.DashArray.Add(5 * finalWidth);
+            shape.DashArray.Add(0);
+            shape.DashArray.Add(5 * finalWidth);
+        }
+    }
+
+    private static bool IsClosedPreset(string preset) => preset is
+        "circle" or "rectangle" or "rounded-rectangle" or "ellipse" or
+        "triangle" or "parallelogram" or "rhombus" or "trapezoid" or
+        "regular-polygon" or "polygon" or "sector";
+
+    /// <summary>PRESET-21/22/23：闭合图形虚线按 [kP/8,(k+1)P/8] 拆成 8 条 Polyline，奇数段反向，
+    /// 有填充时先写一个只有填充的部件；每段使用 PRESET-7 的 dashArray 与对称相位。</summary>
+    private static void ApplyClosedDashedParts(Style style, double finalWidth, List<UInkShape> parts)
+    {
+        if (parts.Count == 0 || style.LinePattern == 0 || !style.Stroke) return;
+        var body = parts[0];
+        if (body.ShapeType is not (2 or 3 or 4 or 5 or 6) || !body.HasDash || !body.HasStroke)
+            return;
+        var geometry = body.BuildGeometry();
+        if (geometry is null || geometry == Geometry.Empty)
+            return;
+        var flat = geometry.GetFlattenedPathGeometry(0.25, ToleranceType.Absolute);
+        var figure = flat.Figures.FirstOrDefault();
+        if (figure is null) return;
+        var points = new List<Point> { figure.StartPoint };
+        foreach (var seg in figure.Segments)
+        {
+            IEnumerable<Point> segPoints = seg switch
+            {
+                PolyLineSegment poly => poly.Points,
+                LineSegment line => new[] { line.Point },
+                _ => Array.Empty<Point>()
+            };
+            foreach (var pt in segPoints)
+                if ((pt - points[^1]).LengthSquared > 1e-12) points.Add(pt);
+        }
+        if (points.Count > 1 && (points[0] - points[^1]).LengthSquared > 1e-12)
+            points.Add(points[0]);
+        if (points.Count < 2) return;
+        var lengths = new List<double>(points.Count) { 0 };
+        for (int i = 1; i < points.Count; i++)
+            lengths.Add(lengths[^1] + (points[i] - points[i - 1]).Length);
+        double perimeter = lengths[^1];
+        if (perimeter <= 1e-9) return;
+
+        var replacement = new List<UInkShape>();
+        if (body.HasFill)
+        {
+            var fillPart = body.Clone();
+            fillPart.HasStroke = false;
+            fillPart.HasFill = true;
+            fillPart.DashArray.Clear();
+            fillPart.DashOffset = 0;
+            replacement.Add(fillPart);
+        }
+        double dashBase = style.DashOffset + (style.LinePattern == 2 ? 0 : 2 * finalWidth);
+        for (int k = 0; k < 8; k++)
+        {
+            double d0 = perimeter * k / 8.0;
+            double d1 = perimeter * (k + 1) / 8.0;
+            var pts = SamplePerimeter(points, lengths, d0, d1);
+            if (pts.Count < 2) continue;
+            if ((k & 1) != 0) pts.Reverse();
+            var segShape = new UInkShape
+            {
+                ShapeType = 1,
+                HasStroke = true,
+                HasFill = false,
+                StrokeColorValue = body.StrokeColorValue.Clone(),
+                StrokeOpacity = body.StrokeOpacity,
+                StrokeWidth = body.StrokeWidth,
+                LineCap = 0,
+                LineJoin = body.LineJoin,
+                DashOffset = dashBase,
+                RenderOnlyWhenLatest = body.RenderOnlyWhenLatest,
+                UndoId = body.UndoId,
+                ContentId = body.ContentId
+            };
+            segShape.DashArray.AddRange(body.DashArray);
+            foreach (var pt in pts) segShape.Points.Add(pt);
+            replacement.Add(segShape);
+        }
+        parts.RemoveAt(0);
+        parts.InsertRange(0, replacement);
+    }
+
+    private static List<Point> SamplePerimeter(List<Point> points, List<double> lengths, double d0, double d1)
+    {
+        var result = new List<Point>();
+        Point At(double d)
+        {
+            d = Math.Clamp(d, 0, lengths[^1]);
+            int idx = 1;
+            while (idx < lengths.Count && lengths[idx] < d) idx++;
+            if (idx >= points.Count) return points[^1];
+            double segLen = lengths[idx] - lengths[idx - 1];
+            double t = segLen > 1e-12 ? (d - lengths[idx - 1]) / segLen : 0;
+            return new Point(points[idx - 1].X + (points[idx].X - points[idx - 1].X) * t,
+                points[idx - 1].Y + (points[idx].Y - points[idx - 1].Y) * t);
+        }
+        result.Add(At(d0));
+        for (int i = 1; i < points.Count; i++)
+        {
+            if (lengths[i] > d0 + 1e-9 && lengths[i] < d1 - 1e-9)
+                result.Add(points[i]);
+        }
+        result.Add(At(d1));
+        return result;
     }
 
     private static UInkShape PointShape(int shapeType, Point[] pts, Style style, double[] t, double finalWidth,

@@ -1,6 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Windows;
@@ -10,6 +11,7 @@ using System.Windows.Media;
 using SchoolPdf.Models;
 using SchoolPdf.Services;
 using SchoolPdf.Services.UInk;
+using SchoolPdf.Controls;
 
 namespace SchoolPdf.Features.Diagnostics;
 
@@ -41,6 +43,7 @@ internal static class UInkSelfTest
                 TestInkeysSynthetic();
                 TestLayersAndDevices(samplesDir);
                 TestOtherFixtures(samplesDir);
+                TestFullExtensions(samplesDir);
                 TestLongArrayEncoding();
                 TestRoundTripIdentity();
                 TestFullWriteRoundTrip();
@@ -747,6 +750,175 @@ internal static class UInkSelfTest
                 && UInkPresetRegistry.IsKnown("cuboid") && UInkPresetRegistry.IsKnown("circle")
                 && !UInkPresetRegistry.IsKnown("x-example-unknown"));
         }
+    }
+
+    private static void TestFullExtensions(string dir)
+    {
+        Line("── 完整级补充：副屏渲染 / 音视频配套 / 预设编辑重建 / 资源包写出 / PPT 保留页提示");
+
+        var (_, r1, p1) = LoadApply(dir, "full-layers-devices.uink");
+        if (r1.Ok && p1.Count > 0 && p1[0].UInkComposition is { } comp)
+        {
+            var secondary = comp.Surfaces.FirstOrDefault(s => s.Kind == "Secondary");
+            bool hasRed = false;
+            try
+            {
+                var canvas = new UInkSurfaceCanvas { Surface = secondary, Width = 192, Height = 108 };
+                canvas.Measure(new Size(192, 108));
+                canvas.Arrange(new Rect(0, 0, 192, 108));
+                canvas.UpdateLayout();
+                var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(192, 108, 96, 96, PixelFormats.Pbgra32);
+                rtb.Render(canvas);
+                var pixels = new byte[192 * 108 * 4];
+                rtb.CopyPixels(pixels, 192 * 4, 0);
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    if (pixels[i + 2] > 160 && pixels[i + 1] < 130 && pixels[i] < 130)
+                    {
+                        hasRed = true;
+                        break;
+                    }
+                }
+            }
+            catch { }
+            Check("D2 副屏表面已由 UInkSurfaceCanvas 实际绘制（红色笔迹可见）",
+                secondary is not null && hasRed, $"hasRed={hasRed}");
+        }
+        else
+            Check("D2 副屏表面已由 UInkSurfaceCanvas 实际绘制（红色笔迹可见）", false, r1.Error);
+
+        var (_, r2, p2) = LoadApply(dir, "standard-media.uink");
+        if (r2.Ok && p2.Count > 0 && p2[0].MediaItems.FirstOrDefault(m => m.IsAudio) is { } audio)
+        {
+            bool prepared = UInkMediaPlaybackLayer.TryPrepareMediaFile(audio, out string? tempPath)
+                && !string.IsNullOrEmpty(tempPath) && File.Exists(tempPath);
+            Check("音频播放接入：WAV 可安全落到临时播放缓存且保持音量/不自动/不循环参数",
+                prepared && Near(audio.Volume, 0.8) && !audio.Autoplay && !audio.Loop
+                && (audio.ResourceBytes?.Length ?? 0) > 1000,
+                tempPath ?? "null");
+            var fakeVideo = new UInkMedia
+            {
+                MimeType = "video/mp4",
+                Path = "video.mp4",
+                ResourceBytes = new byte[] { 0, 1, 2, 3 },
+                Status = "Video"
+            };
+            Check("视频播放判定：有资源字节的视频由 UInkMediaPlaybackLayer 播放而非缺失占位",
+                fakeVideo.IsVideoPlayable && UInkMediaPlaybackLayer.TryPrepareMediaFile(fakeVideo, out _));
+        }
+        else
+            Check("音频播放接入：WAV 可安全落到临时播放缓存且保持音量/不自动/不循环参数", false, r2.Error);
+
+        var (_, r3, p3) = LoadApply(dir, "full-shape-preset.uink");
+        if (r3.Ok && p3.Count > 0 && p3[0].ObjectGroups.Count >= 2)
+        {
+            var page = p3[0];
+            var circle = page.ObjectGroups[1];
+            long oldRevision = circle.Revision;
+            double oldRadius = circle.Parts.Count > 0 ? circle.Parts[0].Radius : 0;
+            var construction = UInkObjectEditor.CloneMap(circle.Construction!);
+            var end = (Dictionary<string, object?>)construction["end"]!;
+            end["x"] = Convert.ToDouble(end["x"]) + 30;
+            bool rebuilt = UInkObjectEditor.TryReplacePreset(page, circle, construction, circle.Style, out string err);
+            Check("circle 预设按新参数重建：替换全部部件、revision+1、保持 aux 与对象整组",
+                rebuilt && circle.Revision == oldRevision + 1 && circle.Parts.Count == 2
+                && circle.Parts.All(p => p.ObjectRevision == circle.Revision && p.ObjectGroupId == circle.Id)
+                && page.ObjectGroups[1].Preset == "circle" && circle.Root is not null,
+                err);
+            if (rebuilt && circle.Parts.Count > 0)
+            {
+                Check("circle 重建后主圆半径发生变化", Math.Abs(circle.Parts[0].Radius - oldRadius) > 0.5,
+                    $"before={oldRadius:F2}, after={circle.Parts[0].Radius:F2}");
+            }
+
+            var cuboid = page.ObjectGroups[0];
+            long oldCubeRev = cuboid.Revision;
+            var cc = UInkObjectEditor.CloneMap(cuboid.Construction!);
+            cc["height"] = Convert.ToDouble(cc["height"]) + 40;
+            bool cubeRebuilt = UInkObjectEditor.TryReplacePreset(page, cuboid, cc, cuboid.Style, out string cubeErr);
+            Check("cuboid 预设编辑后 12 部件整体替换、revision+1、保留 transform",
+                cubeRebuilt && cuboid.Revision == oldCubeRev + 1 && cuboid.Parts.Count == 12
+                && cuboid.Transform is { Length: 6 } ct && Near(ct[4], 700) && Near(ct[5], 620),
+                cubeErr);
+
+            // PRESET-23 闭合虚线拆段
+            var rootShape = new UInkShape
+            {
+                ShapeType = 5, HasStroke = true, HasFill = true, StrokeWidth = 2,
+                StrokeColorValue = UInkColor.FromColor(Colors.Black),
+                FillColorValue = UInkColor.FromColor(Colors.Red),
+                StrokeOpacity = 1, FillOpacity = 0.5
+            };
+            var synthetic = new UInkObjectGroup
+            {
+                Id = "preset23-test", Revision = 1, Preset = "circle", PartCount = 1,
+                Transform = new double[] { 1, 0, 0, 1, 0, 0 }, Root = rootShape,
+                Construction = new Dictionary<string, object?>
+                {
+                    ["start"] = new Dictionary<string, object?> { ["x"] = 100.0, ["y"] = 100.0 },
+                    ["end"] = new Dictionary<string, object?> { ["x"] = 150.0, ["y"] = 100.0 },
+                    ["mode"] = 1
+                },
+                Style = new Dictionary<string, object?>
+                {
+                    ["stroke"] = true, ["fill"] = true, ["linePattern"] = 1, ["width"] = 2.0,
+                    ["strokeColor"] = UInkColor.FromColor(Colors.Black),
+                    ["fillColor"] = UInkColor.FromColor(Colors.Red)
+                }
+            };
+            bool p23 = UInkPresetRegistry.TryRebuild(synthetic, out var p23Parts, out string p23Err);
+            Check("PRESET-23 闭合虚线拆成填充 + 8 段 Polyline，奇数段反向且 dash=[4w,6w]",
+                p23 && p23Parts.Count == 9
+                && p23Parts[0].HasFill && !p23Parts[0].HasStroke
+                && p23Parts.Skip(1).All(x => x.ShapeType == 1 && x.HasStroke && !x.HasFill)
+                && p23Parts[1].DashArray.SequenceEqual(new[] { 8.0, 12.0 })
+                && (p23Parts[2].Points[^1] - p23Parts[1].Points[^1]).Length < 0.01,
+                p23Err + $" count={p23Parts.Count}");
+        }
+        else
+            Check("预设对象编辑重建", false, r3.Error);
+
+        // 资源包写出：旧/新并集并提交
+        if (r2.Ok && p2.Count > 0)
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "uink-extra-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmp);
+            try
+            {
+                string target = Path.Combine(tmp, "with-extra.uink");
+                var plan = UInkExtraWriter.BuildPlan(target, p2[0].MediaItems);
+                byte[] dummyMain = new byte[] { 1, 2, 3, 4, 5 };
+                bool validated = false;
+                UInkExtraWriter.CommitWithExtra(target, dummyMain, plan, bytes =>
+                {
+                    validated = bytes.SequenceEqual(dummyMain);
+                    if (!validated) throw new InvalidDataException("主文件校验字节不一致");
+                });
+                using var zip = ZipFile.OpenRead(target + ".extra");
+                var names = zip.Entries.Select(e => e.FullName).ToHashSet(StringComparer.Ordinal);
+                Check("资源包写出：生成 .uink.extra，含全部 Media 引用并先通过临时文件校验",
+                    File.Exists(target) && File.ReadAllBytes(target).SequenceEqual(dummyMain)
+                    && plan.Bytes is { Length: > 1000 } && plan.RequiredPaths.Count >= 4
+                    && plan.RequiredPaths.All(names.Contains) && validated,
+                    $"entries={zip.Entries.Count}, required={plan.RequiredPaths.Count}");
+                var plan2 = UInkExtraWriter.BuildPlan(target, Array.Empty<UInkMedia>());
+                UInkExtraWriter.CommitWithExtra(target, dummyMain, plan2, _ => { });
+                Check("资源包并集写回：主文件不再引用资源时在主文件落盘后清理旧 .extra",
+                    !File.Exists(target + ".extra"));
+            }
+            catch (Exception ex)
+            {
+                Check("资源包写出：生成 .uink.extra，含全部 Media 引用并先通过临时文件校验", false, ex.Message);
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, true); } catch { }
+            }
+        }
+
+        var (_, r4, _) = LoadApply(dir, "standard-ppt.uink");
+        Check("PPT 未绑定警告进入打开提示（UInkNotice）", r4.Ok && r4.Note != null
+            && r4.Note.Contains("未绑定", StringComparison.Ordinal), r4.Note ?? "null");
     }
 
     private static void TestLongArrayEncoding()

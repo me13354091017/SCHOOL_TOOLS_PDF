@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
@@ -41,6 +41,7 @@ public sealed class UInkMedia
     public Rect? ClipRect { get; set; }
 
     public bool IsVisual => IsImage || IsPdf || IsVideo;
+    public bool IsVideoPlayable => IsVideo && !IsMissing && ResourceBytes is { Length: > 0 };
     public bool IsImage => MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
     public bool IsPdf => string.Equals(MimeType, "application/pdf", StringComparison.OrdinalIgnoreCase);
     public bool IsAudio => MimeType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
@@ -103,6 +104,8 @@ public sealed class UInkMedia
     {
         if (IsAudio)
             return; // 音频无视觉框；由播放层/模型承载播放参数
+        if (IsVideoPlayable)
+            return; // 视频帧由 UInkMediaPlaybackLayer 的 MediaElement 播放
         if (!IsVisual)
             return;
         if (Width <= 0 || Height <= 0)

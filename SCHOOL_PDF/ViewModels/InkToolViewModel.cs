@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Ink;
@@ -43,6 +43,7 @@ public sealed class InkToolViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(EditingMode));
                 OnPropertyChanged(nameof(IsInkMode));
+                OnPropertyChanged(nameof(IsSelectMode));
                 OnPropertyChanged(nameof(ForceCursor));
             }
         }
@@ -50,6 +51,9 @@ public sealed class InkToolViewModel : ViewModelBase
 
     /// <summary>是否处于墨迹模式（页面 InkCanvas 参与命中测试）。激光笔不拦页面，滚动照常。</summary>
     public bool IsInkMode => ActiveTool is InkToolMode.Pen or InkToolMode.Eraser or InkToolMode.Select;
+
+    /// <summary>是否处于选择模式：用于启停导入 UInk 图形对象的整体选择/拖动/删除。</summary>
+    public bool IsSelectMode => ActiveTool == InkToolMode.Select && ShapeDrawMode == 0;
 
     private int _shapeDrawMode;
 
@@ -61,7 +65,10 @@ public sealed class InkToolViewModel : ViewModelBase
         set
         {
             if (SetField(ref _shapeDrawMode, value))
+            {
                 OnPropertyChanged(nameof(EditingMode));
+                OnPropertyChanged(nameof(IsSelectMode));
+            }
         }
     }
 
