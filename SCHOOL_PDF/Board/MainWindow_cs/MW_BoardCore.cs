@@ -434,6 +434,9 @@ namespace SchoolPdf.Board
                     item.Value.Clear();
                 }
             }
+
+            // 面积擦在途期间如果改了橡皮尺寸，等抬手捕获释放后再重进 EraseByPoint 刷新缓存形状
+            FlushPendingPointEraserShape();
         }
 
         // ICA L1286-1293：触摸抬手 → 走鼠标抬手收尾（触摸擦除的提交入口）；全部手指抬起后复位形状等待标志
@@ -465,6 +468,7 @@ namespace SchoolPdf.Board
                     // 守卫吞掉了 EditingModeChanged 的副作用，这里补跑一次光标/武装刷新
                     inkCanvas_EditingModeChanged(inkCanvas, null);
                 }
+                FlushPendingPointEraserShape();   // 面积擦触摸抬手后补做挂起的形状重进
                 // 抬笔事件丢失兜底：所有触点已抬起，仍有未收笔会话则按最后一点补收笔（防僵尸笔/丢笔）
                 inkCanvas.Dispatcher.BeginInvoke(
                     System.Windows.Threading.DispatcherPriority.Background,

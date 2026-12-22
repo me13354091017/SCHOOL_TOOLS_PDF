@@ -176,6 +176,7 @@ namespace SchoolPdf.Board
         /// 直径取画板自身 Canvas.EraserSizeSetting（15+3.5x 换算，与 PDF 侧完全独立）；黑板擦 38:56 矩形。</summary>
         private void ApplyBoardEraserMode()
         {
+            PrepareEraserCanvasState();
             forceEraser = true;
             drawingShapeMode = 0;
             // 单一真源 = 画板自身的 EraserModeByStrokeSetting：应用前重新对齐 forcePointEraser，

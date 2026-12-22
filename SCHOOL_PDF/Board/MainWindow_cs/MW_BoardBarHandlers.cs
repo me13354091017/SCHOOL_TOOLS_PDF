@@ -165,6 +165,7 @@ namespace SchoolPdf.Board
 
         private void EraserIcon_Click(object sender, RoutedEventArgs e)
         {
+            PrepareEraserCanvasState();
             forceEraser = true;
             forcePointEraser = true;
             // 直径取 SchoolPdf 设置（EraserSizeSetting 经 15+3.5x 换算，由 MainWindow 注入），与 PDF 批注侧一致；黑板擦 38:56 矩形
@@ -181,6 +182,7 @@ namespace SchoolPdf.Board
 
         private void EraserIconByStrokes_Click(object sender, RoutedEventArgs e)
         {
+            PrepareEraserCanvasState();
             forceEraser = true;
             forcePointEraser = false;
 

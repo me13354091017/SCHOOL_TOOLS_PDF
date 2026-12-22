@@ -610,6 +610,7 @@ namespace SchoolPdf.Board
         /// <summary>橡皮粗细变化时按 EraserDiameter 重建面积擦 EraserShape（光标由 ApplyEraserCursor 同步；
         /// 仅面积擦激活时应用，墨迹擦保持 5×5，与 EraserIcon_Click / ApplyBoardEraserMode 同款 38:56 黑板擦矩形）。</summary>
         private bool _reapplyingEraserShape;
+        private bool _pointEraserShapePending;
 
         public void ApplyEraserShape()
         {
@@ -617,16 +618,56 @@ namespace SchoolPdf.Board
                 SetPointEraserShape(CurrentEraserWidth);
         }
 
-        /// <summary>设置面积擦矩形并强制重进 EraseByPoint：WPF 在进入编辑模式时缓存擦除形状，
-        /// 只改 EraserShape 时自定义光标会立刻变大/变小，但真实擦除仍用旧尺寸（表现为擦除范围与橡皮不符）。</summary>
+        private bool IsPointEraserShape(double width, double height)
+            => inkCanvas.EraserShape is RectangleStylusShape current
+               && Math.Abs(current.Width - width) < 0.01
+               && Math.Abs(current.Height - height) < 0.01;
+
+        /// <summary>是否有正在进行的鼠标/触摸/手写笔手势（用于避免在擦除途中切 EditingMode）。</summary>
+        private bool IsEraserPointerActive()
+        {
+            if (isMouseDown || dec.Count > 0)
+                return true;
+            try
+            {
+                return inkCanvas.IsMouseCaptured || inkCanvas.IsStylusCaptured;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>设置面积擦矩形：只有尺寸变化时才重进 EraseByPoint 刷新 WPF 在进入编辑模式时缓存的擦除形状。
+        /// 落指时 Main_Grid_TouchDown 会重复调用本方法，若每次都在触点按下途中 None→EraseByPoint，
+        /// 会打断 InkCanvas 正在进行的橡皮手势，表现为只能擦点击瞬间、拖动无法持续擦除（单指模式甚至完全擦不动）。
+        /// 手势进行中只更新 EraserShape，待抬笔后再补一次模式重进。</summary>
         private void SetPointEraserShape(double width)
         {
-            var shape = new RectangleStylusShape(width, InkCircleCursor.EraserBoardHeight(width));
+            double height = InkCircleCursor.EraserBoardHeight(width);
+            if (inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint
+                && !_reapplyingEraserShape
+                && !_pointEraserShapePending
+                && IsPointEraserShape(width, height))
+                return;
+
+            var shape = new RectangleStylusShape(width, height);
             if (inkCanvas.EditingMode != InkCanvasEditingMode.EraseByPoint || _reapplyingEraserShape)
             {
                 inkCanvas.EraserShape = shape;
+                _pointEraserShapePending = false;
                 return;
             }
+
+            // 先写入新形状；在途手势不切模式，标记为挂起，抬笔后 Flush 时再重进模式。
+            inkCanvas.EraserShape = shape;
+            if (IsEraserPointerActive())
+            {
+                _pointEraserShapePending = true;
+                return;
+            }
+
+            _pointEraserShapePending = false;
             _reapplyingEraserShape = true;
             try
             {
@@ -639,6 +680,37 @@ namespace SchoolPdf.Board
                 _reapplyingEraserShape = false;
             }
             ApplyInkCursor();
+        }
+
+        /// <summary>抬笔后补做挂起的橡皮形状重进（放到输入事件结束后的 Background，等捕获释放）。</summary>
+        private void FlushPendingPointEraserShape()
+        {
+            if (!_pointEraserShapePending)
+                return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (!_pointEraserShapePending || IsEraserPointerActive())
+                    return;
+                if (forceEraser && forcePointEraser && inkCanvas.EditingMode == InkCanvasEditingMode.EraseByPoint)
+                    SetPointEraserShape(CurrentEraserWidth);
+                else
+                    _pointEraserShapePending = false;
+            }));
+        }
+
+        /// <summary>切到橡皮前清掉选择态（选择遮罩会拦截后续擦除输入），并恢复画布手势使能。</summary>
+        private void PrepareEraserCanvasState()
+        {
+            if (inkCanvas.EditingMode == InkCanvasEditingMode.Select)
+            {
+                try
+                {
+                    inkCanvas.Select(new StrokeCollection(), new List<UIElement>());
+                }
+                catch { }
+            }
+            GridInkCanvasSelectionCover.Visibility = Visibility.Collapsed;
+            inkCanvas.IsManipulationEnabled = true;
         }
 
         /// <summary>墨迹平滑（FitToCurve，主设置 isFitToCurve；由 MainWindow 注入，作用于新笔画）。</summary>
