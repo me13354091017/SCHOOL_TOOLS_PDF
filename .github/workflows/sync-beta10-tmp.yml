@@ -1,0 +1,31 @@
+name: Sync beta10 PPT patch
+
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-beta10-tmp.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Download and apply patch
+        run: |
+          set -e
+          curl -L --retry 5 --retry-all-errors --retry-delay 5 --max-time 300 -o /tmp/patch.zip 'https://aka.doubaocdn.com/s/CktH8ou4SP'
+          unzip -o /tmp/patch.zip -d .
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo 'no changes'
+          else
+            git commit -m 'feat(ppt): 支持动画与内嵌视频播放并修复显示比例'
+            git push origin HEAD:main
+          fi
