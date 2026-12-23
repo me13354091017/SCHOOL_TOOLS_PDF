@@ -330,6 +330,10 @@ public class AppSettings
     [JsonPropertyName("isVideoPlaybackEnabled")]
     public bool IsVideoPlaybackEnabled { get; set; } = false;
 
+    /// <summary>启用 PPT 放映测试功能：主界面与文件菜单显示“PPT 放映”，可打开 .pptx 逐页放映并用底部浮动栏批注。</summary>
+    [JsonPropertyName("isPptPlaybackEnabled")]
+    public bool IsPptPlaybackEnabled { get; set; } = false;
+
     // ══ 应用更新 ══
 
     /// <summary>启用自动检查更新：启动时自动检查并下载更新，退出应用时自动安装更新。</summary>

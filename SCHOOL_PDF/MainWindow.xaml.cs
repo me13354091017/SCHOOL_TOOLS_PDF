@@ -621,6 +621,7 @@ public partial class MainWindow : Window
         Board.PdfOpenRequested += path => _ = OpenPdfFromBoardAsync(path);
         // 测试功能：视频播放器事件 / 截图批注视图初始化（XAML 已加载，DataContext 就绪）
         InitializeVideoFeature();
+        InitializePptFeature();
         // 设置页首次布局预热（NavigationView 模板化代价大，避免第一次打开设置滑入动画被吃掉）
         Loaded += (_, _) => WarmUpSettingsView();
         // 关联双击启动：构造期（窗口显示前）先立起加载页，首帧直接呈现"正在打开"，
@@ -2063,7 +2064,13 @@ public partial class MainWindow : Window
     public bool ClearCurrentPageInk()
     {
         PageModel? page;
-        if (_viewModel.IsVideoWorkspaceVisible)
+        if (_viewModel.IsPptWorkspaceVisible)
+        {
+            page = _viewModel.CurrentPptSlide;
+            if (page == null)
+                return false;
+        }
+        else if (_viewModel.IsVideoWorkspaceVisible)
         {
             page = GetActiveVideoPage();
             if (page == null)
@@ -2608,7 +2615,7 @@ public partial class MainWindow : Window
             return;
 
         _trackedStrokePages[page.Strokes] = page.PageIndex;
-        if (page.IsVideoScreenshot)
+        if (page.IsVideoScreenshot || page.IsPptSlide)
             _videoStrokeCollections.Add(page.Strokes);
         page.Strokes.StrokesChanged += PageStrokes_StrokesChanged;
     }

@@ -365,6 +365,12 @@
                                     <ic:FluentIcon Icon="VideoClip" IconVariant="Regular" FontSize="24"/>
                                 </MenuItem.Icon>
                             </MenuItem>
+                            <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="打开 PPT" Click="OpenPpt_Click"
+                                      Visibility="{Binding IsPptPlaybackEnabled, Converter={StaticResource BoolToVisibility}}">
+                                <MenuItem.Icon>
+                                    <ic:FluentIcon Icon="SlidePlay" IconVariant="Regular" FontSize="24"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
                             <MenuItem Style="{StaticResource SubMenuItemStyle}" Header="保存到原 PDF" Click="SaveAnnotationsToPdf_Click">
                                 <MenuItem.Icon>
                                     <ic:FluentIcon Icon="Save" IconVariant="Regular" FontSize="24"/>
@@ -814,6 +820,20 @@
                             </StackPanel>
                         </Button>
 
+                        <Button Click="OpenPpt_Click"
+                                Visibility="{Binding IsPptPlaybackEnabled, Converter={StaticResource BoolToVisibility}}"
+                                ui:ControlHelper.CornerRadius="8"
+                                Width="150" Height="150"
+                                Padding="0" FontSize="16" Cursor="Hand"
+                                Margin="16,0,0,0">
+                            <StackPanel Orientation="Vertical">
+                                <ic:FluentIcon Icon="SlidePlay" IconVariant="Regular" FontSize="48"
+                                               HorizontalAlignment="Center"/>
+                                <TextBlock Text="打开 PPT" FontSize="16" Margin="0,12,0,0"
+                                           HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
                         <Button Command="{Binding OpenSettingsCommand}"
                                 ui:ControlHelper.CornerRadius="8"
                                 Width="150" Height="150"
@@ -856,24 +876,20 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Click="VideoGoHome_Click" Padding="10,6" Margin="0,0,6,0" Cursor="Hand" ToolTip="关闭视频并回到主页">
-                            <StackPanel Orientation="Horizontal">
-                                <ic:FluentIcon Icon="Home" IconVariant="Regular" FontSize="18"/>
-                                <TextBlock Text="回到主页" Margin="6,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
+                        <Button Click="VideoGoHome_Click" Padding="8,6" Margin="0,0,4,0" Cursor="Hand" ToolTip="回到主页">
+                            <ic:FluentIcon Icon="Home" IconVariant="Regular" FontSize="18"/>
                         </Button>
-                        <Button Click="OpenVideo_Click" Padding="10,6" Cursor="Hand" ToolTip="选择其他视频文件">
-                            <StackPanel Orientation="Horizontal">
-                                <ic:FluentIcon Icon="FolderOpen" IconVariant="Regular" FontSize="18"/>
-                                <TextBlock Text="打开视频" Margin="6,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
+                        <Button Click="OpenVideo_Click" Padding="8,6" Cursor="Hand" ToolTip="打开视频">
+                            <ic:FluentIcon Icon="FolderOpen" IconVariant="Regular" FontSize="18"/>
                         </Button>
                     </StackPanel>
 
                     <!-- 播放控制（播放模式） -->
                     <StackPanel x:Name="VideoPlaybackControls" Grid.Column="1" Orientation="Horizontal"
                                 HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <Button x:Name="VideoPlayPauseButton" Click="VideoPlayPause_Click" MinWidth="64" Padding="10,6" Cursor="Hand" Content="播放"/>
+                        <Button x:Name="VideoPlayPauseButton" Click="VideoPlayPause_Click" MinWidth="40" Padding="8,5" Cursor="Hand" ToolTip="播放">
+                            <ic:FluentIcon x:Name="VideoPlayPauseIcon" Icon="Play" IconVariant="Regular" FontSize="18"/>
+                        </Button>
                         <TextBlock x:Name="VideoCurrentTimeText" Text="00:00" VerticalAlignment="Center"
                                    Foreground="{DynamicResource ToolbarForegroundBrush}" Margin="10,0,4,0" FontSize="12"/>
                         <Slider x:Name="VideoSeekSlider" Width="240" VerticalAlignment="Center"
@@ -886,12 +902,20 @@
                     <!-- 截图批注控制（批注模式） -->
                     <StackPanel x:Name="VideoAnnotationControls" Grid.Column="1" Orientation="Horizontal"
                                 HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
-                        <Button Click="VideoBackToPlayer_Click" Padding="10,6" Margin="0,0,6,0" Cursor="Hand" Content="返回视频"/>
-                        <Button x:Name="VideoPrevScreenshotButton" Click="VideoPrevScreenshot_Click" Padding="10,6" Cursor="Hand" Content="上一张"/>
-                        <TextBlock x:Name="VideoScreenshotCounterText" Text="截图 0/0" VerticalAlignment="Center"
-                                   Foreground="{DynamicResource ToolbarForegroundBrush}" Margin="10,0" FontSize="13"/>
-                        <Button x:Name="VideoNextScreenshotButton" Click="VideoNextScreenshot_Click" Padding="10,6" Cursor="Hand" Content="下一张"/>
-                        <Button x:Name="VideoSaveScreenshotButton" Click="VideoSaveScreenshot_Click" Padding="12,6" Margin="10,0,0,0" Cursor="Hand" Content="保存批注截图"/>
+                        <Button Click="VideoBackToPlayer_Click" Padding="8,6" Margin="0,0,4,0" Cursor="Hand" ToolTip="返回视频">
+                            <ic:FluentIcon Icon="ArrowLeft" IconVariant="Regular" FontSize="18"/>
+                        </Button>
+                        <Button x:Name="VideoPrevScreenshotButton" Click="VideoPrevScreenshot_Click" Padding="8,6" Cursor="Hand" ToolTip="上一张">
+                            <ic:FluentIcon Icon="ChevronLeft" IconVariant="Regular" FontSize="18"/>
+                        </Button>
+                        <TextBlock x:Name="VideoScreenshotCounterText" Text="0/0" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource ToolbarForegroundBrush}" Margin="8,0" FontSize="13"/>
+                        <Button x:Name="VideoNextScreenshotButton" Click="VideoNextScreenshot_Click" Padding="8,6" Cursor="Hand" ToolTip="下一张">
+                            <ic:FluentIcon Icon="ChevronRight" IconVariant="Regular" FontSize="18"/>
+                        </Button>
+                        <Button x:Name="VideoSaveScreenshotButton" Click="VideoSaveScreenshot_Click" Padding="8,6" Margin="6,0,0,0" Cursor="Hand" ToolTip="保存批注截图">
+                            <ic:FluentIcon Icon="SaveImage" IconVariant="Regular" FontSize="18"/>
+                        </Button>
                     </StackPanel>
 
                     <!-- 右侧：文件名 / 截取按钮 / 音量 -->
@@ -899,15 +923,13 @@
                         <TextBlock x:Name="VideoTitleText" MaxWidth="160" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource SecondaryForegroundBrush}" Margin="0,0,10,0" FontSize="12"/>
-                        <Button x:Name="VideoCaptureButton" Click="VideoCapture_Click" Padding="12,6" Margin="0,0,8,0"
-                                Cursor="Hand" ToolTip="截取当前视频画面并进入批注（可用底部浮动栏书写、擦除、形状批注）">
-                            <StackPanel Orientation="Horizontal">
-                                <ic:FluentIcon Icon="VideoClip" IconVariant="Regular" FontSize="18"/>
-                                <TextBlock Text="截取画面批注" Margin="6,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
+                        <Button x:Name="VideoCaptureButton" Click="VideoCapture_Click" Padding="8,6" Margin="0,0,8,0"
+                                Cursor="Hand" ToolTip="截取画面批注">
+                            <ic:FluentIcon Icon="Camera" IconVariant="Regular" FontSize="18"/>
                         </Button>
                         <StackPanel x:Name="VideoVolumePanel" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="音量" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryForegroundBrush}" FontSize="12" Margin="0,0,4,0"/>
+                            <ic:FluentIcon Icon="Speaker2" IconVariant="Regular" FontSize="16" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SecondaryForegroundBrush}" Margin="0,0,4,0" ToolTip="音量"/>
                             <Slider x:Name="VideoVolumeSlider" Width="80" VerticalAlignment="Center"
                                     Minimum="0" Maximum="100" Value="80" ValueChanged="VideoVolumeSlider_ValueChanged"/>
                         </StackPanel>
@@ -921,8 +943,8 @@
                     <Border Background="#FF111111" CornerRadius="8" ClipToBounds="True">
                         <Grid x:Name="VideoPlayerStage">
                             <ink:VideoSurface x:Name="VideoSurface" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" IsHitTestVisible="False"/>
-                            <TextBlock x:Name="VideoEmptyHint" Text="选择视频文件开始播放" FontSize="18"
-                                       Foreground="#CCFFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            <ic:FluentIcon x:Name="VideoEmptyIcon" Icon="VideoClip" IconVariant="Regular" FontSize="72"
+                                       Foreground="#66FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                             <!-- 播放中的实时批注层：与 VideoSurface 绘制的视频等比、同位置；布局缩放与 PDF 页面一致，输入坐标稳定 -->
                             <Grid x:Name="VideoPlaybackInkHost" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
                                 <Grid.LayoutTransform>
@@ -1001,12 +1023,122 @@
                                                PreviewTouchUp="PageCanvas_ShapePreviewTouchUp"/>
                         </Grid>
                     </Grid>
-                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
-                            Background="#88000000" CornerRadius="4" Padding="8,4" IsHitTestVisible="False">
-                        <TextBlock x:Name="VideoAnnotationHintText" Text="使用底部浮动栏批注当前截图"
-                                   Foreground="White" FontSize="12"/>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- ═══ PPT 放映与批注工作区（测试功能）═══
+             ZIndex 5：盖住 PDF 内容区，但低于 InkBar(10)/选择工具栏(12)/设置(40)/加载页(45)/画板(50) -->
+        <Grid x:Name="PptWorkspace" Grid.Row="1" Panel.ZIndex="5"
+              Background="{DynamicResource AppBackgroundBrush}"
+              Visibility="{Binding IsPptWorkspaceVisible, Converter={StaticResource BoolToVisibility}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- 顶部控制栏 -->
+            <Border Grid.Row="0" Background="{DynamicResource ToolbarBackgroundBrush}"
+                    BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,0,0,1"
+                    Padding="12,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Click="PptGoHome_Click" Padding="8,6" Margin="0,0,4,0" Cursor="Hand" ToolTip="回到主页">
+                            <ic:FluentIcon Icon="Home" IconVariant="Regular" FontSize="18"/>
+                        </Button>
+                        <Button Click="OpenPpt_Click" Padding="8,6" Cursor="Hand" ToolTip="打开其他 PPT">
+                            <ic:FluentIcon Icon="FolderOpen" IconVariant="Regular" FontSize="18"/>
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal"
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Button x:Name="PptPrevButton" Click="PptPrev_Click" Padding="8,6" Cursor="Hand" ToolTip="上一页">
+                            <ic:FluentIcon Icon="ChevronLeft" IconVariant="Regular" FontSize="18"/>
+                        </Button>
+                        <TextBlock x:Name="PptPageCounterText" Text="0/0" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource ToolbarForegroundBrush}" Margin="10,0" FontSize="13"/>
+                        <Button x:Name="PptNextButton" Click="PptNext_Click" Padding="8,6" Cursor="Hand" ToolTip="下一页">
+                            <ic:FluentIcon Icon="ChevronRight" IconVariant="Regular" FontSize="18"/>
+                        </Button>
+                    </StackPanel>
+
+                    <TextBlock x:Name="PptTitleText" Grid.Column="2" MaxWidth="240" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource SecondaryForegroundBrush}" FontSize="12"/>
+                </Grid>
+            </Border>
+
+            <!-- 幻灯片画面 / 批注 / 空态 / 渲染进度 -->
+            <Grid Grid.Row="1">
+                <Grid x:Name="PptSlideHost" Visibility="Collapsed">
+                    <Border Background="#FF111111" CornerRadius="8" ClipToBounds="True" Margin="16">
+                        <Grid x:Name="PptAnnotationHost" Margin="0">
+                            <!-- 与 PDF/视频批注同款 LayoutTransform 缩放，输入坐标稳定，支持底部浮动栏书写/擦除/形状/选择 -->
+                            <Grid x:Name="PptAnnotationScaleHost" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Grid.LayoutTransform>
+                                    <ScaleTransform x:Name="PptAnnotationScaleTransform" ScaleX="1" ScaleY="1"/>
+                                </Grid.LayoutTransform>
+                                <Grid x:Name="PptSlideSurface"
+                                      Width="{Binding CurrentPptSlide.ContentWidth}"
+                                      Height="{Binding CurrentPptSlide.ContentHeight}"
+                                      Background="Black">
+                                    <Image Source="{Binding CurrentPptSlide.Image}"
+                                           Width="{Binding CurrentPptSlide.ContentWidth}"
+                                           Height="{Binding CurrentPptSlide.ContentHeight}"
+                                           Stretch="Fill" IsHitTestVisible="False"
+                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <ink:PageInkCanvas x:Name="PptInkCanvas"
+                                                       Strokes="{Binding Strokes}"
+                                                       Width="{Binding ContentWidth}"
+                                                       Height="{Binding ContentHeight}"
+                                                       Background="Transparent"
+                                                       Cursor="Pen"
+                                                       Focusable="False"
+                                                       IsHitTestVisible="{Binding DataContext.InkTool.IsInkMode, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       EditingMode="{Binding DataContext.InkTool.EditingMode, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       DefaultDrawingAttributes="{Binding DataContext.InkTool.DrawingAttributes, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       ForceCursor="{Binding DataContext.InkTool.ForceCursor, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       DataContextChanged="PageInkCanvas_DataContextChanged"
+                                                       Loaded="InkCanvas_Loaded"
+                                                       Unloaded="InkCanvas_Unloaded"
+                                                       StrokeCollected="PageInkCanvas_StrokeCollected"
+                                                       SelectionChanged="PageInkCanvas_SelectionChanged"
+                                                       PreviewMouseDown="InkCanvas_PreviewMouseDown"
+                                                       PreviewMouseUp="InkCanvas_PreviewMouseUp"
+                                                       StrokeErasing="PageCanvas_StrokeErasing"
+                                                       TouchUp="InkCanvas_TouchUp"
+                                                       MouseDown="PageCanvas_ShapeMouseDown"
+                                                       MouseMove="PageCanvas_ShapeMouseMove"
+                                                       MouseUp="PageCanvas_ShapeMouseUp"
+                                                       TouchDown="PageCanvas_ShapeTouchDown"
+                                                       TouchMove="PageCanvas_ShapeTouchMove"
+                                                       PreviewTouchUp="PageCanvas_ShapePreviewTouchUp"/>
+                                </Grid>
+                            </Grid>
+                        </Grid>
                     </Border>
                 </Grid>
+
+                <StackPanel x:Name="PptEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <ic:FluentIcon Icon="SlidePlay" IconVariant="Regular" FontSize="64"
+                                   HorizontalAlignment="Center" Foreground="{DynamicResource SecondaryForegroundBrush}"/>
+                    <TextBlock x:Name="PptEmptyHintText" Text="选择 PPTX 文件开始放映" FontSize="16" Margin="0,12,0,0"
+                               HorizontalAlignment="Center" Foreground="{DynamicResource SecondaryForegroundBrush}"/>
+                </StackPanel>
+
+                <StackPanel x:Name="PptLoadingPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Visibility="Collapsed">
+                    <ui:ProgressRing IsActive="True" IsIndeterminate="True" Width="48" Height="48" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="PptLoadingText" Text="正在渲染 PPT…" FontSize="15" Margin="0,12,0,0"
+                               HorizontalAlignment="Center" Foreground="{DynamicResource SecondaryForegroundBrush}"/>
+                </StackPanel>
             </Grid>
         </Grid>
 

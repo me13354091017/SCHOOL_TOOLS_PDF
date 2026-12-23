@@ -1200,8 +1200,18 @@
                                                  OffContent="关" OnContent="开"/>
                             </ui:SettingsCard>
 
+                            <ui:SettingsCard Header="PPT 放映"
+                                            Description="启用后在主界面“打开 PDF”按钮旁显示“打开 PPT”，文件菜单也会出现入口。打开 .pptx 后逐页放映幻灯片，保留底部 PDF 批注浮动栏，可直接用画笔、橡皮、形状、选择等工具在幻灯片上批注，支持方向键/PageUp/PageDown/空格翻页。">
+                                <ui:SettingsCard.HeaderIcon>
+                                    <ic:FluentIcon Icon="SlidePlay" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
+                                </ui:SettingsCard.HeaderIcon>
+                                <ui:ToggleSwitch x:Name="PptPlaybackToggle"
+                                                 IsOn="{Binding IsPptPlaybackEnabled, Mode=TwoWay}"
+                                                 OffContent="关" OnContent="开"/>
+                            </ui:SettingsCard>
+
                             <ui:SettingsCard Header="说明"
-                                            Description="视频播放与截图批注为测试功能，当前会话内可多次截图并逐张切换批注；关闭视频或回到主页后不会写入 PDF 墨迹侧车。">
+                                            Description="视频播放/截图批注与 PPT 放映均为测试功能：当前会话内可多次截图并逐张切换批注，PPT 每一页的批注相互独立；关闭工作区或回到主页后不会写入 PDF 墨迹侧车。">
                                 <ui:SettingsCard.HeaderIcon>
                                     <ic:FluentIcon Icon="Info" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
                                 </ui:SettingsCard.HeaderIcon>

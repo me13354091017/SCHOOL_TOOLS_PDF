@@ -35,6 +35,11 @@ namespace SchoolPdf
             {
                 ToggleFullscreen();
                 e.Handled = true;
+                return;
+            }
+            if (_viewModel.IsPptWorkspaceVisible && HandlePptNavigationKey(e.Key))
+            {
+                e.Handled = true;
             }
         }
 

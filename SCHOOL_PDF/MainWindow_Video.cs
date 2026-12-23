@@ -68,11 +68,16 @@ public partial class MainWindow
         if (dialog.ShowDialog(this) != true)
             return;
 
-        // 视频与 PDF 工作区互斥：若当前有 PDF，先走正常关闭流程（保存/释放），再打开视频。
+        // 视频与 PDF/PPT 工作区互斥：若当前有 PDF，先走正常关闭流程（保存/释放），再打开视频。
         if (_viewModel.HasPdf)
             _viewModel.GoHomeCommand.Execute(null);
-        else if (_viewModel.IsVideoWorkspaceVisible)
-            CloseVideoWorkspace();
+        else
+        {
+            if (_viewModel.IsPptWorkspaceVisible)
+                ClosePptWorkspace();
+            if (_viewModel.IsVideoWorkspaceVisible)
+                CloseVideoWorkspace();
+        }
 
         OpenVideoFile(dialog.FileName);
     }
@@ -86,12 +91,13 @@ public partial class MainWindow
         }
 
         CloseVideoWorkspace();
+        if (_viewModel.IsPptWorkspaceVisible)
+            ClosePptWorkspace();
         _videoPath = path;
         _videoPendingPlay = true;
         _videoIsPlaying = false;
         VideoTitleText.Text = Path.GetFileName(path);
-        VideoEmptyHint.Text = "正在打开视频…";
-        VideoEmptyHint.Visibility = Visibility.Visible;
+        VideoEmptyIcon.Visibility = Visibility.Visible;
         VideoCurrentTimeText.Text = "00:00";
         VideoDurationText.Text = "00:00";
         _videoUpdatingSeek = true;
@@ -119,8 +125,7 @@ public partial class MainWindow
         {
             App.Log("Video.Open", ex);
             _videoPendingPlay = false;
-            VideoEmptyHint.Text = "无法打开视频：" + ex.Message;
-            VideoEmptyHint.Visibility = Visibility.Visible;
+            VideoEmptyIcon.Visibility = Visibility.Visible;
             UpdateVideoPlayUi();
             ShowFloatingTip("打开视频失败：" + ex.Message, iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Error);
         }
@@ -133,7 +138,7 @@ public partial class MainWindow
     {
         if (_videoClosing)
             return;
-        VideoEmptyHint.Visibility = Visibility.Collapsed;
+        VideoEmptyIcon.Visibility = Visibility.Collapsed;
         if (_videoPlayer.NaturalDuration.HasTimeSpan)
         {
             double seconds = Math.Max(0.001, _videoPlayer.NaturalDuration.TimeSpan.TotalSeconds);
@@ -178,8 +183,7 @@ public partial class MainWindow
         _videoIsPlaying = false;
         ResetVideoLivePage();
         string message = e.ErrorException?.Message ?? "未知错误";
-        VideoEmptyHint.Text = "视频播放失败：" + message;
-        VideoEmptyHint.Visibility = Visibility.Visible;
+        VideoEmptyIcon.Visibility = Visibility.Visible;
         UpdateVideoPlayUi();
         ShowFloatingTip("视频播放失败：" + message, iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Error);
     }
@@ -289,7 +293,8 @@ public partial class MainWindow
     {
         if (!_videoFeatureInitialized)
             return;
-        VideoPlayPauseButton.Content = _videoIsPlaying ? "暂停" : "播放";
+        VideoPlayPauseIcon.Icon = _videoIsPlaying ? FluentIcons.Common.Icon.Pause : FluentIcons.Common.Icon.Play;
+        VideoPlayPauseButton.ToolTip = _videoIsPlaying ? "暂停" : "播放";
         bool hasVideo = _videoPath != null && _videoPlayer.NaturalVideoWidth > 0 && _videoPlayer.NaturalVideoHeight > 0;
         VideoPlayPauseButton.IsEnabled = _videoPath != null && !_videoIsAnnotating;
         VideoCaptureButton.IsEnabled = hasVideo && !_videoIsAnnotating;
@@ -557,8 +562,8 @@ public partial class MainWindow
         int count = _viewModel.VideoScreenshots.Count;
         bool hasCurrent = _videoScreenshotIndex >= 0 && _videoScreenshotIndex < count && _viewModel.CurrentVideoScreenshot != null;
         VideoScreenshotCounterText.Text = hasCurrent
-            ? $"截图 {_videoScreenshotIndex + 1}/{count}"
-            : "截图 0/0";
+            ? $"{_videoScreenshotIndex + 1}/{count}"
+            : "0/0";
         VideoPrevScreenshotButton.IsEnabled = _videoScreenshotIndex > 0;
         VideoNextScreenshotButton.IsEnabled = hasCurrent && _videoScreenshotIndex < count - 1;
         VideoSaveScreenshotButton.IsEnabled = hasCurrent;
@@ -636,8 +641,7 @@ public partial class MainWindow
             try { _videoPlayer.Close(); } catch { }
             _videoPath = null;
             VideoSurface.Refresh();
-            VideoEmptyHint.Text = "选择视频文件开始播放";
-            VideoEmptyHint.Visibility = Visibility.Visible;
+            VideoEmptyIcon.Visibility = Visibility.Visible;
             VideoTitleText.Text = string.Empty;
             VideoCurrentTimeText.Text = "00:00";
             VideoDurationText.Text = "00:00";

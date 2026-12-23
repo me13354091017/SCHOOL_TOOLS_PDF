@@ -771,7 +771,12 @@ public partial class MainWindow
     {
         if (_viewModel.InkTool.ActiveTool != InkToolMode.Select) return;
         PageModel? page;
-        if (_viewModel.IsVideoWorkspaceVisible)
+        if (_viewModel.IsPptWorkspaceVisible)
+        {
+            page = _viewModel.CurrentPptSlide;
+            if (page == null) return;
+        }
+        else if (_viewModel.IsVideoWorkspaceVisible)
         {
             page = GetActiveVideoPage();
             if (page == null) return;
