@@ -773,7 +773,7 @@ public partial class MainWindow
         PageModel? page;
         if (_viewModel.IsVideoWorkspaceVisible)
         {
-            page = _viewModel.CurrentVideoScreenshot;
+            page = GetActiveVideoPage();
             if (page == null) return;
         }
         else

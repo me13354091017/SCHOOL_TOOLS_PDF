@@ -919,17 +919,51 @@
             <Grid Grid.Row="1">
                 <Grid x:Name="VideoPlayerHost" Margin="16">
                     <Border Background="#FF111111" CornerRadius="8" ClipToBounds="True">
-                        <Grid>
-                            <ink:VideoSurface x:Name="VideoSurface" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                        <Grid x:Name="VideoPlayerStage">
+                            <ink:VideoSurface x:Name="VideoSurface" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" IsHitTestVisible="False"/>
                             <TextBlock x:Name="VideoEmptyHint" Text="选择视频文件开始播放" FontSize="18"
-                                       Foreground="#CCFFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                       Foreground="#CCFFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            <!-- 播放中的实时批注层：与 VideoSurface 绘制的视频等比、同位置；布局缩放与 PDF 页面一致，输入坐标稳定 -->
+                            <Grid x:Name="VideoPlaybackInkHost" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                                <Grid.LayoutTransform>
+                                    <ScaleTransform x:Name="VideoPlaybackScaleTransform" ScaleX="1" ScaleY="1"/>
+                                </Grid.LayoutTransform>
+                                <ink:PageInkCanvas x:Name="VideoPlaybackInkCanvas"
+                                                   Strokes="{Binding Strokes}"
+                                                   Background="Transparent"
+                                                   Cursor="Pen"
+                                                   Focusable="False"
+                                                   IsHitTestVisible="{Binding DataContext.InkTool.IsInkMode, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                   EditingMode="{Binding DataContext.InkTool.EditingMode, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                   DefaultDrawingAttributes="{Binding DataContext.InkTool.DrawingAttributes, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                   ForceCursor="{Binding DataContext.InkTool.ForceCursor, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                   DataContextChanged="PageInkCanvas_DataContextChanged"
+                                                   Loaded="InkCanvas_Loaded"
+                                                   Unloaded="InkCanvas_Unloaded"
+                                                   StrokeCollected="PageInkCanvas_StrokeCollected"
+                                                   SelectionChanged="PageInkCanvas_SelectionChanged"
+                                                   PreviewMouseDown="InkCanvas_PreviewMouseDown"
+                                                   PreviewMouseUp="InkCanvas_PreviewMouseUp"
+                                                   StrokeErasing="PageCanvas_StrokeErasing"
+                                                   TouchUp="InkCanvas_TouchUp"
+                                                   MouseDown="PageCanvas_ShapeMouseDown"
+                                                   MouseMove="PageCanvas_ShapeMouseMove"
+                                                   MouseUp="PageCanvas_ShapeMouseUp"
+                                                   TouchDown="PageCanvas_ShapeTouchDown"
+                                                   TouchMove="PageCanvas_ShapeTouchMove"
+                                                   PreviewTouchUp="PageCanvas_ShapePreviewTouchUp"/>
+                            </Grid>
                         </Grid>
                     </Border>
                 </Grid>
 
                 <Grid x:Name="VideoAnnotationHost" Margin="16" Visibility="Collapsed">
-                    <Viewbox x:Name="VideoAnnotationViewbox" Stretch="Uniform"
-                             HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <!-- 用 LayoutTransform 按显示区域缩放 1920×1080 原尺寸批注面（与 PDF 页面缩放同款），
+                         避免 Viewbox 变换下 InkCanvas/时间笔锋输入坐标异常导致无法落笔 -->
+                    <Grid x:Name="VideoAnnotationScaleHost" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Grid.LayoutTransform>
+                            <ScaleTransform x:Name="VideoAnnotationScaleTransform" ScaleX="1" ScaleY="1"/>
+                        </Grid.LayoutTransform>
                         <Grid x:Name="VideoAnnotationSurface"
                               Width="{Binding CurrentVideoScreenshot.ContentWidth}"
                               Height="{Binding CurrentVideoScreenshot.ContentHeight}"
@@ -940,7 +974,6 @@
                                    Stretch="Fill" IsHitTestVisible="False"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <ink:PageInkCanvas x:Name="VideoInkCanvas"
-                                               DataContext="{Binding CurrentVideoScreenshot}"
                                                Strokes="{Binding Strokes}"
                                                Width="{Binding ContentWidth}"
                                                Height="{Binding ContentHeight}"
@@ -951,6 +984,7 @@
                                                EditingMode="{Binding DataContext.InkTool.EditingMode, RelativeSource={RelativeSource AncestorType=Window}}"
                                                DefaultDrawingAttributes="{Binding DataContext.InkTool.DrawingAttributes, RelativeSource={RelativeSource AncestorType=Window}}"
                                                ForceCursor="{Binding DataContext.InkTool.ForceCursor, RelativeSource={RelativeSource AncestorType=Window}}"
+                                               DataContextChanged="PageInkCanvas_DataContextChanged"
                                                Loaded="InkCanvas_Loaded"
                                                Unloaded="InkCanvas_Unloaded"
                                                StrokeCollected="PageInkCanvas_StrokeCollected"
@@ -966,7 +1000,7 @@
                                                TouchMove="PageCanvas_ShapeTouchMove"
                                                PreviewTouchUp="PageCanvas_ShapePreviewTouchUp"/>
                         </Grid>
-                    </Viewbox>
+                    </Grid>
                     <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
                             Background="#88000000" CornerRadius="4" Padding="8,4" IsHitTestVisible="False">
                         <TextBlock x:Name="VideoAnnotationHintText" Text="使用底部浮动栏批注当前截图"

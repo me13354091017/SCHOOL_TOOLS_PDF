@@ -1,8 +1,9 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Ink;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -12,7 +13,7 @@ using SchoolPdf.ViewModels;
 
 namespace SchoolPdf;
 
-/// <summary>测试功能：视频播放、当前画面截图与批注（复用底部 PDF 浮动批注栏及页面墨迹管线）。</summary>
+/// <summary>测试功能：视频播放、播放中实时批注、当前画面截图与批注（复用底部 PDF 浮动批注栏及页面墨迹管线）。</summary>
 public partial class MainWindow
 {
     private readonly MediaPlayer _videoPlayer = new() { ScrubbingEnabled = true, Volume = 0.8 };
@@ -26,8 +27,9 @@ public partial class MainWindow
     private bool _videoIsAnnotating;
     private bool _videoClosing;
     private int _videoScreenshotIndex = -1;
+    private PageModel? _videoLivePage;   // 播放中的实时批注页（与视频同宽高，不写入侧车）
 
-    /// <summary>构造期初始化视频播放器事件、播放/音量控件与截图批注视图尺寸监听。</summary>
+    /// <summary>构造期初始化视频播放器事件、播放/音量控件与批注视图尺寸监听。</summary>
     private void InitializeVideoFeature()
     {
         if (_videoFeatureInitialized)
@@ -45,8 +47,8 @@ public partial class MainWindow
 
         _viewModel.VideoWorkspaceCloseRequested += CloseVideoWorkspace;
 
-        VideoAnnotationViewbox.SizeChanged += (_, _) => UpdateVideoAnnotationScale();
         VideoAnnotationHost.SizeChanged += (_, _) => UpdateVideoAnnotationScale();
+        VideoPlayerStage.SizeChanged += (_, _) => UpdateVideoAnnotationScale();
         VideoWorkspace.SizeChanged += (_, _) => UpdateVideoAnnotationScale();
 
         UpdateVideoPlayUi();
@@ -103,7 +105,7 @@ public partial class MainWindow
         UpdateVideoPlayUi();
         UpdateVideoScreenshotUi();
 
-        // 保留底部浮动批注栏：未选择工具时默认画笔，方便截图后直接写。
+        // 保留底部浮动批注栏：未选择工具时默认画笔，播放中即可直接批注、截图后也可直接写。
         if (_viewModel.InkTool.ActiveTool == InkToolMode.None)
             InkBar.SetToolExternal(InkToolMode.Pen);
         InkBar.RestoreMenuControlsFromVm();
@@ -141,6 +143,13 @@ public partial class MainWindow
             _videoUpdatingSeek = false;
             VideoDurationText.Text = FormatVideoTime(_videoPlayer.NaturalDuration.TimeSpan);
         }
+        int vw = _videoPlayer.NaturalVideoWidth;
+        int vh = _videoPlayer.NaturalVideoHeight;
+        if (vw > 0 && vh > 0)
+        {
+            EnsureVideoLivePage(vw, vh);
+            _viewModel.InkTool.ClearHistory();
+        }
         VideoSurface.Refresh();
         if (_videoPendingPlay)
         {
@@ -148,6 +157,7 @@ public partial class MainWindow
             StartVideoPlayback();
         }
         UpdateVideoPlayUi();
+        UpdateVideoAnnotationScale();
     }
 
     private void VideoPlayer_MediaEnded(object? sender, EventArgs e)
@@ -166,12 +176,56 @@ public partial class MainWindow
             return;
         _videoPendingPlay = false;
         _videoIsPlaying = false;
+        ResetVideoLivePage();
         string message = e.ErrorException?.Message ?? "未知错误";
         VideoEmptyHint.Text = "视频播放失败：" + message;
         VideoEmptyHint.Visibility = Visibility.Visible;
         UpdateVideoPlayUi();
         ShowFloatingTip("视频播放失败：" + message, iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Error);
     }
+
+    /// <summary>为已打开的视频创建播放中批注页：坐标系 = 视频原始宽高，随画面等比布局缩放。</summary>
+    private void EnsureVideoLivePage(int videoWidth, int videoHeight)
+    {
+        ResetVideoLivePage();
+        var page = new PageModel
+        {
+            PageIndex = -1,
+            IsVideoScreenshot = true,
+            ContentWidth = videoWidth,
+            ContentHeight = videoHeight,
+            Width = videoWidth,
+            Height = videoHeight
+        };
+        _videoLivePage = page;
+        VideoPlaybackInkCanvas.Width = videoWidth;
+        VideoPlaybackInkCanvas.Height = videoHeight;
+        VideoPlaybackInkCanvas.DataContext = page;
+        VideoPlaybackScaleTransform.ScaleX = 1;
+        VideoPlaybackScaleTransform.ScaleY = 1;
+        VideoPlaybackInkHost.Visibility = _videoIsAnnotating ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>释放播放中批注页（先落账在绘湿墨并解除笔画跟踪，画布本身保留复用）。</summary>
+    private void ResetVideoLivePage()
+    {
+        if (VideoPlaybackInkCanvas.DataContext is PageModel oldCanvasPage)
+        {
+            try { VideoPlaybackInkCanvas.CommitPendingForSave(); } catch { }
+            UntrackStrokeCollection(oldCanvasPage.Strokes);
+        }
+        if (_videoLivePage is { } old)
+            UntrackStrokeCollection(old.Strokes);
+        _videoLivePage = null;
+        VideoPlaybackInkCanvas.DataContext = null;
+        VideoPlaybackInkCanvas.Width = 0;
+        VideoPlaybackInkCanvas.Height = 0;
+        VideoPlaybackInkHost.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>当前视频工作区正在批注的页面：播放中=实时批注页，截图模式=当前截图。</summary>
+    private PageModel? GetActiveVideoPage()
+        => _videoIsAnnotating ? _viewModel.CurrentVideoScreenshot : _videoLivePage;
 
     private void StartVideoPlayback()
     {
@@ -284,6 +338,8 @@ public partial class MainWindow
             _videoIsPlaying = false;
             UpdateVideoPlayUi();
         }
+        // 先把播放中的在绘墨迹落进实时批注页，随截屏一起带入截图批注。
+        try { VideoPlaybackInkCanvas.CommitPendingForSave(); } catch { }
         // 等待一帧让暂停后的画面稳定，再抓取当前帧。
         await Task.Delay(90);
         if (!_viewModel.IsVideoWorkspaceVisible || !string.Equals(_videoPath, capturePath, StringComparison.Ordinal))
@@ -306,14 +362,32 @@ public partial class MainWindow
             Height = frame.PixelHeight,
             Image = frame
         };
+        // 播放中已写的批注按坐标比例复制进截图（截图可能因长边限制小于原始视频分辨率）。
+        if (_videoLivePage is { } live && live.Strokes.Count > 0
+            && live.ContentWidth > 0 && live.ContentHeight > 0)
+        {
+            double sx = frame.PixelWidth / (double)live.ContentWidth;
+            double sy = frame.PixelHeight / (double)live.ContentHeight;
+            foreach (Stroke stroke in live.Strokes)
+                page.Strokes.Add(PageModel.ScaleStroke(stroke, sx, sy));
+        }
         _viewModel.VideoScreenshots.Add(page);
         _videoScreenshotIndex = _viewModel.VideoScreenshots.Count - 1;
         _viewModel.CurrentVideoScreenshot = page;
+        VideoInkCanvas.DataContext = page;
         _viewModel.InkTool.ClearHistory();
         ClearPdfSelection();
         SetVideoAnnotationMode(true);
         UpdateVideoScreenshotUi();
-        _ = Dispatcher.BeginInvoke(new Action(UpdateVideoAnnotationScale), DispatcherPriority.Loaded);
+        // 布局完成后按实际显示区域同步笔宽/橡皮/时间笔锋，并强制校准画布编辑模式与命中状态。
+        SyncPageEditingModes();
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            UpdateVideoAnnotationScale();
+            VideoAnnotationHost.UpdateLayout();
+            UpdateVideoAnnotationScale();
+            SyncPageEditingModes();
+        }), DispatcherPriority.Loaded);
     }
 
     /// <summary>把 MediaPlayer 当前暂停帧绘制到离屏 DrawingVisual 并栅格化为位图（最大长边 1920，控制内存）。</summary>
@@ -353,6 +427,8 @@ public partial class MainWindow
         _videoIsAnnotating = annotating;
         VideoPlayerHost.Visibility = annotating ? Visibility.Collapsed : Visibility.Visible;
         VideoAnnotationHost.Visibility = annotating ? Visibility.Visible : Visibility.Collapsed;
+        VideoPlaybackInkHost.Visibility = annotating || _videoLivePage == null
+            ? Visibility.Collapsed : Visibility.Visible;
         VideoPlaybackControls.Visibility = annotating ? Visibility.Collapsed : Visibility.Visible;
         VideoAnnotationControls.Visibility = annotating ? Visibility.Visible : Visibility.Collapsed;
         VideoCaptureButton.Visibility = annotating ? Visibility.Collapsed : Visibility.Visible;
@@ -369,34 +445,68 @@ public partial class MainWindow
         else
         {
             ClearPdfSelection();
-            _viewModel.VideoAnnotationScale = 1.0;
+            if (_videoLivePage != null)
+            {
+                if (_viewModel.InkTool.ActiveTool == InkToolMode.None)
+                    InkBar.SetToolExternal(InkToolMode.Pen);
+                InkBar.RestoreMenuControlsFromVm();
+            }
+            else
+            {
+                _viewModel.VideoAnnotationScale = 1.0;
+            }
             VideoSurface.Refresh();
+            Dispatcher.BeginInvoke(new Action(UpdateVideoAnnotationScale), DispatcherPriority.Loaded);
         }
         UpdateVideoPlayUi();
         UpdateVideoScreenshotUi();
     }
 
+    /// <summary>按宿主实际大小计算并应用批注层 LayoutTransform 缩放；同时同步笔宽、橡皮、时间笔锋与墨迹纠正。</summary>
     private void UpdateVideoAnnotationScale()
     {
-        if (!_videoIsAnnotating || _viewModel.CurrentVideoScreenshot is not { } page)
+        if (!_videoFeatureInitialized)
             return;
-        double width = page.ContentWidth;
-        double height = page.ContentHeight;
-        if (width <= 0 || height <= 0)
-            return;
-        double actualW = VideoAnnotationViewbox.ActualWidth;
-        double actualH = VideoAnnotationViewbox.ActualHeight;
-        if (actualW <= 0 || actualH <= 0)
+        double scale = 1.0;
+        if (_videoIsAnnotating && _viewModel.CurrentVideoScreenshot is { } page
+            && page.ContentWidth > 0 && page.ContentHeight > 0)
         {
-            actualW = VideoAnnotationHost.ActualWidth;
-            actualH = VideoAnnotationHost.ActualHeight;
+            double hostW = VideoAnnotationHost.ActualWidth;
+            double hostH = VideoAnnotationHost.ActualHeight;
+            if (hostW <= 0 || hostH <= 0)
+                return;
+            scale = Math.Min(hostW / page.ContentWidth, hostH / page.ContentHeight);
+            if (double.IsNaN(scale) || double.IsInfinity(scale) || scale <= 0.001)
+                scale = 1.0;
+            scale = Math.Clamp(scale, 0.02, 8.0);
+            if (Math.Abs(VideoAnnotationScaleTransform.ScaleX - scale) > 1e-6
+                || Math.Abs(VideoAnnotationScaleTransform.ScaleY - scale) > 1e-6)
+            {
+                VideoAnnotationScaleTransform.ScaleX = scale;
+                VideoAnnotationScaleTransform.ScaleY = scale;
+            }
         }
-        if (actualW <= 0 || actualH <= 0)
-            return;
-        double scale = Math.Min(actualW / width, actualH / height);
-        if (double.IsNaN(scale) || double.IsInfinity(scale) || scale <= 0.01)
+        else if (_videoLivePage is { } live && live.ContentWidth > 0 && live.ContentHeight > 0)
+        {
+            double hostW = VideoPlayerStage.ActualWidth;
+            double hostH = VideoPlayerStage.ActualHeight;
+            if (hostW <= 0 || hostH <= 0)
+                return;
+            scale = Math.Min(hostW / live.ContentWidth, hostH / live.ContentHeight);
+            if (double.IsNaN(scale) || double.IsInfinity(scale) || scale <= 0.001)
+                scale = 1.0;
+            scale = Math.Clamp(scale, 0.02, 8.0);
+            if (Math.Abs(VideoPlaybackScaleTransform.ScaleX - scale) > 1e-6
+                || Math.Abs(VideoPlaybackScaleTransform.ScaleY - scale) > 1e-6)
+            {
+                VideoPlaybackScaleTransform.ScaleX = scale;
+                VideoPlaybackScaleTransform.ScaleY = scale;
+            }
+        }
+        else
+        {
             scale = 1.0;
-        scale = Math.Clamp(scale, 0.05, 4.0);
+        }
         if (Math.Abs(_viewModel.VideoAnnotationScale - scale) > 1e-4)
             _viewModel.VideoAnnotationScale = scale;
         SyncInkDisplayScale();
@@ -425,14 +535,18 @@ public partial class MainWindow
             return;
         ClearPdfSelection();
         _videoScreenshotIndex = index;
-        _viewModel.CurrentVideoScreenshot = _viewModel.VideoScreenshots[index];
+        var page = _viewModel.VideoScreenshots[index];
+        _viewModel.CurrentVideoScreenshot = page;
+        VideoInkCanvas.DataContext = page;
         _viewModel.InkTool.ClearHistory();
         UpdateVideoScreenshotUi();
+        SyncPageEditingModes();
         Dispatcher.BeginInvoke(new Action(() =>
         {
             UpdateVideoAnnotationScale();
-            UpdateLayout();
+            VideoAnnotationHost.UpdateLayout();
             UpdateVideoAnnotationScale();
+            SyncPageEditingModes();
         }), DispatcherPriority.Loaded);
     }
 
@@ -457,12 +571,23 @@ public partial class MainWindow
         try
         {
             VideoInkCanvas.CommitPendingForSave();
-            VideoAnnotationSurface.UpdateLayout();
+            VideoAnnotationHost.UpdateLayout();
 
             int width = Math.Max(1, page.ContentWidth);
             int height = Math.Max(1, page.ContentHeight);
+            // 离屏全分辨率合成：原图 + 墨迹层（不依赖界面当前 LayoutTransform 缩放）
+            var inkBmp = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            inkBmp.Render(VideoInkCanvas);
+            var visual = new DrawingVisual();
+            using (DrawingContext dc = visual.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.Black, null, new Rect(0, 0, width, height));
+                if (page.Image is { } image)
+                    dc.DrawImage(image, new Rect(0, 0, width, height));
+                dc.DrawImage(inkBmp, new Rect(0, 0, width, height));
+            }
             var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-            rtb.Render(VideoAnnotationSurface);
+            rtb.Render(visual);
 
             string baseName = _videoPath != null
                 ? Path.GetFileNameWithoutExtension(_videoPath)
@@ -521,6 +646,11 @@ public partial class MainWindow
             VideoSeekSlider.Value = 0;
             _videoUpdatingSeek = false;
             _videoScreenshotIndex = -1;
+            try { VideoInkCanvas.CommitPendingForSave(); } catch { }
+            foreach (var shot in _viewModel.VideoScreenshots)
+                UntrackStrokeCollection(shot.Strokes);
+            VideoInkCanvas.DataContext = null;
+            ResetVideoLivePage();
             SetVideoAnnotationMode(false);
             if (hadWorkspace)
                 ClearPdfSelection();
