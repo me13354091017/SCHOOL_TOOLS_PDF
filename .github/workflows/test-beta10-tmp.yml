@@ -1,0 +1,69 @@
+name: Test beta10 PPT
+
+on:
+  push:
+    paths:
+      - '.github/workflows/test-beta10-tmp.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download OCR font and models
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Fonts' | Out-Null
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Ocr' | Out-Null
+          $font = 'SCHOOL_PDF/Resources/Fonts/NotoSansCJKsc-Regular.otf'
+          Invoke-WebRequest -Uri 'https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf' -OutFile $font -UseBasicParsing
+          if ((Get-FileHash $font -Algorithm SHA256).Hash.ToLower() -ne '2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b') { throw 'font hash mismatch' }
+          $models = @{
+            'eng.traineddata' = '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
+            'chi_sim.traineddata' = 'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730'
+          }
+          foreach ($name in $models.Keys) {
+            $dest = "SCHOOL_PDF/Resources/Ocr/$name"
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/$name" -OutFile $dest -UseBasicParsing
+            if ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -ne $models[$name]) { throw "$name hash mismatch" }
+          }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish win-x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj -c Release -r win-x64 --self-contained -o out --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
+
+      - name: Run self tests and publish status
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $exe = (Resolve-Path 'out/SCHOOL_TOOLS_PDF.exe').Path
+          & $exe --self-test-ppt "$PWD/beta10-ppt.txt"
+          $c1 = $LASTEXITCODE
+          & $exe --self-test-store "$PWD/beta10-store.txt"
+          $c2 = $LASTEXITCODE
+          $lines = @("ppt_exit=$c1", "store_exit=$c2", '---PPT---')
+          if (Test-Path 'beta10-ppt.txt') { $lines += Get-Content 'beta10-ppt.txt' -Encoding UTF8 }
+          $lines += '---STORE---'
+          if (Test-Path 'beta10-store.txt') { $lines += Get-Content 'beta10-store.txt' -Encoding UTF8 }
+          $lines | Set-Content 'beta10-selftest-status.txt' -Encoding UTF8
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          git add beta10-selftest-status.txt
+          git commit -m 'ci: beta10 本地自检结果'
+          git push origin HEAD:main
+          if ($c1 -ne 0 -or $c2 -ne 0) { exit 1 }
