@@ -1,6 +1,7 @@
 #nullable disable warnings
 
 using SchoolPdf.Board.Helpers;
+using SchoolPdf.Models;
 using SchoolPdf.ViewModels;
 using Microsoft.Win32;
 using System;
@@ -769,8 +770,17 @@ public partial class MainWindow
     public void ToggleSelectAllCurrentPageInk()
     {
         if (_viewModel.InkTool.ActiveTool != InkToolMode.Select) return;
-        if (_viewModel.CurrentPage < 1 || _viewModel.CurrentPage > _viewModel.Pages.Count) return;
-        var page = _viewModel.Pages[_viewModel.CurrentPage - 1];
+        PageModel? page;
+        if (_viewModel.IsVideoWorkspaceVisible)
+        {
+            page = _viewModel.CurrentVideoScreenshot;
+            if (page == null) return;
+        }
+        else
+        {
+            if (_viewModel.CurrentPage < 1 || _viewModel.CurrentPage > _viewModel.Pages.Count) return;
+            page = _viewModel.Pages[_viewModel.CurrentPage - 1];
+        }
         var canvas = _pageInkCanvases.FirstOrDefault(c => c.DataContext == page);
         if (canvas == null) return;                       // 当前页画布未加载：无墨迹可选，no-op
 

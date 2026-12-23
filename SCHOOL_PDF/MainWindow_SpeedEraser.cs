@@ -33,7 +33,7 @@ public partial class MainWindow
                   && _viewModel.InkTool.IsSpeedEraser
                   && canvas.EditingMode == InkCanvasEditingMode.EraseByPoint,
             () => Math.Max(1.0, _viewModel.InkTool.EraserSize),
-            () => Math.Max(0.05, _viewModel.DisplayScale),
+            () => Math.Max(0.05, _viewModel.InkDisplayScale),
             FlushEraserBatch,
             size =>
             {

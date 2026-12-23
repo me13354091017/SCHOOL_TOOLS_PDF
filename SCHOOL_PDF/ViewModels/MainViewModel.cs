@@ -185,6 +185,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (SetField(ref _hasPdf, value))
             {
                 OnPropertyChanged(nameof(IsToolbarVisible));
+                OnPropertyChanged(nameof(IsInkBarVisible));
+                OnPropertyChanged(nameof(InkDisplayScale));
                 OnPropertyChanged(nameof(WindowTitle));
             }
         }
@@ -220,8 +222,104 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public string WindowTitle =>
         IsOpeningPdf ? "正在打开 - SCHOOL_TOOLS_PDF"
         : IsSettingsVisible ? "应用设置 - SCHOOL_TOOLS_PDF"
+        : IsVideoWorkspaceVisible ? $"{VideoFileName} - SCHOOL_TOOLS_PDF"
         : HasPdf ? $"{PdfName} - SCHOOL_TOOLS_PDF"
         : "欢迎 - SCHOOL_TOOLS_PDF";
+
+    // ══ 测试功能：视频播放与截图批注 ══
+
+    /// <summary>设置里的“视频播放”开关（测试功能）；切换即保存。</summary>
+    public bool IsVideoPlaybackEnabled
+    {
+        get => Settings.IsVideoPlaybackEnabled;
+        set
+        {
+            if (Settings.IsVideoPlaybackEnabled == value)
+                return;
+            Settings.IsVideoPlaybackEnabled = value;
+            SettingsService.Save(Settings);
+            OnPropertyChanged();
+        }
+    }
+
+    private bool _isVideoWorkspaceVisible;
+    /// <summary>视频播放工作区是否显示（与 PDF 内容互斥）。</summary>
+    public bool IsVideoWorkspaceVisible
+    {
+        get => _isVideoWorkspaceVisible;
+        set
+        {
+            if (SetField(ref _isVideoWorkspaceVisible, value))
+            {
+                OnPropertyChanged(nameof(IsInkBarVisible));
+                OnPropertyChanged(nameof(InkDisplayScale));
+                OnPropertyChanged(nameof(WindowTitle));
+            }
+        }
+    }
+
+    private string _videoFileName = string.Empty;
+    public string VideoFileName
+    {
+        get => _videoFileName;
+        private set
+        {
+            if (SetField(ref _videoFileName, value))
+                OnPropertyChanged(nameof(WindowTitle));
+        }
+    }
+
+    /// <summary>浮动批注栏是否显示：打开 PDF 或视频工作区（含截图批注）时保留。</summary>
+    public bool IsInkBarVisible => HasPdf || IsVideoWorkspaceVisible;
+
+    /// <summary>视频画面截取的待批注页集合（仅当前会话，不写侧车）。</summary>
+    public ObservableCollection<PageModel> VideoScreenshots { get; } = new();
+
+    private PageModel? _currentVideoScreenshot;
+    public PageModel? CurrentVideoScreenshot
+    {
+        get => _currentVideoScreenshot;
+        set
+        {
+            if (SetField(ref _currentVideoScreenshot, value))
+                OnPropertyChanged(nameof(HasVideoScreenshot));
+        }
+    }
+    public bool HasVideoScreenshot => CurrentVideoScreenshot != null;
+
+    /// <summary>视频工作区需要释放播放器和截图资源（回到主页/打开 PDF/更换视频前触发）。</summary>
+    public event Action? VideoWorkspaceCloseRequested;
+
+    private double _videoAnnotationScale = 1.0;
+    /// <summary>视频截图批注层的显示缩放（由 Viewbox 实际比例计算）。</summary>
+    public double VideoAnnotationScale
+    {
+        get => _videoAnnotationScale;
+        set
+        {
+            if (SetField(ref _videoAnnotationScale, value))
+                OnPropertyChanged(nameof(InkDisplayScale));
+        }
+    }
+
+    /// <summary>当前墨迹面实际显示缩放：PDF 用页面缩放，视频截图批注用 Viewbox 缩放。</summary>
+    public double InkDisplayScale => IsVideoWorkspaceVisible ? VideoAnnotationScale : DisplayScale;
+
+    public void EnterVideoWorkspace(string fileName)
+    {
+        IsSettingsVisible = false;
+        VideoFileName = fileName;
+        IsVideoWorkspaceVisible = true;
+    }
+
+    public void ExitVideoWorkspace()
+    {
+        VideoScreenshots.Clear();
+        CurrentVideoScreenshot = null;
+        IsVideoWorkspaceVisible = false;
+        VideoFileName = string.Empty;
+        VideoAnnotationScale = 1.0;
+    }
 
     private bool _isOpenOpeningPdf;
 
@@ -1116,6 +1214,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         CurrentUInkSourcePath = null;
         CurrentUInkNeedsSaveAs = false;
         _currentUInkIdentity = null;
+        if (IsVideoWorkspaceVisible)
+        {
+            VideoWorkspaceCloseRequested?.Invoke();
+            ExitVideoWorkspace();
+        }
         IsOpeningPdf = true;   // 先显示加载页（不透明全屏，同时天然阻断再次点击）
         int generation = ++_openGeneration;
         // 保存后重开：本次打开沿用保存前的菜单/显示状态（不消费就作废，仅对紧接着的这一次打开有效）
@@ -1904,6 +2007,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         _openGeneration++;   // 作废在途的侧车恢复（晚到时发现代际不符直接丢弃）
         _preserveViewStateOnNextOpen = null;
+        VideoWorkspaceCloseRequested?.Invoke();
+        ExitVideoWorkspace();
         // 最开头 flush 旧库（Pages/滚动数据此时仍完整），随后置空防串写
         DocumentClosing?.Invoke();
         InkStore = null;

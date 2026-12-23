@@ -82,6 +82,7 @@ public partial class MainWindow : Window
     private StrokeCollection? AddedStroke;          // 面积擦拆分笔画累加器
     private StrokeCollection? _eraseTargetStrokes;  // 本批所属页集合
     private readonly Dictionary<StrokeCollection, int> _trackedStrokePages = new();
+    private readonly HashSet<StrokeCollection> _videoStrokeCollections = new();   // 视频截图页笔画集合：只走撤销/簿记，不写 PDF 侧车/缩略图
     private int _inkDiagLogBudget = 60;   // 诊断日志配额：记录前若干笔的落集合情况，避免长期写爆日志
     private readonly List<InkCanvas> _pageInkCanvases = new();                              // 页面画布（切橡皮时统一设置 EraserShape，保证黑板擦指针首显）
     private readonly HashSet<InkCanvas> _palmEraseCanvases = new();                          // 正在做手掌擦除的页面画布（面积擦历史需走平铺累加器，抬手统一恢复绑定）
@@ -481,11 +482,11 @@ public partial class MainWindow : Window
             if (e.PropertyName == nameof(MainViewModel.DisplayScale))
             {
                 SyncPdfScaleTransform();   // DisplayScale 变化同步写入 LayoutTransform，不依赖绑定调度延迟
-                _viewModel.InkTool.DisplayScale = _viewModel.DisplayScale;
-                UpdateInkCursor();   // 光标直径 = 实际粗细 × DisplayScale，缩放/缩略图面板开合时实时跟随
-                UpdateEraserShapes();   // 缩放变化时 EraserShape 页面坐标需反向补偿，保持屏幕擦除洞恒定
-                RefreshTimePressureArmed();   // 时间笔锋针尖宽度按 DisplayScale 换算，缩放时同步
-                _inkToShape.DisplayScale = _viewModel.DisplayScale;   // 墨迹纠正尺寸阈值随缩放换算
+                SyncInkDisplayScale();
+            }
+            else if (e.PropertyName == nameof(MainViewModel.InkDisplayScale))
+            {
+                SyncInkDisplayScale();     // 视频截图批注 Viewbox 缩放变化：笔宽/橡皮/时间笔锋/墨迹纠正同步
             }
             else if (e.PropertyName == nameof(MainViewModel.IsSettingsVisible))
             {
@@ -496,9 +497,9 @@ public partial class MainWindow : Window
                 ApplyOpeningBackdrop();   // 加载页全透明：切换下方内容显隐以呈现纯云母
             }
         };
-        _viewModel.InkTool.DisplayScale = _viewModel.DisplayScale;   // 初始同步
+        _viewModel.InkTool.DisplayScale = _viewModel.InkDisplayScale;   // 初始同步
         SyncPdfScaleTransform();
-        _inkToShape.DisplayScale = _viewModel.DisplayScale;          // 墨迹纠正初始同步
+        _inkToShape.DisplayScale = _viewModel.InkDisplayScale;          // 墨迹纠正初始同步
         // 墨迹纠正全局开关：单一真源 = Data\Settings.json（AppSettings.IsInkToShapeEnabled）。
         // 画板墨迹面板的开关改动经事件回流到 VM，再经 ApplyInkToShapeEnabled 推回画板（同值赋值不回环）。
         Board.InkToShapeChanged += enabled =>
@@ -618,6 +619,8 @@ public partial class MainWindow : Window
         Board.MiniToolBarModeChanged += OnBoardMiniToolBarModeChanged;
         // 画板「打开文件」：退出画板后按路径打开 PDF（与启动参数打开同一条链路）
         Board.PdfOpenRequested += path => _ = OpenPdfFromBoardAsync(path);
+        // 测试功能：视频播放器事件 / 截图批注视图初始化（XAML 已加载，DataContext 就绪）
+        InitializeVideoFeature();
         // 设置页首次布局预热（NavigationView 模板化代价大，避免第一次打开设置滑入动画被吃掉）
         Loaded += (_, _) => WarmUpSettingsView();
         // 关联双击启动：构造期（窗口显示前）先立起加载页，首帧直接呈现"正在打开"，
@@ -827,7 +830,9 @@ public partial class MainWindow : Window
     private void OnBoardMiniToolBarModeChanged(bool windowed)
     {
         Panel.SetZIndex(InkBar, windowed ? 90 : 10);
-        InkBar.Visibility = Visibility.Visible;
+        // 不覆盖绑定：仅当没有 Visibility 绑定时才兜底置 Visible，避免破坏 IsInkBarVisible 绑定
+        if (BindingOperations.GetBindingExpression(InkBar, VisibilityProperty) == null)
+            InkBar.Visibility = Visibility.Visible;
         // 窗口化画板书写期间，下方 PDF 区域保持不变：缓存为单张位图，避免每帧墨迹更新重新合成 PDF 大图层。
         if (PagesScrollViewer != null)
         {
@@ -854,7 +859,8 @@ public partial class MainWindow : Window
         // 全屏纯黑板用画板自带底栏，PDF 浮动栏压在黑板（ZIndex 50）之下不显示；
         // 只有窗口化「板中板」才把浮动栏浮到最上层（由 MiniToolBarModeChanged 切换到 90）。
         Panel.SetZIndex(InkBar, enter && Board.IsMiniToolBarMode ? 90 : 10);
-        InkBar.Visibility = Visibility.Visible;
+        if (BindingOperations.GetBindingExpression(InkBar, VisibilityProperty) == null)
+            InkBar.Visibility = Visibility.Visible;
         InkBar.IsBoardActive = enter;
         Board.ApplyFloatBarPen(_viewModel.InkTool.DrawingAttributes, _viewModel.InkTool.DisplayScale, enter);
         if (enter)
@@ -2056,9 +2062,19 @@ public partial class MainWindow : Window
     /// 返回是否成功清空（页码非法或本就无墨迹=false，调用方据此决定是否切换模式/关菜单）。</summary>
     public bool ClearCurrentPageInk()
     {
-        if (_viewModel.CurrentPage < 1 || _viewModel.CurrentPage > _viewModel.Pages.Count)
-            return false;
-        var page = _viewModel.Pages[_viewModel.CurrentPage - 1];
+        PageModel? page;
+        if (_viewModel.IsVideoWorkspaceVisible)
+        {
+            page = _viewModel.CurrentVideoScreenshot;
+            if (page == null)
+                return false;
+        }
+        else
+        {
+            if (_viewModel.CurrentPage < 1 || _viewModel.CurrentPage > _viewModel.Pages.Count)
+                return false;
+            page = _viewModel.Pages[_viewModel.CurrentPage - 1];
+        }
         var removed = new StrokeCollection(page.Strokes);
         bool hadShapes = page.Shapes.Count > 0;
         if (removed.Count == 0 && !hadShapes)
@@ -2386,7 +2402,7 @@ public partial class MainWindow : Window
         {
             if (canvas is not PageInkCanvas pageCanvas)
                 continue;
-            pageCanvas.Controller.DisplayScale = _viewModel.DisplayScale;
+            pageCanvas.Controller.DisplayScale = _viewModel.InkDisplayScale;
             pageCanvas.Controller.PressureEnabled = _viewModel.InkTool.PressureEnabled;
             pageCanvas.Controller.InkeysSoftPen = inkeysSoftPen;
             pageCanvas.Controller.GrowMs = _viewModel.Settings.TimePenGrowMs;
@@ -2471,18 +2487,29 @@ public partial class MainWindow : Window
         {
             double d = (_viewModel.InkTool.SpeedEraserScreenSize > 0
                 ? _viewModel.InkTool.SpeedEraserScreenSize
-                : _viewModel.InkTool.EraserSize) / Math.Max(0.05, _viewModel.DisplayScale);
+                : _viewModel.InkTool.EraserSize) / Math.Max(0.05, _viewModel.InkDisplayScale);
             foreach (var canvas in _pageInkCanvases)
                 canvas.EraserShape = new EllipseStylusShape(d, d);
             return;
         }
-        double size = _viewModel.InkTool.EraserSize / _viewModel.DisplayScale;
+        double size = _viewModel.InkTool.EraserSize / _viewModel.InkDisplayScale;
         foreach (var canvas in _pageInkCanvases)
             canvas.EraserShape = new RectangleStylusShape(size, InkCircleCursor.EraserBoardHeight(size));
     }
 
     private void UpdateEraserShapes()
         => ApplyEraserShapeForMode(_viewModel.InkTool.IsStrokeEraser);
+
+    /// <summary>把当前墨迹面显示缩放（PDF 页面缩放或视频截图 Viewbox 缩放）同步给墨迹工具、光标、橡皮、时间笔锋与墨迹纠正。</summary>
+    private void SyncInkDisplayScale()
+    {
+        double scale = _viewModel.InkDisplayScale;
+        _viewModel.InkTool.DisplayScale = scale;
+        _inkToShape.DisplayScale = scale;
+        UpdateInkCursor();
+        UpdateEraserShapes();
+        RefreshTimePressureArmed();
+    }
 
     // 暂停触摸透明光标接管（TouchCursorHider）：先恢复默认光标，待问题修复后取消注释。
     // 触摸兜底：某些设备触摸不提升为鼠标消息，按下即接管光标（保留判定在 TouchCursorHider 内）。
@@ -2522,8 +2549,8 @@ public partial class MainWindow : Window
         {
             // 笔尖屏幕尺寸 = DA 宽高 × 整层 DisplayScale；光标与笔尖同形（荧光笔竖长方形 / 毛笔斜椭圆 / 普通圆点）
             var da = _viewModel.InkTool.DrawingAttributes;
-            w = da.Width * _viewModel.DisplayScale;
-            h = da.Height * _viewModel.DisplayScale;
+            w = da.Width * _viewModel.InkDisplayScale;
+            h = da.Height * _viewModel.InkDisplayScale;
             isRect = da.StylusTip == StylusTip.Rectangle;
             rotateDeg = da.StylusTipTransform.IsIdentity ? 0 : InkToolViewModel.BrushTipAngleDeg;
             if (!isRect && rotateDeg != 0)
@@ -2581,11 +2608,14 @@ public partial class MainWindow : Window
             return;
 
         _trackedStrokePages[page.Strokes] = page.PageIndex;
+        if (page.IsVideoScreenshot)
+            _videoStrokeCollections.Add(page.Strokes);
         page.Strokes.StrokesChanged += PageStrokes_StrokesChanged;
     }
 
     private void UntrackStrokeCollection(StrokeCollection strokes)
     {
+        _videoStrokeCollections.Remove(strokes);
         if (!_trackedStrokePages.Remove(strokes))
             return;
 
@@ -2600,11 +2630,12 @@ public partial class MainWindow : Window
 
         foreach (var strokes in _trackedStrokePages.Keys.ToList())
             UntrackStrokeCollection(strokes);
+        _videoStrokeCollections.Clear();
+        _pageInkCanvases.Clear();   // 与跟踪集合同步清（含视频截图页画布；重新进入截图批注时 Loaded 会再登记）
         _strokePage.Clear();   // 与 _trackedStrokePages 同步清（换文档防串页）
         AddedStroke = null;
         ReplacedStroke = null;
         _eraseTargetStrokes = null;
-        _pageInkCanvases.Clear();
     }
 
     // ────────── 批注笔锋（ICA MW_SimulatePressureAndInkToShape.cs 的伪压力移植）──────────
@@ -2881,7 +2912,7 @@ public partial class MainWindow : Window
         if (_viewModel.InkTool.ActiveTool == InkToolMode.Eraser && !_viewModel.InkTool.IsStrokeEraser)
         {
             // 与 UpdateEraserShapes 同款补偿：页面坐标 ÷ DisplayScale，屏幕擦除洞恒为 EraserSize
-            double size = _viewModel.InkTool.EraserSize / _viewModel.DisplayScale;
+            double size = _viewModel.InkTool.EraserSize / _viewModel.InkDisplayScale;
             inkCanvas.EraserShape = new RectangleStylusShape(size, InkCircleCursor.EraserBoardHeight(size));
         }
         // 墨迹擦：不重设形状（保持 5×5，画板同款——按下重设会把面积擦大矩形写回，点擦光标白方块复现）
@@ -2920,7 +2951,7 @@ public partial class MainWindow : Window
 
         // 手掌擦除尺寸 = 触点接触面积 ÷3（对齐 ICA：仅 TouchDown 设一次，不随 TouchMove 逐帧更新）
         _palmEraseScreenSize = PalmEraseMetrics.GetTouchFootprintSize(e);          // 光标尺寸与洞同源
-        double size = _palmEraseScreenSize / _viewModel.DisplayScale;               // 页面坐标抵消缩放
+        double size = _palmEraseScreenSize / _viewModel.InkDisplayScale;             // 页面坐标抵消缩放
         canvas.EraserShape = new RectangleStylusShape(size, InkCircleCursor.EraserBoardHeight(size));
 
         var modeProperty = InkCanvas.EditingModeProperty;                        // 照 CommitPendingPdfStroke 手法
@@ -3063,11 +3094,15 @@ public partial class MainWindow : Window
             _inkDiagLogBudget--;
             App.LogText($"墨迹入集合：页{changedPage + 1} 新增={e.Added.Count} 该集合总数={strokes.Count} 已加载画布={_pageInkCanvases.Count}");
         }
-        MarkPdfDirty(changedPage);
-        // 缩略图墨迹同步刷新（与标脏同位：回放门之前，书写/擦除/撤销/重做全覆盖）。
-        // 独立于 InkStore：自动保存关闭（MarkPdfDirty 早退）时缩略图照样刷新。
-        _dirtyThumbPages.Add(changedPage);
-        RestartThumbInkRefreshTimer();
+        bool isVideoScreenshot = _videoStrokeCollections.Contains(strokes);
+        if (!isVideoScreenshot)
+        {
+            MarkPdfDirty(changedPage);
+            // 缩略图墨迹同步刷新（与标脏同位：回放门之前，书写/擦除/撤销/重做全覆盖）。
+            // 独立于 InkStore：自动保存关闭（MarkPdfDirty 早退）时缩略图照样刷新。
+            _dirtyThumbPages.Add(changedPage);
+            RestartThumbInkRefreshTimer();
+        }
         // 选择撤销追踪：笔画级事件订阅（画板 StrokesOnStrokesChanged L216-229 等价，须在回放门之前登记，
         // 回放期间的 Added/Removed 也要完成订阅簿记）
         foreach (var stroke in e.Removed)
