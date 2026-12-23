@@ -3513,6 +3513,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         try { _classIslandBridge?.Dispose(); _classIslandBridge = null; } catch { }
+        try { ClosePptWorkspace(); } catch { }
         FlushInkStore();   // 未走 GoHome/切换的直接关闭（含画板模式中关闭）
         try { SettingsService.Save(_viewModel.Settings); } catch { }   // 关闭时兜底保存联动等设置，防止自动关闭时丢开关状态
         _inkSaveTimer?.Stop();

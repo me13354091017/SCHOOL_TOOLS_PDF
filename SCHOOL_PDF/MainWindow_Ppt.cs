@@ -1,19 +1,24 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using SchoolPdf.Controls;
 using SchoolPdf.Models;
 using SchoolPdf.Services;
 using SchoolPdf.ViewModels;
 
 namespace SchoolPdf;
 
-/// <summary>测试功能：PPT 放映工作区。打开 .pptx 后逐页渲染为幻灯片位图，复用底部 PDF 浮动批注栏逐页批注。</summary>
+/// <summary>测试功能：PPT 放映工作区。支持逐页渲染、对象动画、内嵌视频播放及底部浮动批注栏批注。</summary>
 public partial class MainWindow
 {
     private bool _pptFeatureInitialized;
@@ -21,6 +26,68 @@ public partial class MainWindow
     private int _pptSlideIndex = -1;
     private CancellationTokenSource? _pptLoadCts;
     private bool _pptClosing;
+    private string? _pptMediaTempDirectory;
+    private bool _pptMediaErrorShown;
+
+    private readonly DispatcherTimer _pptAnimTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    private readonly Stopwatch _pptAnimWatch = new();
+    private PptxSlideScene? _pptScene;
+    private readonly List<PptLayerVisual> _pptLayerVisuals = new();
+    private readonly List<PptMediaVisual> _pptMediaVisuals = new();
+    private readonly Dictionary<int, PptLayerState> _pptStepBefore = new();
+    private int _pptStepIndex = -1;
+    private bool _pptStepPlaying;
+    private double _pptStepElapsedMs;
+
+    private sealed class PptLayerVisual
+    {
+        public PptxAnimationLayer Layer = null!;
+        public Image Element = null!;
+        public PptLayerState State = new();
+        public bool HasEntrance;
+    }
+
+    private sealed class PptLayerState
+    {
+        public bool Visible = true;
+        public double Opacity = 1;
+        public double ScaleX = 1;
+        public double ScaleY = 1;
+        public double Rotation;
+        public double OffsetX;
+        public double OffsetY;
+        public double ClipProgress = 1;
+        public string ClipDirection = "left";
+
+        public PptLayerState Clone() => new()
+        {
+            Visible = Visible,
+            Opacity = Opacity,
+            ScaleX = ScaleX,
+            ScaleY = ScaleY,
+            Rotation = Rotation,
+            OffsetX = OffsetX,
+            OffsetY = OffsetY,
+            ClipProgress = ClipProgress,
+            ClipDirection = ClipDirection
+        };
+    }
+
+    private sealed class PptMediaVisual
+    {
+        public PptxMediaLayer Layer = null!;
+        public MediaPlayer Player = null!;
+        public VideoSurface Surface = null!;
+        public Image Poster = null!;
+        public FrameworkElement Container = null!;
+        public bool Opened;
+        public bool Playing;
+        public bool Ended;
+        public bool Closed;
+        public bool OpenFailed;
+        public bool StartRequested;
+        public bool HasPlayableMedia => !string.IsNullOrEmpty(Layer.MediaPath);
+    }
 
     private void InitializePptFeature()
     {
@@ -29,9 +96,11 @@ public partial class MainWindow
         _pptFeatureInitialized = true;
 
         _viewModel.PptWorkspaceCloseRequested += ClosePptWorkspace;
+        _pptAnimTimer.Tick += PptAnimTimer_Tick;
         PptAnnotationHost.SizeChanged += (_, _) => UpdatePptAnnotationScale();
         PptWorkspace.SizeChanged += (_, _) => UpdatePptAnnotationScale();
         UpdatePptNavigationUi();
+        UpdatePptMediaUi();
     }
 
     private void OpenPpt_Click(object sender, RoutedEventArgs e)
@@ -87,6 +156,7 @@ public partial class MainWindow
 
         _pptPath = path;
         _pptSlideIndex = -1;
+        _pptMediaErrorShown = false;
         PptTitleText.Text = Path.GetFileName(path);
         PptLoadingPanel.Visibility = Visibility.Visible;
         PptLoadingText.Text = "正在渲染 PPT…";
@@ -94,6 +164,7 @@ public partial class MainWindow
         PptEmptyHint.Visibility = Visibility.Collapsed;
         _viewModel.EnterPptWorkspace(Path.GetFileName(path));
         UpdatePptNavigationUi();
+        UpdatePptMediaUi();
 
         // 保留底部浮动批注栏：未选择工具时默认画笔，打开即可直接批注。
         if (_viewModel.InkTool.ActiveTool == InkToolMode.None)
@@ -113,11 +184,16 @@ public partial class MainWindow
 
             if (cts.IsCancellationRequested || _pptClosing || !_viewModel.IsPptWorkspaceVisible
                 || !string.Equals(_pptPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                PptxSlideshowRenderer.CleanupTempMedia(doc);
                 return;
+            }
 
+            _pptMediaTempDirectory = doc.MediaTempDirectory;
             for (int i = 0; i < doc.Slides.Count; i++)
             {
                 var bmp = doc.Slides[i];
+                var scene = i < doc.SlideScenes.Count ? doc.SlideScenes[i] : null;
                 var page = new PageModel
                 {
                     PageIndex = i,
@@ -126,7 +202,8 @@ public partial class MainWindow
                     ContentHeight = bmp.PixelHeight,
                     Width = bmp.PixelWidth,
                     Height = bmp.PixelHeight,
-                    Image = bmp
+                    Image = bmp,
+                    PptScene = scene
                 };
                 _viewModel.PptSlides.Add(page);
                 TrackStrokeCollection(page);
@@ -169,7 +246,7 @@ public partial class MainWindow
         => StepPptSlide(-1);
 
     private void PptNext_Click(object sender, RoutedEventArgs e)
-        => StepPptSlide(1);
+        => AdvancePptForward();
 
     private void StepPptSlide(int delta)
     {
@@ -180,7 +257,7 @@ public partial class MainWindow
             SelectPptSlide(next);
     }
 
-    /// <summary>PPT 工作区键盘翻页：方向键/PageUp/PageDown/空格/Home/End。</summary>
+    /// <summary>PPT 工作区键盘翻页：方向键/PageUp/PageDown/空格/Home/End；先播放点击动画，动画播完再翻页。</summary>
     internal bool HandlePptNavigationKey(Key key)
     {
         if (!_viewModel.IsPptWorkspaceVisible || _viewModel.PptSlides.Count == 0)
@@ -198,7 +275,7 @@ public partial class MainWindow
             case Key.PageDown:
             case Key.Space:
             case Key.Enter:
-                StepPptSlide(1);
+                AdvancePptForward();
                 return true;
             case Key.Home:
                 SelectPptSlide(0);
@@ -210,10 +287,25 @@ public partial class MainWindow
         return false;
     }
 
+    private void AdvancePptForward()
+    {
+        if (!_viewModel.IsPptWorkspaceVisible || _viewModel.PptSlides.Count == 0 || _pptSlideIndex < 0)
+            return;
+        if (_pptScene != null && HasPendingPptAnimation())
+        {
+            if (_pptStepPlaying)
+                CompletePptStepImmediately();
+            if (TryStartNextPptStep(userTriggered: true))
+                return;
+        }
+        StepPptSlide(1);
+    }
+
     private void SelectPptSlide(int index)
     {
         if (index < 0 || index >= _viewModel.PptSlides.Count)
             return;
+        ResetPptSlidePlayback();
         ClearPdfSelection();
         _pptSlideIndex = index;
         var page = _viewModel.PptSlides[index];
@@ -223,6 +315,7 @@ public partial class MainWindow
         PptSlideHost.Visibility = Visibility.Visible;
         PptEmptyHint.Visibility = Visibility.Collapsed;
         PptLoadingPanel.Visibility = Visibility.Collapsed;
+        SetupPptSlidePlayback(page);
         UpdatePptNavigationUi();
         // 布局完成后按实际显示区域同步笔宽/橡皮/时间笔锋，并强制校准画布编辑模式与命中状态。
         SyncPageEditingModes();
@@ -235,15 +328,638 @@ public partial class MainWindow
         }), DispatcherPriority.Loaded);
     }
 
+    // ══════════════════ 动画播放 ══════════════════
+
+    private void SetupPptSlidePlayback(PageModel page)
+    {
+        var scene = page.PptScene;
+        if (scene == null)
+        {
+            UpdatePptMediaUi();
+            return;
+        }
+        _pptScene = scene;
+        var entranceIds = new HashSet<int>();
+        foreach (var step in scene.Steps)
+        {
+            foreach (var effect in step.Effects)
+            {
+                if (effect.IsEntrance)
+                    entranceIds.Add(effect.ShapeId);
+            }
+        }
+
+        foreach (var layer in scene.Layers)
+        {
+            var image = new Image
+            {
+                Source = layer.Image,
+                Width = layer.Bounds.Width,
+                Height = layer.Bounds.Height,
+                Stretch = Stretch.Fill,
+                IsHitTestVisible = false,
+                SnapsToDevicePixels = true
+            };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+            Canvas.SetLeft(image, layer.Bounds.X);
+            Canvas.SetTop(image, layer.Bounds.Y);
+            var visual = new PptLayerVisual
+            {
+                Layer = layer,
+                Element = image,
+                HasEntrance = entranceIds.Contains(layer.ShapeId)
+            };
+            if (visual.HasEntrance)
+            {
+                visual.State = new PptLayerState
+                {
+                    Visible = false,
+                    Opacity = 0,
+                    ClipProgress = 0,
+                    ClipDirection = "left"
+                };
+            }
+            _pptLayerVisuals.Add(visual);
+            PptAnimationLayer.Children.Add(image);
+            ApplyPptLayerVisual(visual);
+        }
+
+        foreach (var media in scene.MediaLayers)
+            CreatePptMediaVisual(media, page);
+
+        _pptStepIndex = -1;
+        _pptStepElapsedMs = 0;
+        _pptStepPlaying = false;
+        UpdatePptMediaUi();
+        UpdatePptNavigationUi();
+        TryStartNextPptStep(userTriggered: false);
+    }
+
+    private bool HasPendingPptAnimation()
+    {
+        if (_pptScene == null)
+            return false;
+        if (_pptStepPlaying)
+            return true;
+        return _pptStepIndex < _pptScene.Steps.Count - 1;
+    }
+
+    private bool TryStartNextPptStep(bool userTriggered)
+    {
+        if (_pptScene == null)
+            return false;
+        int next = _pptStepIndex + 1;
+        while (next < _pptScene.Steps.Count)
+        {
+            var step = _pptScene.Steps[next];
+            if (step.TriggerOnClick && !userTriggered)
+                return false;
+            StartPptStep(next, step);
+            return true;
+        }
+        return false;
+    }
+
+    private void StartPptStep(int index, PptxAnimationStep step)
+    {
+        _pptStepIndex = index;
+        _pptStepElapsedMs = 0;
+        _pptStepPlaying = true;
+        _pptStepBefore.Clear();
+        foreach (var visual in _pptLayerVisuals)
+            _pptStepBefore[visual.Layer.ShapeId] = visual.State.Clone();
+        _pptAnimWatch.Restart();
+        UpdatePptStepVisuals(step, 0);
+        _pptAnimTimer.Start();
+        UpdatePptNavigationUi();
+    }
+
+    private void PptAnimTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!_pptStepPlaying || _pptScene == null || _pptStepIndex < 0 || _pptStepIndex >= _pptScene.Steps.Count)
+        {
+            _pptAnimTimer.Stop();
+            return;
+        }
+        double dt = _pptAnimWatch.Elapsed.TotalMilliseconds;
+        _pptAnimWatch.Restart();
+        if (double.IsNaN(dt) || double.IsInfinity(dt) || dt < 0)
+            dt = 0;
+        // 窗口卡顿/后台切换时限制单帧步进，避免动画瞬间跳完
+        dt = Math.Min(dt, 60);
+        _pptStepElapsedMs += dt;
+        var step = _pptScene.Steps[_pptStepIndex];
+        UpdatePptStepVisuals(step, _pptStepElapsedMs);
+        if (_pptStepElapsedMs >= step.DurationMs)
+        {
+            CompletePptStep(step);
+            if (!TryStartNextPptStep(userTriggered: false))
+                UpdatePptNavigationUi();
+        }
+    }
+
+    private void UpdatePptStepVisuals(PptxAnimationStep step, double elapsedMs)
+    {
+        var states = ComputePptStepStates(step, elapsedMs);
+        foreach (var visual in _pptLayerVisuals)
+        {
+            if (states.TryGetValue(visual.Layer.ShapeId, out var state))
+            {
+                visual.State = state;
+                ApplyPptLayerVisual(visual);
+            }
+        }
+    }
+
+    private Dictionary<int, PptLayerState> ComputePptStepStates(PptxAnimationStep step, double elapsedMs)
+    {
+        var states = new Dictionary<int, PptLayerState>();
+        foreach (var visual in _pptLayerVisuals)
+        {
+            if (_pptStepBefore.TryGetValue(visual.Layer.ShapeId, out var before))
+                states[visual.Layer.ShapeId] = before.Clone();
+            else
+                states[visual.Layer.ShapeId] = visual.State.Clone();
+        }
+        int slideW = Math.Max(1, _viewModel.CurrentPptSlide?.ContentWidth ?? 1);
+        int slideH = Math.Max(1, _viewModel.CurrentPptSlide?.ContentHeight ?? 1);
+        foreach (var effect in step.Effects)
+        {
+            if (!states.TryGetValue(effect.ShapeId, out var state))
+                continue;
+            var before = _pptStepBefore.TryGetValue(effect.ShapeId, out var snap) ? snap : state;
+            double local = elapsedMs - Math.Max(0, effect.DelayMs);
+            if (local < 0)
+                continue;
+            double progress = effect.DurationMs <= 0 ? 1 : Math.Clamp(local / effect.DurationMs, 0, 1);
+            double repeat = effect.RepeatCount > 1 ? Math.Min(20, effect.RepeatCount) : 1;
+            if (repeat > 1)
+                progress = (progress * repeat) % 1.0;
+            var visual = _pptLayerVisuals.FirstOrDefault(v => v.Layer.ShapeId == effect.ShapeId);
+            if (visual == null)
+                continue;
+            ApplyPptEffect(visual, state, before, effect, progress, slideW, slideH);
+        }
+        return states;
+    }
+
+    private void CompletePptStepImmediately()
+    {
+        if (!_pptStepPlaying || _pptScene == null || _pptStepIndex < 0 || _pptStepIndex >= _pptScene.Steps.Count)
+            return;
+        var step = _pptScene.Steps[_pptStepIndex];
+        CompletePptStep(step);
+    }
+
+    private void CompletePptStep(PptxAnimationStep step)
+    {
+        var states = ComputePptStepStates(step, step.DurationMs);
+        foreach (var visual in _pptLayerVisuals)
+        {
+            if (states.TryGetValue(visual.Layer.ShapeId, out var state))
+            {
+                visual.State = state;
+                ApplyPptLayerVisual(visual);
+            }
+        }
+        _pptStepPlaying = false;
+        _pptAnimTimer.Stop();
+        _pptAnimWatch.Reset();
+        _pptStepElapsedMs = step.DurationMs;
+        UpdatePptNavigationUi();
+    }
+
+    private static double Lerp(double a, double b, double t) => a + (b - a) * t;
+
+    private static double Clamp01(double v) => Math.Clamp(double.IsNaN(v) ? 0 : v, 0, 1);
+
+    private static void ApplyPptEffect(PptLayerVisual visual, PptLayerState state, PptLayerState before,
+        PptxAnimationEffect effect, double progress, double slideW, double slideH)
+    {
+        double p = Clamp01(progress);
+        if (effect.AutoReverse)
+            p = p < 0.5 ? p * 2 : (1 - p) * 2;
+        switch (effect.Kind)
+        {
+            case PptxAnimationKind.Appear:
+                state.Visible = true;
+                state.Opacity = 1;
+                state.ClipProgress = 1;
+                break;
+            case PptxAnimationKind.Disappear:
+                state.Visible = false;
+                break;
+            case PptxAnimationKind.Fade:
+            {
+                double from = Clamp01(effect.OpacityFrom);
+                double to = Clamp01(effect.OpacityTo);
+                if (Math.Abs(from - 1) < 0.001 && Math.Abs(to - 1) < 0.001)
+                {
+                    from = effect.IsExit ? 1 : 0;
+                    to = effect.IsExit ? 0 : 1;
+                }
+                state.Opacity = Clamp01(Lerp(from, to, p));
+                state.Visible = !(effect.IsExit && p >= 0.999);
+                state.ClipProgress = 1;
+                break;
+            }
+            case PptxAnimationKind.Wipe:
+                state.Visible = !(effect.IsExit && p >= 0.999);
+                state.Opacity = 1;
+                state.ClipDirection = string.IsNullOrEmpty(effect.Direction) ? "left" : effect.Direction;
+                state.ClipProgress = Clamp01(effect.IsExit ? 1 - p : p);
+                break;
+            case PptxAnimationKind.Fly:
+            {
+                state.Visible = !(effect.IsExit && p >= 0.999);
+                state.Opacity = 1;
+                state.ClipProgress = 1;
+                double startX, startY, endX, endY;
+                if (effect.HasAbsolutePosition)
+                {
+                    double baseX = visual.Layer.CenterX / Math.Max(1, slideW);
+                    double baseY = visual.Layer.CenterY / Math.Max(1, slideH);
+                    startX = (effect.StartAbsX - baseX) * slideW;
+                    startY = (effect.StartAbsY - baseY) * slideH;
+                    endX = (effect.EndAbsX - baseX) * slideW;
+                    endY = (effect.EndAbsY - baseY) * slideH;
+                }
+                else
+                {
+                    startX = effect.OffsetX * slideW;
+                    startY = effect.OffsetY * slideH;
+                    endX = 0;
+                    endY = 0;
+                }
+                if (effect.IsExit)
+                {
+                    state.OffsetX = before.OffsetX + Lerp(0, startX, p);
+                    state.OffsetY = before.OffsetY + Lerp(0, startY, p);
+                }
+                else
+                {
+                    state.OffsetX = before.OffsetX + Lerp(startX, endX, p);
+                    state.OffsetY = before.OffsetY + Lerp(startY, endY, p);
+                }
+                break;
+            }
+            case PptxAnimationKind.Zoom:
+            {
+                state.Visible = !(effect.IsExit && p >= 0.999);
+                state.Opacity = 1;
+                double from = effect.IsExit ? 1 : Math.Clamp(effect.ScaleFrom <= 0 ? 0.2 : effect.ScaleFrom, 0.01, 10);
+                double to = effect.IsExit ? Math.Clamp(effect.ScaleTo <= 0 ? 0.1 : effect.ScaleTo, 0.01, 10) : 1;
+                if (!effect.IsExit && Math.Abs(from - 1) < 0.001)
+                    from = 0.2;
+                if (effect.IsExit && Math.Abs(to - 1) < 0.001)
+                    to = 0.1;
+                double s = Lerp(from, to, p);
+                state.ScaleX = before.ScaleX * s;
+                state.ScaleY = before.ScaleY * s;
+                break;
+            }
+            case PptxAnimationKind.Spin:
+                state.Visible = true;
+                state.Opacity = 1;
+                state.Rotation = before.Rotation + Lerp(effect.RotationFrom, effect.RotationTo, p);
+                break;
+            case PptxAnimationKind.Scale:
+            case PptxAnimationKind.Pulse:
+            {
+                state.Visible = true;
+                state.Opacity = 1;
+                double from = effect.Kind == PptxAnimationKind.Pulse ? 1 : Math.Clamp(effect.ScaleFrom <= 0 ? 1 : effect.ScaleFrom, 0.01, 10);
+                double to = Math.Clamp(effect.ScaleTo <= 0 ? 1 : effect.ScaleTo, 0.01, 10);
+                if (effect.IsExit)
+                    from = 1;
+                double s = Lerp(from, to, p);
+                state.ScaleX = before.ScaleX * s;
+                state.ScaleY = before.ScaleY * s;
+                break;
+            }
+            case PptxAnimationKind.Transparency:
+                state.Visible = true;
+                state.Opacity = Clamp01(Lerp(Clamp01(effect.OpacityFrom), Clamp01(effect.OpacityTo), p));
+                break;
+            case PptxAnimationKind.MotionPath:
+            {
+                state.Visible = true;
+                state.Opacity = 1;
+                if (effect.PathPoints.Count > 0)
+                {
+                    var pt = SamplePptPath(effect.PathPoints, p);
+                    state.OffsetX = before.OffsetX + pt.X * slideW;
+                    state.OffsetY = before.OffsetY + pt.Y * slideH;
+                }
+                break;
+            }
+        }
+    }
+
+    private static Point SamplePptPath(IReadOnlyList<Point> points, double t)
+    {
+        if (points.Count == 0)
+            return new Point(0, 0);
+        if (points.Count == 1)
+            return points[0];
+        t = Clamp01(t);
+        double total = 0;
+        var lengths = new double[points.Count - 1];
+        for (int i = 1; i < points.Count; i++)
+        {
+            double dx = points[i].X - points[i - 1].X;
+            double dy = points[i].Y - points[i - 1].Y;
+            lengths[i - 1] = Math.Sqrt(dx * dx + dy * dy);
+            total += lengths[i - 1];
+        }
+        if (total <= 1e-9)
+            return points[^1];
+        double target = total * t;
+        double acc = 0;
+        for (int i = 0; i < lengths.Length; i++)
+        {
+            if (acc + lengths[i] >= target || i == lengths.Length - 1)
+            {
+                double local = lengths[i] <= 1e-9 ? 0 : (target - acc) / lengths[i];
+                local = Clamp01(local);
+                return new Point(
+                    Lerp(points[i].X, points[i + 1].X, local),
+                    Lerp(points[i].Y, points[i + 1].Y, local));
+            }
+            acc += lengths[i];
+        }
+        return points[^1];
+    }
+
+    private static void ApplyPptLayerVisual(PptLayerVisual visual)
+    {
+        var state = visual.State;
+        var element = visual.Element;
+        var layer = visual.Layer;
+        bool visible = state.Visible && state.Opacity > 0.002 && state.ClipProgress > 0.002;
+        element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (!visible)
+            return;
+        element.Opacity = Clamp01(state.Opacity);
+        double cx = layer.CenterX - layer.Bounds.X;
+        double cy = layer.CenterY - layer.Bounds.Y;
+        var matrix = Matrix.Identity;
+        matrix.Translate(-cx, -cy);
+        matrix.Scale(state.ScaleX, state.ScaleY);
+        matrix.Rotate(state.Rotation);
+        matrix.Translate(cx, cy);
+        matrix.Translate(state.OffsetX, state.OffsetY);
+        element.RenderTransform = new MatrixTransform(matrix);
+        if (state.ClipProgress < 0.998)
+        {
+            double w = layer.Bounds.Width;
+            double h = layer.Bounds.Height;
+            double cp = Clamp01(state.ClipProgress);
+            Rect clip = state.ClipDirection switch
+            {
+                "right" => new Rect(w * (1 - cp), 0, w * cp, h),
+                "top" => new Rect(0, 0, w, h * cp),
+                "bottom" => new Rect(0, h * (1 - cp), w, h * cp),
+                _ => new Rect(0, 0, w * cp, h)
+            };
+            var geometry = new RectangleGeometry(clip);
+            geometry.Freeze();
+            element.Clip = geometry;
+        }
+        else
+        {
+            element.Clip = null;
+        }
+    }
+
+    // ══════════════════ 视频播放 ══════════════════
+
+    private void CreatePptMediaVisual(PptxMediaLayer media, PageModel page)
+    {
+        var bounds = media.Bounds;
+        var container = new Grid
+        {
+            Width = Math.Max(1, bounds.Width),
+            Height = Math.Max(1, bounds.Height),
+            Background = Brushes.Black,
+            ClipToBounds = true,
+            IsHitTestVisible = false
+        };
+        var poster = new Image
+        {
+            Source = media.Poster,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            IsHitTestVisible = false
+        };
+        RenderOptions.SetBitmapScalingMode(poster, BitmapScalingMode.HighQuality);
+        if (media.Poster == null)
+            poster.Visibility = Visibility.Collapsed;
+        var surface = new VideoSurface
+        {
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        container.Children.Add(poster);
+        container.Children.Add(surface);
+        Canvas.SetLeft(container, bounds.X);
+        Canvas.SetTop(container, bounds.Y);
+        PptAnimationLayer.Children.Add(container);
+
+        var player = new MediaPlayer { ScrubbingEnabled = true, Volume = 0.8 };
+        var visual = new PptMediaVisual
+        {
+            Layer = media,
+            Player = player,
+            Surface = surface,
+            Poster = poster,
+            Container = container,
+            StartRequested = media.AutoPlay
+        };
+        surface.Player = player;
+        _pptMediaVisuals.Add(visual);
+
+        if (!visual.HasPlayableMedia)
+            return;
+
+        player.MediaOpened += (_, _) => PptMedia_Opened(visual);
+        player.MediaEnded += (_, _) => PptMedia_Ended(visual);
+        player.MediaFailed += (_, args) => PptMedia_Failed(visual, args);
+        try
+        {
+            player.Open(new Uri(media.MediaPath!, UriKind.Absolute));
+        }
+        catch (Exception ex)
+        {
+            PptMedia_Failed(visual, null, ex);
+        }
+    }
+
+    private void PptMedia_Opened(PptMediaVisual visual)
+    {
+        if (visual.Closed || !_pptMediaVisuals.Contains(visual))
+            return;
+        visual.Opened = true;
+        if (visual.StartRequested)
+        {
+            visual.StartRequested = false;
+            PlayPptMediaVisual(visual);
+        }
+        UpdatePptMediaUi();
+    }
+
+    private void PptMedia_Ended(PptMediaVisual visual)
+    {
+        if (visual.Closed || !_pptMediaVisuals.Contains(visual))
+            return;
+        visual.Playing = false;
+        visual.Ended = true;
+        if (visual.Layer.Loop)
+        {
+            try { visual.Player.Position = TimeSpan.Zero; } catch { }
+            PlayPptMediaVisual(visual);
+        }
+        else
+        {
+            UpdatePptMediaUi();
+        }
+    }
+
+    private void PptMedia_Failed(PptMediaVisual visual, ExceptionEventArgs? args, Exception? directError = null)
+    {
+        if (visual.Closed || !_pptMediaVisuals.Contains(visual))
+            return;
+        visual.Playing = false;
+        visual.OpenFailed = true;
+        visual.Surface.Visibility = Visibility.Collapsed;
+        if (visual.Poster.Source != null)
+            visual.Poster.Visibility = Visibility.Visible;
+        UpdatePptMediaUi();
+        if (!_pptMediaErrorShown)
+        {
+            _pptMediaErrorShown = true;
+            string message = directError?.Message ?? args?.ErrorException?.Message ?? "未知错误";
+            ShowFloatingTip("PPT 内视频播放失败：" + message,
+                iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Warning);
+        }
+    }
+
+    private void PlayPptMediaVisual(PptMediaVisual visual)
+    {
+        if (visual.Closed || !visual.HasPlayableMedia || visual.OpenFailed)
+            return;
+        if (!visual.Opened)
+        {
+            visual.StartRequested = true;
+            return;
+        }
+        try
+        {
+            if (visual.Ended)
+            {
+                visual.Player.Position = TimeSpan.Zero;
+                visual.Ended = false;
+            }
+            visual.Surface.Visibility = Visibility.Visible;
+            visual.Poster.Visibility = Visibility.Collapsed;
+            visual.Player.Play();
+            visual.Playing = true;
+        }
+        catch (Exception ex)
+        {
+            App.Log("Ppt.Media.Play", ex);
+            visual.Playing = false;
+        }
+        UpdatePptMediaUi();
+    }
+
+    private void PausePptMediaVisual(PptMediaVisual visual)
+    {
+        if (visual.Closed || !visual.Opened)
+            return;
+        try { visual.Player.Pause(); } catch { }
+        visual.Playing = false;
+    }
+
+    private void PptMedia_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pptMediaVisuals.Count == 0)
+            return;
+        bool anyPlaying = _pptMediaVisuals.Any(v => v.Playing);
+        if (anyPlaying)
+        {
+            foreach (var visual in _pptMediaVisuals)
+                PausePptMediaVisual(visual);
+        }
+        else
+        {
+            foreach (var visual in _pptMediaVisuals)
+                PlayPptMediaVisual(visual);
+        }
+        UpdatePptMediaUi();
+    }
+
+    private void UpdatePptMediaUi()
+    {
+        if (!_pptFeatureInitialized)
+            return;
+        bool hasPlayable = _pptMediaVisuals.Any(v => v.HasPlayableMedia && !v.OpenFailed);
+        bool anyPlaying = _pptMediaVisuals.Any(v => v.Playing);
+        PptMediaButton.Visibility = hasPlayable ? Visibility.Visible : Visibility.Collapsed;
+        if (hasPlayable)
+        {
+            PptMediaIcon.Icon = anyPlaying
+                ? FluentIcons.Common.Icon.Pause
+                : FluentIcons.Common.Icon.Play;
+            PptMediaButton.ToolTip = anyPlaying ? "暂停视频" : "播放视频";
+        }
+        else
+        {
+            PptMediaButton.ToolTip = "播放/暂停视频";
+        }
+    }
+
+    private void ResetPptSlidePlayback()
+    {
+        _pptAnimTimer.Stop();
+        _pptAnimWatch.Reset();
+        _pptStepPlaying = false;
+        _pptStepIndex = -1;
+        _pptStepElapsedMs = 0;
+        _pptStepBefore.Clear();
+        _pptScene = null;
+        foreach (var media in _pptMediaVisuals)
+        {
+            media.Closed = true;
+            media.Playing = false;
+            try
+            {
+                media.Player.Stop();
+                media.Player.Close();
+            }
+            catch { }
+        }
+        _pptMediaVisuals.Clear();
+        _pptLayerVisuals.Clear();
+        PptAnimationLayer.Children.Clear();
+        UpdatePptMediaUi();
+    }
+
     private void UpdatePptNavigationUi()
     {
         if (!_pptFeatureInitialized)
             return;
         int count = _viewModel.PptSlides.Count;
         bool hasCurrent = _pptSlideIndex >= 0 && _pptSlideIndex < count;
+        bool pendingAnim = _pptScene != null
+                           && (_pptStepPlaying || _pptStepIndex < _pptScene.Steps.Count - 1);
         PptPageCounterText.Text = hasCurrent ? $"{_pptSlideIndex + 1}/{count}" : "0/0";
         PptPrevButton.IsEnabled = hasCurrent && _pptSlideIndex > 0;
-        PptNextButton.IsEnabled = hasCurrent && _pptSlideIndex < count - 1;
+        PptNextButton.IsEnabled = hasCurrent && (_pptSlideIndex < count - 1 || pendingAnim);
+        PptNextButton.ToolTip = pendingAnim ? "下一步动画" : "下一页";
     }
 
     /// <summary>按宿主实际大小计算并应用批注层 LayoutTransform 缩放；同时同步笔宽、橡皮、时间笔锋与墨迹纠正。</summary>
@@ -275,7 +991,7 @@ public partial class MainWindow
         SyncInkDisplayScale();
     }
 
-    /// <summary>关闭 PPT 放映工作区：取消在途渲染、释放幻灯片位图与批注画布跟踪。</summary>
+    /// <summary>关闭 PPT 放映工作区：取消在途渲染、释放幻灯片位图、播放器与批注画布跟踪。</summary>
     private void ClosePptWorkspace()
     {
         if (!_pptFeatureInitialized)
@@ -289,6 +1005,10 @@ public partial class MainWindow
             _pptLoadCts = null;
             _pptPath = null;
             _pptSlideIndex = -1;
+            ResetPptSlidePlayback();
+            string? mediaDir = _pptMediaTempDirectory;
+            _pptMediaTempDirectory = null;
+            PptxSlideshowRenderer.CleanupTempMediaDirectory(mediaDir);
             try { PptInkCanvas.CommitPendingForSave(); } catch { }
             foreach (var slide in _viewModel.PptSlides)
                 UntrackStrokeCollection(slide.Strokes);
@@ -302,6 +1022,7 @@ public partial class MainWindow
             PptEmptyHint.Visibility = Visibility.Visible;
             _viewModel.ExitPptWorkspace();
             UpdatePptNavigationUi();
+            UpdatePptMediaUi();
         }
         finally
         {

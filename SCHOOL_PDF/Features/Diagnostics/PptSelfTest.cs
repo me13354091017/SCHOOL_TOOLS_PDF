@@ -35,10 +35,10 @@ internal static class PptSelfTest
         {
             CreateSamplePptx(pptx);
             var doc = PptxSlideshowRenderer.Render(pptx, 1280);
-            Check(doc.Slides.Count == 2, $"渲染出 2 页幻灯片（实际 {doc.Slides.Count}）");
+            Check(doc.Slides.Count == 3, $"渲染出 3 页幻灯片（实际 {doc.Slides.Count}）");
             Check(doc.SlideWidth == 1280 && doc.SlideHeight == 720,
                 $"16:9 画布长边缩放到 1280×720（实际 {doc.SlideWidth}×{doc.SlideHeight}）");
-            if (doc.Slides.Count < 2)
+            if (doc.Slides.Count < 3)
                 throw new InvalidOperationException("幻灯片数量不足，后续像素校验跳过");
 
             var s1 = ToBgra(doc.Slides[0], out int w1, out int h1, out int stride1);
@@ -80,11 +80,55 @@ internal static class PptSelfTest
             Check(ColorNear(s2, stride2, 864, 560, 0x70, 0x30, 0xA0),
                 "自定义几何（custGeom）路径绘制正常");
 
+            // 第 3 页：动画场景、内嵌视频层、比例不适配图片等比居中而非压扁
+            var s3 = ToBgra(doc.Slides[2], out int w3, out int h3, out int stride3);
+            Check(w3 == 1280 && h3 == 720, "第 3 页位图尺寸 1280×720");
+            var scene3 = doc.SlideScenes.Count > 2 ? doc.SlideScenes[2] : null;
+            Check(scene3 != null && scene3.Steps.Count == 2,
+                $"第 3 页解析出 2 个动画步骤（实际 {scene3?.Steps.Count ?? -1}）");
+            Check(scene3 != null && scene3.Layers.Count == 2,
+                $"第 3 页生成 2 个动画对象图层（实际 {scene3?.Layers.Count ?? -1}）");
+            Check(scene3 != null && scene3.Steps.Count >= 1
+                  && scene3.Steps[0].TriggerOnClick
+                  && scene3.Steps[0].Effects.Count == 1
+                  && scene3.Steps[0].Effects[0].ShapeId == 10
+                  && scene3.Steps[0].Effects[0].Kind == PptxAnimationKind.Fade
+                  && scene3.Steps[0].Effects[0].IsEntrance
+                  && scene3.Steps[0].Effects[0].DurationMs == 500,
+                "第 1 个点击动画：绿色形状淡入、500ms");
+            Check(scene3 != null && scene3.Steps.Count >= 2
+                  && !scene3.Steps[1].TriggerOnClick
+                  && scene3.Steps[1].Effects.Count == 1
+                  && scene3.Steps[1].Effects[0].ShapeId == 12
+                  && scene3.Steps[1].Effects[0].Kind == PptxAnimationKind.Wipe
+                  && scene3.Steps[1].Effects[0].Direction == "top",
+                "第 2 个自动动画：橙色形状向上擦除进入");
+            Check(scene3 != null && scene3.MediaLayers.Count == 1
+                  && scene3.MediaLayers[0].ShapeId == 11
+                  && scene3.MediaLayers[0].AutoPlay
+                  && !string.IsNullOrEmpty(scene3.MediaLayers[0].MediaPath)
+                  && File.Exists(scene3.MediaLayers[0].MediaPath),
+                "第 3 页识别视频对象并提取内嵌媒体到临时文件");
+            string? mediaTempDir = doc.MediaTempDirectory;
+            string? extractedMediaPath = scene3?.MediaLayers.Count > 0 ? scene3.MediaLayers[0].MediaPath : null;
+            // 源图 64×32（红/蓝各半）放入 200×200 方形框：应保持 2:1 等比居中，上下留背景而不是被压成方形
+            Check(ColorNear(s3, stride3, 140, 600, 0xFF, 0x00, 0x00, 20)
+                  && ColorNear(s3, stride3, 250, 600, 0x00, 0x00, 0xFF, 20),
+                "第 3 页比例不适配图片保持左右红蓝内容绘制");
+            Check(ColorNear(s3, stride3, 196, 520, 0xF3, 0xF7, 0xFF, 16),
+                "第 3 页比例不适配图片上下留边（未被拉伸压扁）");
+            PptxSlideshowRenderer.CleanupTempMedia(doc);
+            Check(string.IsNullOrEmpty(mediaTempDir) || !Directory.Exists(mediaTempDir),
+                "PPT 关闭清理临时媒体目录");
+            Check(string.IsNullOrEmpty(extractedMediaPath) || !File.Exists(extractedMediaPath),
+                "PPT 关闭清理已提取的视频临时文件");
+
             // 异步 STA 渲染入口也应正常返回冻结位图
             var asyncDoc = PptxSlideshowRenderer.RenderAsync(pptx, 640).GetAwaiter().GetResult();
-            Check(asyncDoc.Slides.Count == 2 && asyncDoc.SlideWidth == 640
+            Check(asyncDoc.Slides.Count == 3 && asyncDoc.SlideWidth == 640
                   && asyncDoc.Slides[0].IsFrozen,
                 "RenderAsync 独立 STA 线程入口可用且位图冻结");
+            PptxSlideshowRenderer.CleanupTempMedia(asyncDoc);
         }
         catch (Exception ex)
         {
@@ -163,6 +207,8 @@ internal static class PptSelfTest
         // 64×32 测试图片：左半红、右半蓝
         byte[] imageBytes = CreateTestPng(64, 32);
         AddBytes(zip, "ppt/media/image1.png", imageBytes);
+        // 仅用于验证内嵌视频对象识别、提取与临时文件清理（无需可解码视频内容）
+        AddBytes(zip, "ppt/media/video1.mp4", new byte[] { 0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50 });
 
         AddXml(zip, "_rels/.rels", $"""
             <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -177,9 +223,11 @@ internal static class PptSelfTest
               <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
               <Default Extension="xml" ContentType="application/xml"/>
               <Default Extension="png" ContentType="image/png"/>
+              <Default Extension="mp4" ContentType="video/mp4"/>
               <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
               <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
               <Override PartName="/ppt/slides/slide2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+              <Override PartName="/ppt/slides/slide3.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
             </Types>
             """);
 
@@ -190,6 +238,7 @@ internal static class PptSelfTest
               <p:sldIdLst>
                 <p:sldId id="256" r:id="rIdSlide1"/>
                 <p:sldId id="257" r:id="rIdSlide2"/>
+                <p:sldId id="258" r:id="rIdSlide3"/>
               </p:sldIdLst>
               <p:sldSz cx="12192000" cy="6858000"/>
             </p:presentation>
@@ -200,6 +249,7 @@ internal static class PptSelfTest
             <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
               <Relationship Id="rIdSlide1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
               <Relationship Id="rIdSlide2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>
+              <Relationship Id="rIdSlide3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide3.xml"/>
               <Relationship Id="rIdMaster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>
             </Relationships>
             """);
@@ -417,6 +467,168 @@ internal static class PptSelfTest
             <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
             <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
               <Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+            </Relationships>
+            """);
+
+        // 第 3 页：动画、内嵌视频、比例不适配图片
+        AddXml(zip, "ppt/slides/slide3.xml", $"""
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <p:sld xmlns:a="{NsA}" xmlns:r="{NsR}" xmlns:p="{NsP}">
+              <p:cSld>
+                <p:spTree>
+                  <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+                  <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+                  <p:sp>
+                    <p:nvSpPr><p:cNvPr id="10" name="Fade Shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                    <p:spPr>
+                      <a:xfrm><a:off x="457200" y="457200"/><a:ext cx="1828800" cy="1143000"/></a:xfrm>
+                      <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                      <a:solidFill><a:srgbClr val="00A651"/></a:solidFill>
+                    </p:spPr>
+                  </p:sp>
+                  <p:sp>
+                    <p:nvSpPr><p:cNvPr id="12" name="Wipe Shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                    <p:spPr>
+                      <a:xfrm><a:off x="3048000" y="457200"/><a:ext cx="1828800" cy="1143000"/></a:xfrm>
+                      <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                      <a:solidFill><a:srgbClr val="ED7D31"/></a:solidFill>
+                    </p:spPr>
+                  </p:sp>
+                  <p:pic>
+                    <p:nvPicPr>
+                      <p:cNvPr id="11" name="Video 1"/><p:cNvPicPr/>
+                      <p:nvPr><a:videoFile r:link="rIdVideo"/></p:nvPr>
+                    </p:nvPicPr>
+                    <p:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+                    <p:spPr>
+                      <a:xfrm><a:off x="6000000" y="457200"/><a:ext cx="2438400" cy="1371600"/></a:xfrm>
+                      <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                    </p:spPr>
+                  </p:pic>
+                  <p:pic>
+                    <p:nvPicPr><p:cNvPr id="13" name="Aspect Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+                    <p:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+                    <p:spPr>
+                      <a:xfrm><a:off x="914400" y="4762500"/><a:ext cx="1905000" cy="1905000"/></a:xfrm>
+                      <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                    </p:spPr>
+                  </p:pic>
+                </p:spTree>
+              </p:cSld>
+              <p:timing>
+                <p:tnLst>
+                  <p:par>
+                    <p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">
+                      <p:childTnLst>
+                        <p:seq concurrent="1" nextAc="seek">
+                          <p:cTn id="2" dur="indefinite" nodeType="mainSeq">
+                            <p:childTnLst>
+                              <p:par>
+                                <p:cTn id="3" fill="hold">
+                                  <p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>
+                                  <p:childTnLst>
+                                    <p:par>
+                                      <p:cTn id="4" fill="hold">
+                                        <p:stCondLst><p:cond delay="0"/></p:stCondLst>
+                                        <p:childTnLst>
+                                          <p:par>
+                                            <p:cTn id="5" presetID="10" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="clickEffect">
+                                              <p:stCondLst><p:cond delay="0"/></p:stCondLst>
+                                              <p:childTnLst>
+                                                <p:set>
+                                                  <p:cBhvr>
+                                                    <p:cTn id="6" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>
+                                                    <p:tgtEl><p:spTgt spid="10"/></p:tgtEl>
+                                                    <p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>
+                                                  </p:cBhvr>
+                                                  <p:to><p:strVal val="visible"/></p:to>
+                                                </p:set>
+                                                <p:animEffect transition="in" filter="fade">
+                                                  <p:cBhvr>
+                                                    <p:cTn id="7" dur="500"/>
+                                                    <p:tgtEl><p:spTgt spid="10"/></p:tgtEl>
+                                                  </p:cBhvr>
+                                                </p:animEffect>
+                                              </p:childTnLst>
+                                            </p:cTn>
+                                          </p:par>
+                                        </p:childTnLst>
+                                      </p:cTn>
+                                    </p:par>
+                                  </p:childTnLst>
+                                </p:cTn>
+                              </p:par>
+                              <p:par>
+                                <p:cTn id="8" fill="hold">
+                                  <p:stCondLst><p:cond delay="0"/></p:stCondLst>
+                                  <p:childTnLst>
+                                    <p:par>
+                                      <p:cTn id="9" fill="hold">
+                                        <p:stCondLst><p:cond delay="0"/></p:stCondLst>
+                                        <p:childTnLst>
+                                          <p:par>
+                                            <p:cTn id="10" presetID="22" presetClass="entr" presetSubtype="4" fill="hold" grpId="0" nodeType="afterEffect">
+                                              <p:stCondLst><p:cond delay="0"/></p:stCondLst>
+                                              <p:childTnLst>
+                                                <p:animEffect transition="in" filter="wipe(up)">
+                                                  <p:cBhvr>
+                                                    <p:cTn id="11" dur="400"/>
+                                                    <p:tgtEl><p:spTgt spid="12"/></p:tgtEl>
+                                                  </p:cBhvr>
+                                                </p:animEffect>
+                                              </p:childTnLst>
+                                            </p:cTn>
+                                          </p:par>
+                                        </p:childTnLst>
+                                      </p:cTn>
+                                    </p:par>
+                                  </p:childTnLst>
+                                </p:cTn>
+                              </p:par>
+                              <p:par>
+                                <p:cTn id="12" fill="hold">
+                                  <p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>
+                                  <p:childTnLst>
+                                    <p:par>
+                                      <p:cTn id="13" fill="hold">
+                                        <p:stCondLst><p:cond delay="0"/></p:stCondLst>
+                                        <p:childTnLst>
+                                          <p:par>
+                                            <p:cTn id="14" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" grpId="0" nodeType="clickEffect">
+                                              <p:stCondLst><p:cond delay="0"/></p:stCondLst>
+                                              <p:childTnLst>
+                                                <p:cmd type="call" cmd="playFrom(0.0)">
+                                                  <p:cBhvr>
+                                                    <p:cTn id="15" dur="1" fill="hold"/>
+                                                    <p:tgtEl><p:spTgt spid="11"/></p:tgtEl>
+                                                  </p:cBhvr>
+                                                </p:cmd>
+                                              </p:childTnLst>
+                                            </p:cTn>
+                                          </p:par>
+                                        </p:childTnLst>
+                                      </p:cTn>
+                                    </p:par>
+                                  </p:childTnLst>
+                                </p:cTn>
+                              </p:par>
+                            </p:childTnLst>
+                          </p:cTn>
+                          <p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>
+                          <p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>
+                        </p:seq>
+                      </p:childTnLst>
+                    </p:cTn>
+                  </p:par>
+                </p:tnLst>
+              </p:timing>
+            </p:sld>
+            """);
+        AddXml(zip, "ppt/slides/_rels/slide3.xml.rels", """
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+              <Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>
+              <Relationship Id="rIdVideo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/video" Target="../media/video1.mp4"/>
             </Relationships>
             """);
     }

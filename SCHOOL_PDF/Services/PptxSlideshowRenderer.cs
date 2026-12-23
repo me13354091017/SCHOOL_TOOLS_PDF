@@ -15,14 +15,6 @@ using System.Xml.Linq;
 
 namespace SchoolPdf.Services;
 
-/// <summary>PPTX 放映文档：按幻灯片顺序渲染出的位图（冻结，可跨线程使用）。</summary>
-public sealed class PptxSlideshowDocument
-{
-    public int SlideWidth { get; init; }
-    public int SlideHeight { get; init; }
-    public IReadOnlyList<BitmapSource> Slides { get; init; } = Array.Empty<BitmapSource>();
-}
-
 /// <summary>
 /// 轻量 PPTX 幻灯片渲染器：直接读取 OpenXML 包（zip + XML），用 WPF 矢量绘制到离屏位图。
 /// 无需安装 PowerPoint/WPS，支持背景、母版/版式非占位符图形、占位符继承、常见预设/自定义几何、
@@ -120,11 +112,22 @@ public static class PptxSlideshowRenderer
             throw new InvalidDataException("PPTX 文件中没有找到幻灯片。");
 
         var results = new List<BitmapSource>(slideParts.Count);
-        for (int i = 0; i < slideParts.Count; i++)
+        var scenes = new List<PptxSlideScene>(slideParts.Count);
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            progress?.Invoke(i, slideParts.Count);
-            results.Add(RenderSlide(package, slideParts[i], width, height, cx));
+            for (int i = 0; i < slideParts.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                progress?.Invoke(i, slideParts.Count);
+                var scene = RenderSlideScene(package, slideParts[i], width, height, cx, path);
+                scenes.Add(scene);
+                results.Add(scene.Background);
+            }
+        }
+        catch
+        {
+            CleanupTempMediaDirectory(package.TempMediaDirectory);
+            throw;
         }
         progress?.Invoke(slideParts.Count, slideParts.Count);
 
@@ -132,8 +135,37 @@ public static class PptxSlideshowRenderer
         {
             SlideWidth = width,
             SlideHeight = height,
-            Slides = results
+            Slides = results,
+            SlideScenes = scenes,
+            MediaTempDirectory = package.TempMediaDirectory
         };
+    }
+
+    /// <summary>清理放映期间提取出的临时音视频文件。</summary>
+    public static void CleanupTempMedia(PptxSlideshowDocument? document)
+    {
+        string? dir = document?.MediaTempDirectory;
+        if (string.IsNullOrEmpty(dir))
+            return;
+        try
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+        catch { }
+    }
+
+    /// <summary>清理指定路径的临时媒体目录（PPT 工作区关闭时使用）。</summary>
+    public static void CleanupTempMediaDirectory(string? dir)
+    {
+        if (string.IsNullOrEmpty(dir))
+            return;
+        try
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+        catch { }
     }
 
     // ══════════════════ 包与关系 ══════════════════
@@ -299,6 +331,42 @@ public static class PptxSlideshowRenderer
             return bmp;
         }
 
+        public string? TempMediaDirectory { get; private set; }
+
+        /// <summary>把内嵌的视频/音频条目解压到临时目录，供 WPF MediaPlayer 播放。</summary>
+        public string? ExtractEntryToTemp(string partPath)
+        {
+            string key = Normalize(partPath);
+            if (!_entries.TryGetValue(key, out var entry))
+                return null;
+            try
+            {
+                TempMediaDirectory ??= Path.Combine(Path.GetTempPath(), "STP-PPT-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(TempMediaDirectory);
+                string file = GetFileName(key);
+                if (string.IsNullOrWhiteSpace(file))
+                    file = "media.bin";
+                foreach (char c in Path.GetInvalidFileNameChars())
+                    file = file.Replace(c, '_');
+                string dest = Path.Combine(TempMediaDirectory, file);
+                int seq = 1;
+                while (File.Exists(dest))
+                {
+                    string stem = Path.GetFileNameWithoutExtension(file);
+                    string ext = Path.GetExtension(file);
+                    dest = Path.Combine(TempMediaDirectory, $"{stem}_{seq++}{ext}");
+                }
+                using var s = entry.Open();
+                using var fs = File.Create(dest);
+                s.CopyTo(fs);
+                return dest;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         public ThemeInfo GetTheme(string? themePartPath)
         {
             string key = themePartPath ?? string.Empty;
@@ -396,7 +464,8 @@ public static class PptxSlideshowRenderer
 
     // ══════════════════ 单页渲染 ══════════════════
 
-    private static BitmapSource RenderSlide(PptxPackage package, string slidePart, int width, int height, long slideEmuWidth)
+    private static PptxSlideScene RenderSlideScene(PptxPackage package, string slidePart, int width, int height,
+        long slideEmuWidth, string pptxPath)
     {
         var slideDoc = package.TryGetXml(slidePart);
         var slideRels = package.GetRels(slidePart);
@@ -431,6 +500,106 @@ public static class PptxSlideshowRenderer
         ctx.LayoutPlaceholders = CollectPlaceholders(layoutDoc, layoutPart, layoutRels, ctx);
         ctx.MasterPlaceholders = CollectPlaceholders(masterDoc, masterPart, masterRels, ctx);
 
+        var slideSpTree = slideDoc?.Root?.Element(P + "cSld")?.Element(P + "spTree");
+        var topLevelChildren = new List<XElement>();
+        if (slideSpTree != null)
+        {
+            foreach (var child in slideSpTree.Elements())
+            {
+                if (IsShapeElement(child))
+                    topLevelChildren.Add(child);
+            }
+        }
+
+        var idToElement = new Dictionary<int, XElement>();
+        var childIdToTop = new Dictionary<int, XElement>();
+        foreach (var child in topLevelChildren)
+        {
+            int id = GetShapeId(child);
+            if (id > 0)
+            {
+                idToElement[id] = child;
+                childIdToTop[id] = child;
+            }
+            foreach (var descendant in child.Descendants())
+            {
+                int childId = GetShapeId(descendant);
+                if (childId > 0)
+                    childIdToTop[childId] = child;
+            }
+        }
+
+        // 视频对象：提取内嵌媒体到临时文件，并从静态背景中扣除，改由播放器层渲染。
+        var mediaLayers = new List<PptxMediaLayer>();
+        var videoIds = new HashSet<int>();
+        foreach (var child in topLevelChildren)
+        {
+            if (!string.Equals(child.Name.LocalName, "pic", StringComparison.Ordinal))
+                continue;
+            int shapeId = GetShapeId(child);
+            if (shapeId <= 0)
+                continue;
+            if (TryParseVideoLayer(package, child, ctx, slidePart, slideRels, pptxPath, shapeId, out var media))
+            {
+                mediaLayers.Add(media);
+                videoIds.Add(shapeId);
+            }
+        }
+
+        // 动画时间轴：按顶层对象重新映射，视频对象由播放器处理，不参与位图动画层。
+        var timing = ParseSlideTiming(slideDoc, ctx, slidePart, slideRels);
+        var animatedIds = new HashSet<int>();
+        var steps = new List<PptxAnimationStep>();
+        foreach (var rawStep in timing.Steps)
+        {
+            var effects = new List<PptxAnimationEffect>();
+            foreach (var e in rawStep.Effects)
+            {
+                int target = ResolveTopLevelShapeId(e.ShapeId, idToElement, childIdToTop);
+                if (target <= 0 || videoIds.Contains(target) || !idToElement.ContainsKey(target))
+                    continue;
+                e.ShapeId = target;
+                effects.Add(e);
+                animatedIds.Add(target);
+            }
+            if (effects.Count > 0)
+                steps.Add(new PptxAnimationStep { TriggerOnClick = rawStep.TriggerOnClick, Effects = effects });
+        }
+        if (mediaLayers.Count > 0 && timing.AutoPlayMediaIds.Count > 0)
+        {
+            for (int i = 0; i < mediaLayers.Count; i++)
+            {
+                var m = mediaLayers[i];
+                if (!timing.AutoPlayMediaIds.Contains(m.ShapeId))
+                    mediaLayers[i] = new PptxMediaLayer
+                    {
+                        ShapeId = m.ShapeId,
+                        Bounds = m.Bounds,
+                        Poster = m.Poster,
+                        MediaPath = m.MediaPath,
+                        AutoPlay = false,
+                        Loop = m.Loop
+                    };
+            }
+        }
+        if (timing.LoopMediaIds.Count > 0 && mediaLayers.Count > 0)
+        {
+            for (int i = 0; i < mediaLayers.Count; i++)
+            {
+                var m = mediaLayers[i];
+                if (timing.LoopMediaIds.Contains(m.ShapeId))
+                    mediaLayers[i] = new PptxMediaLayer
+                    {
+                        ShapeId = m.ShapeId,
+                        Bounds = m.Bounds,
+                        Poster = m.Poster,
+                        MediaPath = m.MediaPath,
+                        AutoPlay = m.AutoPlay,
+                        Loop = true
+                    };
+            }
+        }
+
         var visual = new DrawingVisual();
         using (DrawingContext dc = visual.RenderOpen())
         {
@@ -448,14 +617,154 @@ public static class PptxSlideshowRenderer
                 ctx, masterPart, masterRels, slideLevel: false);
             DrawShapeTree(dc, layoutDoc?.Root?.Element(P + "cSld")?.Element(P + "spTree"),
                 ctx, layoutPart, layoutRels, slideLevel: false);
-            DrawShapeTree(dc, slideDoc?.Root?.Element(P + "cSld")?.Element(P + "spTree"),
-                ctx, slidePart, slideRels, slideLevel: true);
+            foreach (var child in topLevelChildren)
+            {
+                int id = GetShapeId(child);
+                if (animatedIds.Contains(id) || videoIds.Contains(id))
+                    continue;
+                DrawChild(dc, child, ctx, slidePart, slideRels, slideLevel: true);
+            }
+        }
+        var background = RenderVisualBitmap(visual, width, height);
+
+        // 为每个参与动画的对象单独渲染透明图层，保留原位置和旋转中心。
+        var layers = new List<PptxAnimationLayer>();
+        foreach (int shapeId in animatedIds)
+        {
+            if (!idToElement.TryGetValue(shapeId, out var element))
+                continue;
+            if (!TryGetShapeBounds(element, ctx, out var shapeBounds))
+                continue;
+            var crop = GetLayerCropRect(element, ctx, shapeBounds, width, height);
+            int cropW = (int)Math.Round(crop.Width);
+            int cropH = (int)Math.Round(crop.Height);
+            if (cropW < 1 || cropH < 1)
+                continue;
+            var layerVisual = new DrawingVisual();
+            using (DrawingContext dc = layerVisual.RenderOpen())
+            {
+                dc.PushTransform(new TranslateTransform(-crop.X, -crop.Y));
+                DrawChild(dc, element, ctx, slidePart, slideRels, slideLevel: true);
+                dc.Pop();
+            }
+            var layerBitmap = RenderVisualBitmap(layerVisual, cropW, cropH);
+            layers.Add(new PptxAnimationLayer
+            {
+                ShapeId = shapeId,
+                Bounds = new Rect(crop.X, crop.Y, cropW, cropH),
+                CenterX = shapeBounds.X + shapeBounds.Width / 2,
+                CenterY = shapeBounds.Y + shapeBounds.Height / 2,
+                Image = layerBitmap
+            });
         }
 
-        var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        return new PptxSlideScene
+        {
+            Background = background,
+            Layers = layers,
+            Steps = steps,
+            MediaLayers = mediaLayers
+        };
+    }
+
+    private static BitmapSource RenderVisualBitmap(DrawingVisual visual, int width, int height)
+    {
+        var rtb = new RenderTargetBitmap(Math.Max(1, width), Math.Max(1, height), 96, 96, PixelFormats.Pbgra32);
         rtb.Render(visual);
         rtb.Freeze();
         return rtb;
+    }
+
+    private static bool IsShapeElement(XElement e)
+        => e.Name.LocalName is "sp" or "pic" or "grpSp" or "graphicFrame" or "cxnSp";
+
+    private static int GetShapeId(XElement e)
+    {
+        XElement? cNvPr = e.Name.LocalName switch
+        {
+            "sp" => e.Element(P + "nvSpPr")?.Element(P + "cNvPr"),
+            "pic" => e.Element(P + "nvPicPr")?.Element(P + "cNvPr"),
+            "grpSp" => e.Element(P + "nvGrpSpPr")?.Element(P + "cNvPr"),
+            "graphicFrame" => e.Element(P + "nvGraphicFramePr")?.Element(P + "cNvPr"),
+            "cxnSp" => e.Element(P + "nvCxnSpPr")?.Element(P + "cNvPr"),
+            _ => null
+        };
+        if (cNvPr == null)
+            return 0;
+        return int.TryParse((string?)cNvPr.Attribute("id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int id) ? id : 0;
+    }
+
+    private static int ResolveTopLevelShapeId(int targetId, Dictionary<int, XElement> idToElement,
+        Dictionary<int, XElement> childIdToTop)
+    {
+        if (targetId <= 0)
+            return 0;
+        if (idToElement.ContainsKey(targetId))
+            return targetId;
+        if (childIdToTop.TryGetValue(targetId, out var top))
+            return GetShapeId(top);
+        return 0;
+    }
+
+    private static bool TryGetShapeBounds(XElement element, SlideContext ctx, out Rect bounds)
+    {
+        bounds = default;
+        XElement? xfrm = element.Name.LocalName switch
+        {
+            "sp" => element.Element(P + "spPr")?.Element(A + "xfrm"),
+            "pic" => element.Element(P + "spPr")?.Element(A + "xfrm"),
+            "cxnSp" => element.Element(P + "spPr")?.Element(A + "xfrm"),
+            "grpSp" => element.Element(P + "grpSpPr")?.Element(A + "xfrm"),
+            "graphicFrame" => element.Element(P + "xfrm"),
+            _ => null
+        };
+        if (TryReadXfrmRect(xfrm, ctx.PxPerEmu, out double x, out double y, out double w, out double h))
+        {
+            bounds = new Rect(x, y, w, h);
+            return true;
+        }
+        if (element.Name.LocalName == "sp")
+        {
+            var ph = element.Element(P + "nvSpPr")?.Element(P + "nvPr")?.Element(P + "ph");
+            var info = ph != null ? FindPlaceholder(ph, ctx) : null;
+            if (info != null)
+            {
+                bounds = new Rect(info.X, info.Y, info.W, info.H);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Rect GetLayerCropRect(XElement element, SlideContext ctx, Rect bounds, int slideW, int slideH)
+    {
+        XElement? xfrm = element.Name.LocalName switch
+        {
+            "sp" or "pic" or "cxnSp" => element.Element(P + "spPr")?.Element(A + "xfrm"),
+            "grpSp" => element.Element(P + "grpSpPr")?.Element(A + "xfrm"),
+            "graphicFrame" => element.Element(P + "xfrm"),
+            _ => null
+        };
+        var rect = bounds;
+        double rot = ReadDouble(xfrm?.Attribute("rot"), 0) / 60000.0;
+        if (Math.Abs(rot) > 0.01)
+        {
+            double cx = bounds.X + bounds.Width / 2;
+            double cy = bounds.Y + bounds.Height / 2;
+            double rad = rot * Math.PI / 180.0;
+            double cos = Math.Abs(Math.Cos(rad));
+            double sin = Math.Abs(Math.Sin(rad));
+            double rw = bounds.Width * cos + bounds.Height * sin;
+            double rh = bounds.Width * sin + bounds.Height * cos;
+            rect = new Rect(cx - rw / 2, cy - rh / 2, rw, rh);
+        }
+        // 给描边、阴影、文字溢出留少量边距
+        double margin = 4;
+        int left = Math.Clamp((int)Math.Floor(rect.X - margin), 0, slideW - 1);
+        int top = Math.Clamp((int)Math.Floor(rect.Y - margin), 0, slideH - 1);
+        int right = Math.Clamp((int)Math.Ceiling(rect.Right + margin), left + 1, slideW);
+        int bottom = Math.Clamp((int)Math.Ceiling(rect.Bottom + margin), top + 1, slideH);
+        return new Rect(left, top, right - left, bottom - top);
     }
 
     private static void ReadMasterTextStyles(XDocument? masterDoc, SlideContext ctx)
@@ -577,37 +886,41 @@ public static class PptxSlideshowRenderer
         if (spTree == null)
             return;
         foreach (var child in spTree.Elements())
+            DrawChild(dc, child, ctx, partPath ?? "", rels, slideLevel);
+    }
+
+    private static void DrawChild(DrawingContext dc, XElement child, SlideContext ctx,
+        string partPath, IReadOnlyDictionary<string, PptxRelationship> rels, bool slideLevel)
+    {
+        try
         {
-            try
+            switch (child.Name.LocalName)
             {
-                switch (child.Name.LocalName)
+                case "sp":
                 {
-                    case "sp":
-                    {
-                        var ph = child.Element(P + "nvSpPr")?.Element(P + "nvPr")?.Element(P + "ph");
-                        if (!slideLevel && ph != null)
-                            break;   // 母版/版式占位符只作为继承模板，不直接绘制
-                        DrawShape(dc, child, ctx, partPath ?? "", rels, slideLevel ? ph : null);
-                        break;
-                    }
-                    case "pic":
-                        DrawPicture(dc, child, ctx, partPath ?? "", rels);
-                        break;
-                    case "grpSp":
-                        DrawGroup(dc, child, ctx, partPath ?? "", rels, slideLevel);
-                        break;
-                    case "graphicFrame":
-                        DrawGraphicFrame(dc, child, ctx, partPath ?? "", rels);
-                        break;
-                    case "cxnSp":
-                        DrawConnector(dc, child, ctx, partPath ?? "", rels);
-                        break;
+                    var ph = child.Element(P + "nvSpPr")?.Element(P + "nvPr")?.Element(P + "ph");
+                    if (!slideLevel && ph != null)
+                        break;   // 母版/版式占位符只作为继承模板，不直接绘制
+                    DrawShape(dc, child, ctx, partPath, rels, slideLevel ? ph : null);
+                    break;
                 }
+                case "pic":
+                    DrawPicture(dc, child, ctx, partPath, rels);
+                    break;
+                case "grpSp":
+                    DrawGroup(dc, child, ctx, partPath, rels, slideLevel);
+                    break;
+                case "graphicFrame":
+                    DrawGraphicFrame(dc, child, ctx, partPath, rels);
+                    break;
+                case "cxnSp":
+                    DrawConnector(dc, child, ctx, partPath, rels);
+                    break;
             }
-            catch
-            {
-                // 单个损坏/不支持对象不影响整页渲染
-            }
+        }
+        catch
+        {
+            // 单个损坏/不支持对象不影响整页渲染
         }
     }
 
@@ -802,14 +1115,33 @@ public static class PptxSlideshowRenderer
         }
         try
         {
-            // 简单处理 blipFill 拉伸/平铺：默认 stretch 填满，tile 则按原尺寸平铺近似为拉伸
-            dc.DrawImage(bmp, new Rect(x, y, w, h));
+            // 图片按原始宽高比等比居中放入对象区域，避免源图与形状比例不一致时把图片压扁；
+            // 若源图比例与形状比例一致则完整铺满，不影响正常 PPT 的版面。
+            DrawImageAspectFit(dc, bmp, new Rect(x, y, w, h));
         }
         finally
         {
             while (pushes-- > 0)
                 dc.Pop();
         }
+    }
+
+    private static void DrawImageAspectFit(DrawingContext dc, BitmapSource bmp, Rect dest)
+    {
+        if (bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0 || dest.Width <= 0 || dest.Height <= 0)
+            return;
+        double sourceAspect = bmp.PixelWidth / (double)bmp.PixelHeight;
+        double destAspect = dest.Width / dest.Height;
+        // 比例基本一致时直接铺满，避免 1px 误差造成无意义的留边
+        if (Math.Abs(sourceAspect - destAspect) <= 0.02 * Math.Max(sourceAspect, destAspect))
+        {
+            dc.DrawImage(bmp, dest);
+            return;
+        }
+        double scale = Math.Min(dest.Width / bmp.PixelWidth, dest.Height / bmp.PixelHeight);
+        double w = bmp.PixelWidth * scale;
+        double h = bmp.PixelHeight * scale;
+        dc.DrawImage(bmp, new Rect(dest.X + (dest.Width - w) / 2, dest.Y + (dest.Height - h) / 2, w, h));
     }
 
     private static BitmapSource? LoadBlipFillBitmap(XElement? blipFill, SlideContext ctx,
@@ -1816,6 +2148,814 @@ public static class PptxSlideshowRenderer
         var b = new SolidColorBrush(color);
         b.Freeze();
         return b;
+    }
+
+    // ══════════════════ 视频与动画解析 ══════════════════
+
+    private sealed class SlideTimingInfo
+    {
+        public List<PptxAnimationStep> Steps { get; } = new();
+        public HashSet<int> AutoPlayMediaIds { get; } = new();
+        public HashSet<int> LoopMediaIds { get; } = new();
+    }
+
+    private static bool TryParseVideoLayer(PptxPackage package, XElement pic, SlideContext ctx,
+        string slidePart, IReadOnlyDictionary<string, PptxRelationship> rels, string pptxPath,
+        int shapeId, out PptxMediaLayer layer)
+    {
+        layer = null!;
+        try
+        {
+            var nvPr = pic.Element(P + "nvPicPr")?.Element(P + "nvPr");
+            if (nvPr == null)
+                return false;
+            bool hasVideo = nvPr.Descendants().Any(e =>
+                string.Equals(e.Name.LocalName, "videoFile", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(e.Name.LocalName, "quickTimeFile", StringComparison.OrdinalIgnoreCase));
+            bool hasAudio = nvPr.Descendants().Any(e =>
+                string.Equals(e.Name.LocalName, "audioFile", StringComparison.OrdinalIgnoreCase));
+            bool hasP14Media = nvPr.Descendants().Any(e =>
+                string.Equals(e.Name.LocalName, "media", StringComparison.OrdinalIgnoreCase));
+            if (!hasVideo && !(hasP14Media && !hasAudio))
+                return false;
+            if (!TryGetShapeBounds(pic, ctx, out var bounds) || bounds.Width <= 0 || bounds.Height <= 0)
+                return false;
+
+            var rids = new List<string>();
+            foreach (var node in nvPr.Descendants())
+            {
+                bool isMediaNode = string.Equals(node.Name.LocalName, "videoFile", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(node.Name.LocalName, "quickTimeFile", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(node.Name.LocalName, "media", StringComparison.OrdinalIgnoreCase);
+                if (!isMediaNode)
+                    continue;
+                foreach (var attr in node.Attributes())
+                {
+                    if ((attr.Name.LocalName is "link" or "embed") && !string.IsNullOrWhiteSpace(attr.Value)
+                        && !rids.Contains(attr.Value))
+                        rids.Add(attr.Value);
+                }
+            }
+
+            string? mediaPath = null;
+            foreach (string rid in rids)
+            {
+                if (!rels.TryGetValue(rid, out var rel))
+                    continue;
+                if (rel.External)
+                {
+                    var candidate = ResolveExternalMediaPath(rel.Target, pptxPath);
+                    if (!string.IsNullOrEmpty(candidate) && File.Exists(candidate))
+                    {
+                        mediaPath = candidate;
+                        break;
+                    }
+                }
+                else
+                {
+                    string? target = package.ResolveTarget(slidePart, rel);
+                    if (target != null)
+                    {
+                        var extracted = package.ExtractEntryToTemp(target);
+                        if (!string.IsNullOrEmpty(extracted))
+                        {
+                            mediaPath = extracted;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            BitmapSource? poster = LoadBlipFillBitmap(pic.Element(P + "blipFill"), ctx, slidePart, rels);
+            layer = new PptxMediaLayer
+            {
+                ShapeId = shapeId,
+                Bounds = bounds,
+                Poster = poster,
+                MediaPath = mediaPath,
+                AutoPlay = true
+            };
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string? ResolveExternalMediaPath(string target, string pptxPath)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+            return null;
+        string path = target.Replace('\\', '/');
+        if (path.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+        {
+            try { path = new Uri(path).LocalPath; }
+            catch { return null; }
+        }
+        try
+        {
+            if (Path.IsPathRooted(path))
+                return Path.GetFullPath(path);
+            string baseDir = Path.GetDirectoryName(pptxPath) ?? "";
+            return Path.GetFullPath(Path.Combine(baseDir, path.Replace('/', Path.DirectorySeparatorChar)));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static SlideTimingInfo ParseSlideTiming(XDocument? slideDoc, SlideContext ctx, string slidePart,
+        IReadOnlyDictionary<string, PptxRelationship> rels)
+    {
+        var info = new SlideTimingInfo();
+        var timing = slideDoc?.Root?.Element(P + "timing");
+        if (timing == null)
+            return info;
+
+        // 视频/音频播放命令（p:cmd type="call" cmd="playFrom(0.0)"）
+        foreach (var cmd in timing.Descendants(P + "cmd"))
+        {
+            string cmdValue = (string?)cmd.Attribute("cmd") ?? "";
+            if (!cmdValue.Contains("play", StringComparison.OrdinalIgnoreCase))
+                continue;
+            int spid = ReadShapeTargetId(cmd);
+            if (spid <= 0)
+                continue;
+            info.AutoPlayMediaIds.Add(spid);
+            bool loop = cmdValue.Contains("loop", StringComparison.OrdinalIgnoreCase);
+            var owner = cmd.Ancestors(P + "cTn").FirstOrDefault();
+            if (owner != null && HasIndefiniteRepeat(owner))
+                loop = true;
+            if (loop)
+                info.LoopMediaIds.Add(spid);
+        }
+
+        var mainSeq = timing.Descendants(P + "cTn").FirstOrDefault(c =>
+            string.Equals((string?)c.Attribute("nodeType"), "mainSeq", StringComparison.OrdinalIgnoreCase));
+        var groups = new List<XElement>();
+        if (mainSeq != null)
+        {
+            var childList = mainSeq.Element(P + "childTnLst");
+            if (childList != null)
+                groups.AddRange(childList.Elements());
+        }
+        else
+        {
+            groups.Add(timing);
+        }
+
+        foreach (var group in groups)
+        {
+            var groupCtns = group.Name == P + "cTn"
+                ? new List<XElement> { group }
+                : group.Elements(P + "cTn").ToList();
+            if (groupCtns.Count == 0)
+                groupCtns.AddRange(group.Descendants(P + "cTn").Take(1));
+            var groupRoot = groupCtns.FirstOrDefault();
+            bool hasGroupRoot = groupRoot != null;
+
+            bool groupDelaysIndefinitely = groupRoot != null && HasIndefiniteStartDelay(groupRoot);
+            var effectNodes = group.Descendants(P + "cTn")
+                .Where(c => !ReferenceEquals(c, groupRoot) && IsAnimationEffectCTn(c))
+                .ToList();
+            if (effectNodes.Count == 0)
+                continue;
+
+            string firstNodeType = (string?)effectNodes[0].Attribute("nodeType") ?? "";
+            bool groupClick = groupDelaysIndefinitely
+                              || string.Equals(firstNodeType, "clickEffect", StringComparison.OrdinalIgnoreCase);
+
+            var effects = new List<PptxAnimationEffect>();
+            int lastStart = 0;
+            int lastEnd = 0;
+            foreach (var effectNode in effectNodes)
+            {
+                var parsed = ParseAnimationEffect(effectNode, ctx, slidePart, rels, info);
+                if (parsed == null)
+                    continue;
+                string nodeType = (string?)effectNode.Attribute("nodeType") ?? "";
+                int ownDelay = ReadStartDelayMs(effectNode);
+                int start = ownDelay;
+                if (string.Equals(nodeType, "afterEffect", StringComparison.OrdinalIgnoreCase) && ownDelay == 0)
+                    start = lastEnd;
+                else if (string.Equals(nodeType, "withEffect", StringComparison.OrdinalIgnoreCase) && ownDelay == 0)
+                    start = lastStart;
+                parsed.DelayMs = Math.Max(0, start);
+                effects.Add(parsed);
+                int repeat = Math.Max(1, Math.Min(20, (int)Math.Ceiling(Math.Max(1, parsed.RepeatCount))));
+                int end = parsed.DelayMs + Math.Max(1, parsed.DurationMs) * repeat;
+                lastStart = parsed.DelayMs;
+                if (end > lastEnd)
+                    lastEnd = end;
+            }
+            if (effects.Count > 0)
+                info.Steps.Add(new PptxAnimationStep { TriggerOnClick = groupClick, Effects = effects });
+        }
+        return info;
+    }
+
+    private static bool IsAnimationEffectCTn(XElement ctn)
+    {
+        if (ctn.Attribute("presetClass") != null || ctn.Attribute("presetID") != null)
+            return true;
+        var childList = ctn.Element(P + "childTnLst");
+        if (childList == null)
+            return false;
+        return childList.Elements().Any(e => e.Name.LocalName is
+            "animEffect" or "animMotion" or "animRot" or "animScale" or "anim" or "set" or "cmd");
+    }
+
+    private static bool HasIndefiniteStartDelay(XElement ctn)
+    {
+        var conds = ctn.Element(P + "stCondLst")?.Elements(P + "cond");
+        if (conds == null)
+            return false;
+        foreach (var cond in conds)
+        {
+            if (string.Equals((string?)cond.Attribute("delay"), "indefinite", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool HasIndefiniteRepeat(XElement ctn)
+    {
+        foreach (var c in ctn.DescendantsAndSelf(P + "cTn"))
+        {
+            if (string.Equals((string?)c.Attribute("repeatCount"), "indefinite", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static int ReadShapeTargetId(XElement element)
+    {
+        foreach (var tgt in element.Descendants(P + "spTgt"))
+        {
+            if (int.TryParse((string?)tgt.Attribute("spid"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int id) && id > 0)
+                return id;
+        }
+        return 0;
+    }
+
+    private static int ReadStartDelayMs(XElement ctn)
+    {
+        var conds = ctn.Element(P + "stCondLst")?.Elements(P + "cond");
+        if (conds == null)
+            return 0;
+        foreach (var cond in conds)
+        {
+            string delay = (string?)cond.Attribute("delay") ?? "";
+            if (string.Equals(delay, "indefinite", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (int.TryParse(delay, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ms) && ms >= 0)
+                return ms;
+        }
+        return 0;
+    }
+
+    private static int ReadDurationMs(XElement? ctn, int fallback = 0)
+    {
+        string? dur = (string?)ctn?.Attribute("dur");
+        if (string.IsNullOrWhiteSpace(dur))
+            return fallback;
+        if (string.Equals(dur, "indefinite", StringComparison.OrdinalIgnoreCase))
+            return fallback;
+        return int.TryParse(dur, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ms) && ms > 0
+            ? ms
+            : fallback;
+    }
+
+    private static double ReadRepeatCount(XElement ctn)
+    {
+        string? raw = (string?)ctn.Attribute("repeatCount");
+        if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw, "indefinite", StringComparison.OrdinalIgnoreCase))
+            return 1;
+        if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && v > 0)
+        {
+            if (v >= 1000)
+                v /= 1000.0;
+            return Math.Clamp(v, 1, 20);
+        }
+        return 1;
+    }
+
+    private static PptxAnimationEffect? ParseAnimationEffect(XElement effectNode, SlideContext ctx,
+        string slidePart, IReadOnlyDictionary<string, PptxRelationship> rels, SlideTimingInfo info)
+    {
+        int targetId = ReadShapeTargetId(effectNode);
+        if (targetId <= 0)
+            return null;
+
+        string presetClass = ((string?)effectNode.Attribute("presetClass") ?? "").ToLowerInvariant();
+        int presetId = ReadIntAttr(effectNode.Attribute("presetID"), 0);
+        int presetSubtype = ReadIntAttr(effectNode.Attribute("presetSubtype"), 0);
+        bool autoRev = ReadBool(effectNode.Attribute("autoRev"));
+        double repeat = ReadRepeatCount(effectNode);
+
+        // 媒体播放命令不进入位图动画时间轴
+        bool isMediaCommand = false;
+        foreach (var cmd in effectNode.Descendants(P + "cmd"))
+        {
+            string value = (string?)cmd.Attribute("cmd") ?? "";
+            if (value.Contains("play", StringComparison.OrdinalIgnoreCase))
+            {
+                isMediaCommand = true;
+                info.AutoPlayMediaIds.Add(targetId);
+                if (value.Contains("loop", StringComparison.OrdinalIgnoreCase) || HasIndefiniteRepeat(effectNode))
+                    info.LoopMediaIds.Add(targetId);
+            }
+        }
+        if (presetClass == "media" || isMediaCommand)
+            return null;
+
+        XElement? animEffect = effectNode.Descendants(P + "animEffect").FirstOrDefault();
+        XElement? animMotion = effectNode.Descendants(P + "animMotion").FirstOrDefault();
+        XElement? animRot = effectNode.Descendants(P + "animRot").FirstOrDefault();
+        XElement? animScale = effectNode.Descendants(P + "animScale").FirstOrDefault();
+        var animNodes = effectNode.Descendants(P + "anim").ToList();
+        XElement? setNode = effectNode.Descendants(P + "set").FirstOrDefault();
+
+        PptxAnimationEffect? effect = null;
+        if (animEffect != null)
+        {
+            string filter = ((string?)animEffect.Attribute("filter") ?? "fade").ToLowerInvariant();
+            string transition = ((string?)animEffect.Attribute("transition") ?? "in").ToLowerInvariant();
+            effect = new PptxAnimationEffect
+            {
+                ShapeId = targetId,
+                IsEntrance = transition != "out",
+                IsExit = transition == "out"
+            };
+            BuildAnimEffectFromFilter(filter, presetSubtype, effect);
+        }
+        else if (animMotion != null)
+        {
+            effect = new PptxAnimationEffect
+            {
+                ShapeId = targetId,
+                Kind = PptxAnimationKind.MotionPath,
+                PathPoints = ParseMotionPath((string?)animMotion.Attribute("path"))
+            };
+        }
+        else if (animRot != null)
+        {
+            double from = ReadDouble(animRot.Attribute("from"), 0) / 60000.0;
+            double by = ReadDouble(animRot.Attribute("by"), 0) / 60000.0;
+            double to = ReadDouble(animRot.Attribute("to"), 0) / 60000.0;
+            if (by == 0 && to == 0)
+                by = 360;
+            effect = new PptxAnimationEffect
+            {
+                ShapeId = targetId,
+                Kind = PptxAnimationKind.Spin,
+                RotationFrom = from,
+                RotationTo = by != 0 ? from + by : to,
+                AutoReverse = autoRev
+            };
+        }
+        else if (animScale != null)
+        {
+            double sx = ReadScaleValue(animScale.Element(P + "to")?.Attribute("x")) ?? 1;
+            double sy = ReadScaleValue(animScale.Element(P + "to")?.Attribute("y")) ?? sx;
+            double byX = ReadScaleValue(animScale.Element(P + "by")?.Attribute("x")) ?? 1;
+            double byY = ReadScaleValue(animScale.Element(P + "by")?.Attribute("y")) ?? byX;
+            double fromX = ReadScaleValue(animScale.Element(P + "from")?.Attribute("x")) ?? 1;
+            double fromY = ReadScaleValue(animScale.Element(P + "from")?.Attribute("y")) ?? fromX;
+            bool hasTo = animScale.Element(P + "to") != null;
+            bool hasFrom = animScale.Element(P + "from") != null;
+            double targetScale = hasTo ? Math.Max(0.01, sx) : Math.Max(0.01, byX);
+            double startScale = hasFrom ? Math.Max(0.01, fromX) : 1;
+            effect = new PptxAnimationEffect
+            {
+                ShapeId = targetId,
+                Kind = PptxAnimationKind.Scale,
+                ScaleFrom = startScale,
+                ScaleTo = targetScale,
+                AutoReverse = autoRev || (presetClass == "emph" && presetId == 5),
+                IsEntrance = presetClass == "entr",
+                IsExit = presetClass == "exit"
+            };
+            if (presetClass == "entr" && !hasFrom)
+                effect.ScaleFrom = 0.01;
+            if (presetClass == "exit" && !hasTo)
+                effect.ScaleTo = 0.01;
+        }
+        else if (animNodes.Count > 0)
+        {
+            foreach (var anim in animNodes)
+            {
+                string attrName = ((string?)anim.Attribute("attrName") ?? "").ToLowerInvariant();
+                var values = ReadTavValues(anim);
+                if (attrName is "style.opacity" or "opacity")
+                {
+                    double first = values.Count > 0 ? values[0].Value : 1;
+                    double last = values.Count > 0 ? values[^1].Value : 0;
+                    bool isOpacityFade = presetClass is "entr" or "exit";
+                    if (effect == null)
+                    {
+                        effect = new PptxAnimationEffect
+                        {
+                            ShapeId = targetId,
+                            Kind = isOpacityFade ? PptxAnimationKind.Fade : PptxAnimationKind.Transparency,
+                            IsEntrance = presetClass == "entr",
+                            IsExit = presetClass == "exit",
+                            OpacityFrom = first,
+                            OpacityTo = last,
+                            AutoReverse = autoRev
+                        };
+                    }
+                    else
+                    {
+                        effect.OpacityFrom = first;
+                        effect.OpacityTo = last;
+                    }
+                }
+                else if (attrName is "ppt_x" or "ppt_y")
+                {
+                    if (values.Count == 0)
+                        continue;
+                    effect ??= new PptxAnimationEffect
+                    {
+                        ShapeId = targetId,
+                        Kind = PptxAnimationKind.Fly,
+                        IsEntrance = presetClass == "entr",
+                        IsExit = presetClass == "exit",
+                        Direction = "left"
+                    };
+                    effect.HasAbsolutePosition = true;
+                    effect.Kind = PptxAnimationKind.Fly;
+                    if (attrName == "ppt_x")
+                    {
+                        effect.StartAbsX = values[0].Value;
+                        effect.EndAbsX = values[^1].Value;
+                    }
+                    else
+                    {
+                        effect.StartAbsY = values[0].Value;
+                        effect.EndAbsY = values[^1].Value;
+                    }
+                }
+                else if (attrName is "ppt_w" or "ppt_h")
+                {
+                    if (values.Count == 0)
+                        continue;
+                    effect ??= new PptxAnimationEffect
+                    {
+                        ShapeId = targetId,
+                        Kind = PptxAnimationKind.Scale,
+                        ScaleFrom = presetClass == "entr" ? Math.Max(0.01, values[0].Value) : 1,
+                        ScaleTo = Math.Max(0.01, values[^1].Value),
+                        IsEntrance = presetClass == "entr",
+                        IsExit = presetClass == "exit",
+                        AutoReverse = autoRev
+                    };
+                }
+            }
+        }
+        else if (setNode != null)
+        {
+            string toVal = ((string?)setNode.Element(P + "to")?.Element(P + "strVal")?.Attribute("val") ?? "visible").ToLowerInvariant();
+            bool visible = toVal == "visible";
+            effect = new PptxAnimationEffect
+            {
+                ShapeId = targetId,
+                Kind = visible ? PptxAnimationKind.Appear : PptxAnimationKind.Disappear,
+                IsEntrance = visible,
+                IsExit = !visible
+            };
+        }
+
+        if (effect == null)
+            effect = InferEffectFromPreset(targetId, presetClass, presetId, presetSubtype, autoRev);
+        if (effect == null)
+            return null;
+
+        effect.ShapeId = targetId;
+        effect.AutoReverse = effect.AutoReverse || autoRev;
+        effect.RepeatCount = repeat;
+        int dur = ReadEffectDurationMs(effectNode, effect);
+        effect.DurationMs = dur;
+        return effect;
+    }
+
+    private static int ReadEffectDurationMs(XElement effectNode, PptxAnimationEffect effect)
+    {
+        int fallback = effect.Kind is PptxAnimationKind.Appear or PptxAnimationKind.Disappear
+            ? 1
+            : (effect.Kind is PptxAnimationKind.Fade or PptxAnimationKind.Wipe or PptxAnimationKind.Fly
+                or PptxAnimationKind.Zoom ? 500 : 1000);
+        int own = ReadDurationMs(effectNode, 0);
+        if (own > 0)
+            return Math.Clamp(own, 1, 60000);
+        int max = 0;
+        foreach (var child in effectNode.Descendants(P + "cTn"))
+        {
+            int d = ReadDurationMs(child, 0);
+            if (d > max)
+                max = d;
+        }
+        if (max > 0)
+            return Math.Clamp(max, 1, 60000);
+        return fallback;
+    }
+
+    private static PptxAnimationEffect? InferEffectFromPreset(int targetId, string presetClass, int presetId,
+        int presetSubtype, bool autoRev)
+    {
+        bool entr = presetClass == "entr";
+        bool exit = presetClass == "exit";
+        bool emph = presetClass == "emph";
+        if (!entr && !exit && !emph)
+            return null;
+        if (entr || exit)
+        {
+            PptxAnimationEffect Make(PptxAnimationKind kind) => new()
+            {
+                ShapeId = targetId,
+                Kind = kind,
+                IsEntrance = entr,
+                IsExit = exit
+            };
+            if (presetId is 1 or 11)
+                return Make(entr ? PptxAnimationKind.Appear : PptxAnimationKind.Disappear);
+            if (presetId == 2)
+            {
+                var e = Make(PptxAnimationKind.Fly);
+                ApplyFlyDirection(e, presetSubtype, exit);
+                return e;
+            }
+            if (presetId is 10 or 9 or 24)
+            {
+                var fade = Make(PptxAnimationKind.Fade);
+                fade.OpacityFrom = entr ? 0 : 1;
+                fade.OpacityTo = entr ? 1 : 0;
+                return fade;
+            }
+            if (presetId is 22 or 3 or 7 or 12 or 14 or 16 or 17 or 18 or 13 or 4)
+            {
+                var e = Make(PptxAnimationKind.Wipe);
+                e.Direction = DirectionFromSubtype(presetSubtype, "left");
+                return e;
+            }
+            if (presetId is 23 or 6 or 8 or 20 or 21 or 5 or 19 or 15 or 25 or 26)
+                return Make(PptxAnimationKind.Zoom);
+            return Make(entr ? PptxAnimationKind.Fade : PptxAnimationKind.Fade);
+        }
+        if (presetId == 6)
+        {
+            return new PptxAnimationEffect
+            {
+                ShapeId = targetId,
+                Kind = PptxAnimationKind.Spin,
+                RotationTo = 360,
+                AutoReverse = autoRev
+            };
+        }
+        if (presetId == 7)
+        {
+            return new PptxAnimationEffect
+            {
+                ShapeId = targetId,
+                Kind = PptxAnimationKind.Transparency,
+                OpacityFrom = 1,
+                OpacityTo = 0.5,
+                AutoReverse = autoRev
+            };
+        }
+        if (presetId == 5)
+        {
+            return new PptxAnimationEffect
+            {
+                ShapeId = targetId,
+                Kind = PptxAnimationKind.Scale,
+                ScaleFrom = 1,
+                ScaleTo = 1.5,
+                AutoReverse = true
+            };
+        }
+        if (presetClass == "path")
+        {
+            return new PptxAnimationEffect
+            {
+                ShapeId = targetId,
+                Kind = PptxAnimationKind.MotionPath,
+                PathPoints = new List<Point> { new(0.25, 0) }
+            };
+        }
+        return new PptxAnimationEffect
+        {
+            ShapeId = targetId,
+            Kind = PptxAnimationKind.Pulse,
+            ScaleFrom = 1,
+            ScaleTo = 1.15,
+            AutoReverse = true
+        };
+    }
+
+    private static void BuildAnimEffectFromFilter(string filter, int subtype, PptxAnimationEffect effect)
+    {
+        if (filter.StartsWith("wipe", StringComparison.OrdinalIgnoreCase)
+            || filter.StartsWith("barn", StringComparison.OrdinalIgnoreCase)
+            || filter.StartsWith("strips", StringComparison.OrdinalIgnoreCase)
+            || filter.StartsWith("randombar", StringComparison.OrdinalIgnoreCase)
+            || filter.StartsWith("blinds", StringComparison.OrdinalIgnoreCase)
+            || filter.StartsWith("checker", StringComparison.OrdinalIgnoreCase))
+        {
+            effect.Kind = PptxAnimationKind.Wipe;
+            string dir = DirectionFromFilter(filter, DirectionFromSubtype(subtype, "left"));
+            effect.Direction = dir;
+        }
+        else if (filter.StartsWith("circle", StringComparison.OrdinalIgnoreCase)
+                 || filter.StartsWith("diamond", StringComparison.OrdinalIgnoreCase)
+                 || filter.StartsWith("plus", StringComparison.OrdinalIgnoreCase)
+                 || filter.StartsWith("box", StringComparison.OrdinalIgnoreCase)
+                 || filter.StartsWith("wedge", StringComparison.OrdinalIgnoreCase)
+                 || filter.StartsWith("wheel", StringComparison.OrdinalIgnoreCase))
+        {
+            effect.Kind = PptxAnimationKind.Zoom;
+            if (effect.IsEntrance)
+                effect.ScaleFrom = 0.2;
+            if (effect.IsExit)
+                effect.ScaleTo = 0.1;
+        }
+        else if (filter.StartsWith("slide", StringComparison.OrdinalIgnoreCase)
+                 || filter.StartsWith("push", StringComparison.OrdinalIgnoreCase))
+        {
+            effect.Kind = PptxAnimationKind.Fly;
+            string dir = DirectionFromFilter(filter, DirectionFromSubtype(subtype, "left"));
+            ApplyFlyDirection(effect, subtype, effect.IsExit, dir);
+        }
+        else if (filter.StartsWith("zoom", StringComparison.OrdinalIgnoreCase)
+                 || filter.StartsWith("stretch", StringComparison.OrdinalIgnoreCase))
+        {
+            effect.Kind = PptxAnimationKind.Zoom;
+            if (effect.IsEntrance)
+                effect.ScaleFrom = 0.2;
+            if (effect.IsExit)
+                effect.ScaleTo = 0.1;
+        }
+        else
+        {
+            effect.Kind = PptxAnimationKind.Fade;
+            if (effect.IsEntrance)
+            {
+                effect.OpacityFrom = 0;
+                effect.OpacityTo = 1;
+            }
+            else if (effect.IsExit)
+            {
+                effect.OpacityFrom = 1;
+                effect.OpacityTo = 0;
+            }
+        }
+    }
+
+    private static string DirectionFromFilter(string filter, string fallback)
+    {
+        int l = filter.IndexOf('(');
+        int r = filter.IndexOf(')');
+        string inner = l >= 0 && r > l ? filter.Substring(l + 1, r - l - 1) : filter;
+        if (inner.Contains("left", StringComparison.OrdinalIgnoreCase)) return "left";
+        if (inner.Contains("right", StringComparison.OrdinalIgnoreCase)) return "right";
+        if (inner.Contains("up", StringComparison.OrdinalIgnoreCase) || inner.Contains("top", StringComparison.OrdinalIgnoreCase)) return "top";
+        if (inner.Contains("down", StringComparison.OrdinalIgnoreCase) || inner.Contains("bottom", StringComparison.OrdinalIgnoreCase)) return "bottom";
+        if (filter.Contains("vertical", StringComparison.OrdinalIgnoreCase)) return "top";
+        return fallback;
+    }
+
+    private static string DirectionFromSubtype(int subtype, string fallback)
+    {
+        // PowerPoint 预设方向常见编码：1/4/8/2 分别对应左/下/右/上（不同预设略有差异，
+        // 具体过滤器字符串可用时优先按 filter 解析）。
+        return subtype switch
+        {
+            1 or 5 or 9 => "left",
+            2 or 6 or 10 => "right",
+            3 or 7 or 11 => "top",
+            4 or 8 or 12 => "bottom",
+            _ => fallback
+        };
+    }
+
+    private static void ApplyFlyDirection(PptxAnimationEffect effect, int subtype, bool isExit, string? direction = null)
+    {
+        string dir = direction ?? DirectionFromSubtype(subtype, "left");
+        effect.Direction = dir;
+        double ox = 0, oy = 0;
+        switch (dir)
+        {
+            case "left": ox = -1.1; break;
+            case "right": ox = 1.1; break;
+            case "top": oy = -1.1; break;
+            case "bottom": oy = 1.1; break;
+        }
+        if (!isExit)
+        {
+            effect.OffsetX = ox;
+            effect.OffsetY = oy;
+        }
+        else
+        {
+            effect.OffsetX = ox;
+            effect.OffsetY = oy;
+        }
+    }
+
+    private static double? ReadScaleValue(XAttribute? attr)
+    {
+        if (attr == null)
+            return null;
+        if (!double.TryParse(attr.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double v))
+            return null;
+        return v > 10 ? v / 100000.0 : v;
+    }
+
+    private static int ReadIntAttr(XAttribute? attr, int fallback)
+    {
+        if (attr == null)
+            return fallback;
+        return int.TryParse(attr.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : fallback;
+    }
+
+    private static List<(double Time, double Value)> ReadTavValues(XElement anim)
+    {
+        var list = new List<(double Time, double Value)>();
+        foreach (var tav in anim.Descendants(P + "tav"))
+        {
+            double tm = ReadDouble(tav.Attribute("tm"), 0);
+            XElement? val = tav.Descendants().FirstOrDefault(e => e.Name.LocalName is "fltVal" or "strVal" or "intVal");
+            if (val == null)
+                continue;
+            if (string.Equals(val.Name.LocalName, "strVal", StringComparison.OrdinalIgnoreCase))
+            {
+                string s = val.Attribute("val")?.Value ?? "";
+                if (s.Equals("visible", StringComparison.OrdinalIgnoreCase)) list.Add((tm, 1));
+                else if (s.Equals("hidden", StringComparison.OrdinalIgnoreCase)) list.Add((tm, 0));
+                continue;
+            }
+            if (double.TryParse(val.Attribute("val")?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double num))
+                list.Add((tm, num));
+        }
+        list.Sort((a, b) => a.Time.CompareTo(b.Time));
+        return list;
+    }
+
+    private static List<Point> ParseMotionPath(string? path)
+    {
+        var points = new List<Point>();
+        if (string.IsNullOrWhiteSpace(path))
+            return points;
+        var tokens = path.Replace(',', ' ').Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        string cmd = "";
+        var nums = new List<double>();
+        int i = 0;
+        while (i < tokens.Length)
+        {
+            string tok = tokens[i];
+            if (tok is "M" or "L" or "C" or "E" or "Z" or "m" or "l" or "c" or "e" or "z")
+            {
+                cmd = tok.ToUpperInvariant();
+                i++;
+                if (cmd is "E" or "Z")
+                    continue;
+                continue;
+            }
+            if (double.TryParse(tok, NumberStyles.Float, CultureInfo.InvariantCulture, out double d))
+            {
+                nums.Add(d);
+                i++;
+                if (cmd is "M" or "L" && nums.Count >= 2)
+                {
+                    points.Add(new Point(nums[0], nums[1]));
+                    nums.Clear();
+                }
+                else if (cmd == "C" && nums.Count >= 6)
+                {
+                    // 三次贝塞尔曲线采样为折线
+                    Point p0 = points.Count > 0 ? points[^1] : new Point(0, 0);
+                    Point c1 = new(nums[0], nums[1]);
+                    Point c2 = new(nums[2], nums[3]);
+                    Point p3 = new(nums[4], nums[5]);
+                    for (int s = 1; s <= 8; s++)
+                    {
+                        double t = s / 8.0;
+                        double u = 1 - t;
+                        double x = u * u * u * p0.X + 3 * u * u * t * c1.X + 3 * u * t * t * c2.X + t * t * t * p3.X;
+                        double y = u * u * u * p0.Y + 3 * u * u * t * c1.Y + 3 * u * t * t * c2.Y + t * t * t * p3.Y;
+                        points.Add(new Point(x, y));
+                    }
+                    nums.Clear();
+                }
+            }
+            else
+            {
+                i++;
+            }
+        }
+        return points;
     }
 
     // ══════════════════ 基础解析工具 ══════════════════

@@ -1067,6 +1067,10 @@
                         <Button x:Name="PptNextButton" Click="PptNext_Click" Padding="8,6" Cursor="Hand" ToolTip="下一页">
                             <ic:FluentIcon Icon="ChevronRight" IconVariant="Regular" FontSize="18"/>
                         </Button>
+                        <Button x:Name="PptMediaButton" Click="PptMedia_Click" Padding="8,6" Margin="8,0,0,0"
+                                Cursor="Hand" Visibility="Collapsed" ToolTip="播放/暂停视频">
+                            <ic:FluentIcon x:Name="PptMediaIcon" Icon="Play" IconVariant="Regular" FontSize="18"/>
+                        </Button>
                     </StackPanel>
 
                     <TextBlock x:Name="PptTitleText" Grid.Column="2" MaxWidth="240" VerticalAlignment="Center"
@@ -1094,6 +1098,12 @@
                                            Height="{Binding CurrentPptSlide.ContentHeight}"
                                            Stretch="Fill" IsHitTestVisible="False"
                                            RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <!-- 动画对象独立透明图层 + 内嵌视频播放层（位于静态背景与墨迹之间，不拦截批注输入） -->
+                                    <Canvas x:Name="PptAnimationLayer"
+                                            Width="{Binding CurrentPptSlide.ContentWidth}"
+                                            Height="{Binding CurrentPptSlide.ContentHeight}"
+                                            ClipToBounds="True"
+                                            IsHitTestVisible="False"/>
                                     <ink:PageInkCanvas x:Name="PptInkCanvas"
                                                        Strokes="{Binding Strokes}"
                                                        Width="{Binding ContentWidth}"
