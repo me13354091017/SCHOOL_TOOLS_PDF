@@ -53,23 +53,23 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $exePath = Join-Path $PWD 'out\SCHOOL_TOOLS_PDF.exe'
           $lines = @()
-          if (-not (Test-Path $exePath)) { $lines += 'exe_missing=' + $exePath; $lines | Set-Content 'beta10-selftest-status.txt' -Encoding UTF8; exit 1 }
-          $pptPath = Join-Path $PWD 'beta10-ppt.txt'
-          $storePath = Join-Path $PWD 'beta10-store.txt'
-          $p1 = Start-Process -FilePath $exePath -ArgumentList @('--self-test-ppt', $pptPath) -Wait -PassThru -NoNewWindow
-          $c1 = $p1.ExitCode
-          $p2 = Start-Process -FilePath $exePath -ArgumentList @('--self-test-store', $storePath) -Wait -PassThru -NoNewWindow
-          $c2 = $p2.ExitCode
-          $lines += "ppt_exit=$c1"
-          $lines += "store_exit=$c2"
-          $lines += '---PPT---'
-          if (Test-Path $pptPath) { $lines += Get-Content $pptPath -Encoding UTF8 } else { $lines += 'ppt report missing' }
-          $lines += '---STORE---'
-          if (Test-Path $storePath) { $lines += Get-Content $storePath -Encoding UTF8 } else { $lines += 'store report missing' }
+          if (-not (Test-Path $exePath)) { 'exe_missing=' + $exePath | Set-Content 'beta10-selftest-status.txt' -Encoding UTF8; exit 1 }
+          function Run-Check($tag, $argsList) {
+            $report = Join-Path $PWD "beta10-$tag.txt"
+            $p = Start-Process -FilePath $exePath -ArgumentList ($argsList + @($report)) -Wait -PassThru -NoNewWindow
+            $script:lines += "${tag}_exit=$($p.ExitCode)"
+            $script:lines += "---$tag---"
+            if (Test-Path $report) { $script:lines += Get-Content $report -Encoding UTF8 } else { $script:lines += "$tag report missing" }
+            return $p.ExitCode
+          }
+          $c1 = Run-Check 'ppt' @('--self-test-ppt')
+          $c2 = Run-Check 'store' @('--self-test-store')
+          $c3 = Run-Check 'smokeui' @('--smoke-ui')
+          $c4 = Run-Check 'smokeopen' @('--smoke-open')
           $lines | Set-Content 'beta10-selftest-status.txt' -Encoding UTF8
           git config user.name 'me13354091017'
           git config user.email '13354091017@163.com'
           git add beta10-selftest-status.txt
-          git commit -m 'ci: beta10 本地自检结果'
+          git commit -m 'ci: beta10 完整自检结果'
           git push origin HEAD:main
-          if ($c1 -ne 0 -or $c2 -ne 0) { exit 1 }
+          if ($c1 -ne 0 -or $c2 -ne 0 -or $c3 -ne 0 -or $c4 -ne 0) { exit 1 }
