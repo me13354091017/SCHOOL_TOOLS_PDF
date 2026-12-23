@@ -1,6 +1,5 @@
 ppt_exit=0
-store_exit=0
----PPT---
+---ppt---
 PPT 放映自检：通过（失败 0 项）
 [PASS] 渲染出 3 页幻灯片（实际 3）
 [PASS] 16:9 画布长边缩放到 1280×720（实际 1280×720）
@@ -29,8 +28,9 @@ PPT 放映自检：通过（失败 0 项）
 [PASS] PPT 关闭清理临时媒体目录
 [PASS] PPT 关闭清理已提取的视频临时文件
 [PASS] RenderAsync 独立 STA 线程入口可用且位图冻结
----STORE---
-侧车自检开始 2026-12-23 08:25:04
+store_exit=0
+---store---
+侧车自检开始 2026-12-23 08:28:06
 ── 用例 1：保存 → 关闭 → 重开 → 逐项比对
   ✓ 侧车路径为 文档名.uink
   ✓ TryOpen 返回非空
@@ -99,10 +99,10 @@ PPT 放映自检：通过（失败 0 项）
   ✓ 过期文件被删除
   ✓ 未过期文件保留
 ── 用例 8：保存 / 重开耗时（50 页 × 60 笔）
-   编码 50 页 40ms，落盘 33ms，文件 1334KB
+   编码 50 页 37ms，落盘 44ms，文件 1334KB
   ✓ 编码后仍能从页段回读 50 页
   ✓ 50 页全部读回
-   重开+解析 24ms
+   重开+解析 29ms
   ✓ 保存总耗时 < 5000ms
   ✓ 重开耗时 < 2000ms
 ── 用例 9：文档改名后按内容哈希认回侧车
@@ -110,4 +110,22 @@ PPT 放映自检：通过（失败 0 项）
   ✓ 改名后仍读到墨迹
   ✓ 侧车已改名为新文档名
   ✓ 旧名侧车已不在
-侧车自检结束：通过 66 / 失败 0，耗时 487ms
+侧车自检结束：通过 66 / 失败 0，耗时 549ms
+smokeui_exit=0
+---smokeui---
+OK
+IsLoaded=True
+Width=1040
+Height=736
+Title=欢迎 - SCHOOL_TOOLS_PDF
+Pages=0
+smokeopen_exit=0
+---smokeopen---
+OPEN-READY
+Mode=full
+Pages=12
+LoadedPages=12
+ProgressText=正在打开
+WaitedMs=300
+Title=stp-smoke-89bdb2efd1fd4325a46490d2c47d3d50 - SCHOOL_TOOLS_PDF
+PASS
