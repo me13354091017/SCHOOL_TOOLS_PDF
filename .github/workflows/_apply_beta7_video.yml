@@ -1,6 +1,10 @@
 name: apply-beta7-video
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/_apply_beta7_video.yml'
 
 permissions:
   contents: write
