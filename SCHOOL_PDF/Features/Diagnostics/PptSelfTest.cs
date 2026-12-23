@@ -67,9 +67,9 @@ internal static class PptSelfTest
                 "嵌入图片绘制正常（右半蓝色）");
 
             // 第 2 页：表格单元格纯色与文字
-            Check(ColorNear(s2, stride2, 110, 210, 0xD9, 0xEA, 0xF7),
+            Check(ColorNear(s2, stride2, 130, 245, 0xD9, 0xEA, 0xF7),
                 "第 2 页表格单元格填充颜色正常");
-            Check(ColorNear(s2, stride2, 450, 210, 0xFC, 0xE4, 0xD6),
+            Check(ColorNear(s2, stride2, 450, 245, 0xFC, 0xE4, 0xD6),
                 "第 2 页表格第二列填充颜色正常");
             Check(CountDarkPixels(s2, stride2, 100, 192, 730, 430) > 60,
                 "第 2 页表格文字绘制正常");
