@@ -1,0 +1,110 @@
+name: beta13 check
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-beta13-tmp.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download and apply beta13 patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $patch = Join-Path $env:RUNNER_TEMP 'beta13.patch'
+          Invoke-WebRequest -Uri 'https://aka.doubaocdn.com/s/WC6CUPkPon' -OutFile $patch -UseBasicParsing
+          $hash = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '6cf1ecb3fb3bbb991b0c953447efb5cd4e56682574b57360dcc0c92fa32ca156') { throw "补丁哈希不匹配：$hash" }
+          git apply --ignore-whitespace --whitespace=nowarn $patch
+          if ($LASTEXITCODE -ne 0) { throw 'git apply beta13 失败' }
+          if (-not (Select-String -Path 'SCHOOL_PDF/MainWindow_Ppt.cs' -Pattern 'IsPptTouchNavigationDisabled' -Quiet)) { throw '补丁未生效（触摸模式）' }
+          if (-not (Select-String -Path 'SCHOOL_PDF/MainWindow.xaml' -Pattern 'PptBottomNavBar' -Quiet)) { throw '补丁未生效（底部翻页栏）' }
+          if (-not (Select-String -Path 'SCHOOL_PDF/Controls/InkToolBar.xaml' -Pattern 'BtnPptExitFullscreen' -Quiet)) { throw '补丁未生效（退出全屏按钮）' }
+
+      - name: Download OCR font and models
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Fonts' | Out-Null
+          New-Item -ItemType Directory -Force -Path 'SCHOOL_PDF/Resources/Ocr' | Out-Null
+          $font = 'SCHOOL_PDF/Resources/Fonts/NotoSansCJKsc-Regular.otf'
+          Invoke-WebRequest -Uri 'https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf' -OutFile $font -UseBasicParsing
+          if ((Get-FileHash $font -Algorithm SHA256).Hash.ToLower() -ne '2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b') { throw '字体哈希不匹配' }
+          $models = @{
+            'eng.traineddata' = '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
+            'chi_sim.traineddata' = 'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730'
+          }
+          foreach ($name in $models.Keys) {
+            $dest = "SCHOOL_PDF/Resources/Ocr/$name"
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/$name" -OutFile $dest -UseBasicParsing
+            if ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -ne $models[$name]) { throw "$name 哈希不匹配" }
+          }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish win-x64 (self-contained)
+        run: dotnet publish SCHOOL_PDF/SCHOOL_TOOLS_PDF.csproj -c Release -r win-x64 --self-contained
+
+      - name: Run self-tests
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $exe = Get-ChildItem -Path 'SCHOOL_PDF/bin/Release' -Filter 'SCHOOL_TOOLS_PDF.exe' -Recurse | Where-Object { $_.FullName -match 'publish' } | Select-Object -First 1
+          if (-not $exe) { throw '找不到发布后的 exe' }
+          $report = Join-Path $env:RUNNER_TEMP 'reports'
+          New-Item -ItemType Directory -Force -Path $report | Out-Null
+          $out = Join-Path $env:RUNNER_TEMP 'beta13-report.txt'
+          'SCHOOL_TOOLS_PDF 1.2.2-beta.13 CI report' | Set-Content $out -Encoding utf8
+          $failed = $false
+          $cases = @(
+            @{ arg = '--self-test-ppt'; file = 'ppt.txt' },
+            @{ arg = '--self-test-store'; file = 'store.txt' },
+            @{ arg = '--smoke-ui'; file = 'ui.txt' },
+            @{ arg = '--smoke-open'; file = 'open.txt' }
+          )
+          foreach ($c in $cases) {
+            $rf = Join-Path $report $c.file
+            if (Test-Path $rf) { Remove-Item $rf -Force }
+            $proc = Start-Process -FilePath $exe.FullName -ArgumentList @($c.arg, $rf) -PassThru -Wait -NoNewWindow
+            $line = "===== $($c.arg) exit=$($proc.ExitCode) ====="
+            Write-Host $line
+            Add-Content -Path $out -Value $line -Encoding utf8
+            if (Test-Path $rf) { Get-Content $rf -Encoding utf8 | Add-Content -Path $out -Encoding utf8 } else { Add-Content -Path $out -Value '(no report)' -Encoding utf8 }
+            if ($proc.ExitCode -ne 0) { $failed = $true }
+          }
+          Copy-Item $out 'ci-beta13-report.txt' -Force
+          "TEST_FAILED=$($failed.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Commit results
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path 'ci-beta13-report.txt')) {
+            "SCHOOL_TOOLS_PDF 1.2.2-beta.13 CI report`n构建或自检步骤提前失败，未生成完整报告。" | Set-Content 'ci-beta13-report.txt' -Encoding utf8
+            "TEST_FAILED=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          git config user.name 'me13354091017'
+          git config user.email '13354091017@163.com'
+          if ($env:TEST_FAILED -eq 'false') {
+            git add SCHOOL_PDF/Controls/InkToolBar.xaml SCHOOL_PDF/Controls/InkToolBar.xaml.cs SCHOOL_PDF/MainWindow_Fullscreen.cs SCHOOL_PDF/MainWindow_Ppt.cs SCHOOL_PDF/MainWindow.xaml ci-beta13-report.txt
+            git commit -m 'fix: PPT 非鼠标模式禁用翻页恢复书写，新增全屏放映/底部翻页/页码预览'
+          } else {
+            git add ci-beta13-report.txt
+            git commit -m 'ci: beta13 自检报告（未通过）'
+          }
+          git push origin HEAD:main
