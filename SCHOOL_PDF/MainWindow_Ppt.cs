@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -38,6 +39,17 @@ public partial class MainWindow
     private int _pptStepIndex = -1;
     private bool _pptStepPlaying;
     private double _pptStepElapsedMs;
+
+    // 触摸屏放映手势：单指单击/滑动翻页（手指负责导航，触控笔继续在批注层书写）。
+    private readonly HashSet<int> _pptTouchIds = new();
+    private bool _pptTouchGestureActive;
+    private bool _pptTouchGestureCancelled;
+    private int _pptTouchPrimaryId = -1;
+    private Point _pptTouchStart;
+    private Point _pptTouchLast;
+    private long _pptTouchStartMs;
+    private bool _pptTouchInkSuppressed;
+    private BindingBase? _pptTouchInkSavedBinding;
 
     private sealed class PptLayerVisual
     {
@@ -97,6 +109,12 @@ public partial class MainWindow
 
         _viewModel.PptWorkspaceCloseRequested += ClosePptWorkspace;
         _pptAnimTimer.Tick += PptAnimTimer_Tick;
+        PptWorkspace.AddHandler(UIElement.PreviewTouchDownEvent,
+            new EventHandler<TouchEventArgs>(PptWorkspace_PreviewTouchDown), true);
+        PptWorkspace.AddHandler(UIElement.PreviewTouchMoveEvent,
+            new EventHandler<TouchEventArgs>(PptWorkspace_PreviewTouchMove), true);
+        PptWorkspace.AddHandler(UIElement.PreviewTouchUpEvent,
+            new EventHandler<TouchEventArgs>(PptWorkspace_PreviewTouchUp), true);
         PptAnnotationHost.SizeChanged += (_, _) => UpdatePptAnnotationScale();
         PptWorkspace.SizeChanged += (_, _) => UpdatePptAnnotationScale();
         UpdatePptNavigationUi();
@@ -255,6 +273,139 @@ public partial class MainWindow
         int next = Math.Clamp(_pptSlideIndex + delta, 0, _viewModel.PptSlides.Count - 1);
         if (next != _pptSlideIndex)
             SelectPptSlide(next);
+    }
+
+    // ══════════════════ 触摸屏翻页手势 ══════════════════
+
+    /// <summary>只有落在幻灯片显示区域内的手指触摸才作为放映手势；顶部按钮/底部浮动批注栏不拦截。</summary>
+    private bool IsPptTouchNavigationArea(TouchEventArgs e)
+    {
+        if (!_viewModel.IsPptWorkspaceVisible || _viewModel.PptSlides.Count == 0 || _pptSlideIndex < 0)
+            return false;
+        if (PptSlideHost.Visibility != Visibility.Visible)
+            return false;
+        var p = e.GetTouchPoint(PptSlideHost).Position;
+        return p.X >= 0 && p.Y >= 0 && p.X <= PptSlideHost.ActualWidth && p.Y <= PptSlideHost.ActualHeight;
+    }
+
+    /// <summary>手指触摸导航期间暂时关闭 InkCanvas 原生收墨（摘绑定→None），避免单击/滑动页时误留墨点；触控笔不受影响。</summary>
+    private void SuppressPptInkForTouchGesture()
+    {
+        if (_pptTouchInkSuppressed)
+            return;
+        _pptTouchInkSuppressed = true;
+        var prop = InkCanvas.EditingModeProperty;
+        var expression = BindingOperations.GetBindingExpression(PptInkCanvas, prop);
+        _pptTouchInkSavedBinding = expression?.ParentBinding;
+        if (_pptTouchInkSavedBinding != null)
+            BindingOperations.ClearBinding(PptInkCanvas, prop);
+        PptInkCanvas.EditingMode = InkCanvasEditingMode.None;
+    }
+
+    private void RestorePptInkAfterTouchGesture()
+    {
+        if (!_pptTouchInkSuppressed)
+            return;
+        _pptTouchInkSuppressed = false;
+        var prop = InkCanvas.EditingModeProperty;
+        if (_pptTouchInkSavedBinding != null)
+        {
+            BindingOperations.SetBinding(PptInkCanvas, prop, _pptTouchInkSavedBinding);
+            _pptTouchInkSavedBinding = null;
+        }
+        else
+        {
+            PptInkCanvas.EditingMode = _viewModel.InkTool.EditingMode;
+        }
+        SyncPageEditingModes();
+    }
+
+    private void ResetPptTouchGesture()
+    {
+        _pptTouchIds.Clear();
+        _pptTouchGestureActive = false;
+        _pptTouchGestureCancelled = false;
+        _pptTouchPrimaryId = -1;
+        RestorePptInkAfterTouchGesture();
+    }
+
+    private void PptWorkspace_PreviewTouchDown(object? sender, TouchEventArgs e)
+    {
+        if (!IsPptTouchNavigationArea(e))
+            return;
+        int id = e.TouchDevice.Id;
+        if (!_pptTouchIds.Add(id))
+        {
+            // 抬指丢失导致同一触点重复落下：先清掉旧状态再按新触点处理。
+            _pptTouchIds.Remove(id);
+            _pptTouchIds.Add(id);
+        }
+        e.Handled = true;
+        PptWorkspace.CaptureTouch(e.TouchDevice);
+        if (_pptTouchGestureActive)
+        {
+            // 多指落下：取消本次翻页手势，避免缩放/误触连续翻页。
+            _pptTouchGestureCancelled = true;
+            return;
+        }
+        _pptTouchGestureActive = true;
+        _pptTouchGestureCancelled = false;
+        _pptTouchPrimaryId = id;
+        _pptTouchStart = e.GetTouchPoint(PptWorkspace).Position;
+        _pptTouchLast = _pptTouchStart;
+        _pptTouchStartMs = Environment.TickCount64;
+        SuppressPptInkForTouchGesture();
+    }
+
+    private void PptWorkspace_PreviewTouchMove(object? sender, TouchEventArgs e)
+    {
+        if (!_pptTouchIds.Contains(e.TouchDevice.Id))
+            return;
+        e.Handled = true;
+        if (!_pptTouchGestureCancelled && e.TouchDevice.Id == _pptTouchPrimaryId)
+            _pptTouchLast = e.GetTouchPoint(PptWorkspace).Position;
+    }
+
+    private void PptWorkspace_PreviewTouchUp(object? sender, TouchEventArgs e)
+    {
+        int id = e.TouchDevice.Id;
+        if (!_pptTouchIds.Remove(id))
+            return;
+        e.Handled = true;
+        try { PptWorkspace.ReleaseTouchCapture(e.TouchDevice); } catch { }
+        bool primary = id == _pptTouchPrimaryId;
+        var end = e.GetTouchPoint(PptWorkspace).Position;
+        if (_pptTouchIds.Count > 0)
+        {
+            // 还有手指未抬起：本次多指手势作废，等全部抬起后再恢复收墨。
+            if (primary)
+                _pptTouchGestureCancelled = true;
+            return;
+        }
+        bool cancelled = _pptTouchGestureCancelled;
+        long elapsed = Environment.TickCount64 - _pptTouchStartMs;
+        _pptTouchGestureActive = false;
+        _pptTouchGestureCancelled = false;
+        _pptTouchPrimaryId = -1;
+        RestorePptInkAfterTouchGesture();
+        if (!primary || cancelled || !_viewModel.IsPptWorkspaceVisible)
+            return;
+
+        double dx = end.X - _pptTouchStart.X;
+        double dy = end.Y - _pptTouchStart.Y;
+        // 左右滑动：左滑下一页（先播放完本页点击动画），右滑上一页。
+        const double swipeThreshold = 56;
+        if (Math.Abs(dx) >= swipeThreshold && Math.Abs(dx) >= Math.Abs(dy) * 1.25)
+        {
+            if (dx < 0)
+                AdvancePptForward();
+            else
+                StepPptSlide(-1);
+            return;
+        }
+        // 单指轻点：翻到下一页/下一动画；移动过大或长按不触发。
+        if (Math.Abs(dx) <= 22 && Math.Abs(dy) <= 22 && elapsed <= 700)
+            AdvancePptForward();
     }
 
     /// <summary>PPT 工作区键盘翻页：方向键/PageUp/PageDown/空格/Home/End；先播放点击动画，动画播完再翻页。</summary>
@@ -924,6 +1075,7 @@ public partial class MainWindow
 
     private void ResetPptSlidePlayback()
     {
+        ResetPptTouchGesture();
         _pptAnimTimer.Stop();
         _pptAnimWatch.Reset();
         _pptStepPlaying = false;

@@ -103,6 +103,17 @@ internal static class PptSelfTest
                   && scene3.Steps[1].Effects[0].Kind == PptxAnimationKind.Wipe
                   && scene3.Steps[1].Effects[0].Direction == "top",
                 "第 2 个自动动画：橙色形状向上擦除进入");
+            PptxAnimationLayer? fadeLayer = null;
+            if (scene3 != null)
+            {
+                foreach (var layer in scene3.Layers)
+                {
+                    if (layer.ShapeId == 10)
+                        fadeLayer = layer;
+                }
+            }
+            Check(fadeLayer != null && fadeLayer.Bounds.Top < 40 && fadeLayer.Bounds.Height > 80,
+                $"动画对象文字溢出占位符时裁剪框自动扩展（bounds={fadeLayer?.Bounds}）");
             Check(scene3 != null && scene3.MediaLayers.Count == 1
                   && scene3.MediaLayers[0].ShapeId == 11
                   && scene3.MediaLayers[0].AutoPlay
@@ -481,10 +492,11 @@ internal static class PptSelfTest
                   <p:sp>
                     <p:nvSpPr><p:cNvPr id="10" name="Fade Shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
                     <p:spPr>
-                      <a:xfrm><a:off x="457200" y="457200"/><a:ext cx="1828800" cy="1143000"/></a:xfrm>
+                      <a:xfrm><a:off x="457200" y="457200"/><a:ext cx="1828800" cy="457200"/></a:xfrm>
                       <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
                       <a:solidFill><a:srgbClr val="00A651"/></a:solidFill>
                     </p:spPr>
+                    <p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN" sz="4400" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>标题</a:t></a:r></a:p></p:txBody>
                   </p:sp>
                   <p:sp>
                     <p:nvSpPr><p:cNvPr id="12" name="Wipe Shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>

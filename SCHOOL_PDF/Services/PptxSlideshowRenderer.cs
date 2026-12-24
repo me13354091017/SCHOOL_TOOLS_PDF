@@ -736,6 +736,30 @@ public static class PptxSlideshowRenderer
         return false;
     }
 
+    /// <summary>测量形状内文字实际绘制范围（含超出形状边界的部分），供动画图层裁剪框使用。</summary>
+    private static Rect MeasureShapeTextBounds(XElement sp, SlideContext ctx, Rect shapeBounds)
+    {
+        var txBody = sp.Element(P + "txBody");
+        if (txBody == null)
+            return Rect.Empty;
+        try
+        {
+            var ph = sp.Element(P + "nvSpPr")?.Element(P + "nvPr")?.Element(P + "ph");
+            PlaceholderInfo? phInfo = ph != null ? FindPlaceholder(ph, ctx) : null;
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                DrawTextBody(dc, txBody, shapeBounds, ctx, phInfo, sp, "", new Dictionary<string, PptxRelationship>(),
+                    null, out var used);
+                return used;
+            }
+        }
+        catch
+        {
+            return Rect.Empty;
+        }
+    }
+
     private static Rect GetLayerCropRect(XElement element, SlideContext ctx, Rect bounds, int slideW, int slideH)
     {
         XElement? xfrm = element.Name.LocalName switch
@@ -758,8 +782,41 @@ public static class PptxSlideshowRenderer
             double rh = bounds.Width * sin + bounds.Height * cos;
             rect = new Rect(cx - rw / 2, cy - rh / 2, rw, rh);
         }
+        // 文字可溢出形状自身边界（尤其标题占位符大字号）：把完整文字范围并入图层裁剪框，避免动画对象被裁半截。
+        if (element.Name.LocalName == "sp")
+        {
+            var textBounds = MeasureShapeTextBounds(element, ctx, bounds);
+            if (textBounds.Width > 0.01 && textBounds.Height > 0.01)
+            {
+                if (Math.Abs(rot) > 0.01)
+                {
+                    double cx = bounds.X + bounds.Width / 2;
+                    double cy = bounds.Y + bounds.Height / 2;
+                    double rad2 = rot * Math.PI / 180.0;
+                    double cos2 = Math.Cos(rad2);
+                    double sin2 = Math.Sin(rad2);
+                    Point Rot(Point p) => new Point(
+                        cx + (p.X - cx) * cos2 - (p.Y - cy) * sin2,
+                        cy + (p.X - cx) * sin2 + (p.Y - cy) * cos2);
+                    var pts = new[]
+                    {
+                        Rot(new Point(textBounds.Left, textBounds.Top)),
+                        Rot(new Point(textBounds.Right, textBounds.Top)),
+                        Rot(new Point(textBounds.Right, textBounds.Bottom)),
+                        Rot(new Point(textBounds.Left, textBounds.Bottom))
+                    };
+                    double minX = pts.Min(p => p.X), maxX = pts.Max(p => p.X);
+                    double minY = pts.Min(p => p.Y), maxY = pts.Max(p => p.Y);
+                    rect.Union(new Rect(minX, minY, maxX - minX, maxY - minY));
+                }
+                else
+                {
+                    rect.Union(textBounds);
+                }
+            }
+        }
         // 给描边、阴影、文字溢出留少量边距
-        double margin = 4;
+        double margin = 8;
         int left = Math.Clamp((int)Math.Floor(rect.X - margin), 0, slideW - 1);
         int top = Math.Clamp((int)Math.Floor(rect.Y - margin), 0, slideH - 1);
         int right = Math.Clamp((int)Math.Ceiling(rect.Right + margin), left + 1, slideW);
@@ -1899,7 +1956,13 @@ public static class PptxSlideshowRenderer
     private static void DrawTextBody(DrawingContext dc, XElement txBody, Rect shapeRect, SlideContext ctx,
         PlaceholderInfo? phInfo, XElement? sp, string partPath, IReadOnlyDictionary<string, PptxRelationship> rels,
         double? forcedDefaultPt = null)
+        => DrawTextBody(dc, txBody, shapeRect, ctx, phInfo, sp, partPath, rels, forcedDefaultPt, out _);
+
+    private static void DrawTextBody(DrawingContext dc, XElement txBody, Rect shapeRect, SlideContext ctx,
+        PlaceholderInfo? phInfo, XElement? sp, string partPath, IReadOnlyDictionary<string, PptxRelationship> rels,
+        double? forcedDefaultPt, out Rect usedBounds)
     {
+        usedBounds = Rect.Empty;
         bool hasAnyText = txBody.Descendants(A + "t").Any(t => !string.IsNullOrEmpty(t.Value));
         bool hasParagraph = txBody.Elements(A + "p").Any();
         if (!hasAnyText && !hasParagraph)
@@ -2018,14 +2081,15 @@ public static class PptxSlideshowRenderer
         if (paragraphCount == 0)
             return;
 
-        // 先用实际文本区宽度测量，再按测量高度离屏栅格化（最终像素坐标系，1 DIP = 1 px）
-        panel.Measure(new Size(textRect.Width, double.PositiveInfinity));
+        // 先用实际文本区宽度测量，再按实际文字高度离屏栅格化（最终像素坐标系，1 DIP = 1 px）。
+        // PowerPoint 文本框允许文字溢出占位符边界，绝不能按 textRect.Height 截断，否则大字号标题会被裁掉上半截。
+        int pw = Math.Max(1, (int)Math.Ceiling(textRect.Width));
+        panel.Width = pw;
+        panel.Measure(new Size(pw, double.PositiveInfinity));
         double desiredHeight = panel.DesiredSize.Height;
         if (double.IsNaN(desiredHeight) || desiredHeight <= 0)
             return;
-        int pw = Math.Max(1, (int)Math.Ceiling(textRect.Width));
-        int ph = Math.Max(1, (int)Math.Ceiling(Math.Min(textRect.Height, desiredHeight)));
-        panel.Width = pw;
+        int ph = Math.Max(1, (int)Math.Ceiling(desiredHeight));
         panel.Measure(new Size(pw, double.PositiveInfinity));
         panel.Arrange(new Rect(0, 0, pw, ph));
         panel.UpdateLayout();
@@ -2039,18 +2103,10 @@ public static class PptxSlideshowRenderer
             drawY = textRect.Y + (textRect.Height - ph) / 2.0;
         else if (anchor == "b")
             drawY = textRect.Y + textRect.Height - ph;
-        if (anchor != "ctr" && anchor != "c" && anchor != "b")
-            drawY = Math.Max(textRect.Y, Math.Min(drawY, textRect.Bottom - ph));
 
-        dc.PushClip(new RectangleGeometry(textRect));
-        try
-        {
-            dc.DrawImage(textBitmap, new Rect(textRect.X, drawY, pw, ph));
-        }
-        finally
-        {
-            dc.Pop();
-        }
+        // 不裁剪：保留文字在占位符上下/左右的自然溢出（与 PowerPoint 显示一致）。
+        dc.DrawImage(textBitmap, new Rect(textRect.X, drawY, pw, ph));
+        usedBounds = new Rect(textRect.X, drawY, pw, ph);
     }
 
     private static void AddTextRun(TextBlock tb, string text, XElement? rPr, SlideContext ctx,
