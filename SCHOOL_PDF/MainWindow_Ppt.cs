@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -51,6 +51,13 @@ public partial class MainWindow
     private bool _pptTouchInkSuppressed;
     private BindingBase? _pptTouchInkSavedBinding;
     private bool _pptStylusGestureActive;
+
+    // PPT 全屏放映模式（风格对齐黑板全屏：盖住应用顶栏、整窗铺满黑底、隐藏 PPT 顶栏；
+    // 浮动批注栏固定底部居中并出现「退出全屏」按钮）。
+    private bool _pptPresentationMode;
+    private bool _pptPresentationWasFullscreen;
+    private bool _pptPresentationOwnsFullscreen;
+    private bool _pptPreviewOpen;
 
     private sealed class PptLayerVisual
     {
@@ -109,6 +116,7 @@ public partial class MainWindow
         _pptFeatureInitialized = true;
 
         _viewModel.PptWorkspaceCloseRequested += ClosePptWorkspace;
+        InkBar.PptExitFullscreenRequested += (_, _) => ExitPptPresentationMode();
         _pptAnimTimer.Tick += PptAnimTimer_Tick;
         PptWorkspace.AddHandler(UIElement.PreviewTouchDownEvent,
             new EventHandler<TouchEventArgs>(PptWorkspace_PreviewTouchDown), true);
@@ -192,6 +200,7 @@ public partial class MainWindow
         PptSlideHost.Visibility = Visibility.Collapsed;
         PptEmptyHint.Visibility = Visibility.Collapsed;
         _viewModel.EnterPptWorkspace(Path.GetFileName(path));
+        InkBar.ApplyPptMode(true, false);   // PPT 模式：浮动批注栏默认底部正中间
         UpdatePptNavigationUi();
         UpdatePptMediaUi();
 
@@ -277,6 +286,213 @@ public partial class MainWindow
     private void PptNext_Click(object sender, RoutedEventArgs e)
         => AdvancePptForward();
 
+    // ══════════════════ 全屏放映（对齐黑板全屏样式） ══════════════════
+
+    private void PptFullscreen_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pptPresentationMode)
+            ExitPptPresentationMode();
+        else
+            EnterPptPresentationMode();
+    }
+
+    private void EnterPptPresentationMode()
+    {
+        if (_pptPresentationMode || !_viewModel.IsPptWorkspaceVisible)
+            return;
+        if (_viewModel.PptSlides.Count == 0 || _pptSlideIndex < 0)
+        {
+            ShowFloatingTip("请先打开 PPT 文件并等待渲染完成。", iNKORE.UI.WPF.Modern.Controls.InfoBarSeverity.Warning);
+            return;
+        }
+        HidePptPreview();
+        _pptPresentationMode = true;
+        _pptPresentationWasFullscreen = IsFullScreen;
+        EnterFullscreen();
+        _pptPresentationOwnsFullscreen = !_pptPresentationWasFullscreen && IsFullScreen;
+
+        // 与画板（BoardView）同为覆盖整个窗口的铺满层：跨 Row0+Row1 盖住应用顶栏，ZIndex 9 低于浮动批注栏(10)。
+        Grid.SetRow(PptWorkspace, 0);
+        Grid.SetRowSpan(PptWorkspace, 2);
+        Panel.SetZIndex(PptWorkspace, 9);
+        PptWorkspace.Background = Brushes.Black;
+        PptTopBar.Visibility = Visibility.Collapsed;
+        PptSlideBorder.Margin = new Thickness(0);
+        PptSlideBorder.CornerRadius = new CornerRadius(0);
+        PptSlideBorder.Background = Brushes.Black;
+        if (PptFullscreenIcon != null)
+            PptFullscreenIcon.Icon = FluentIcons.Common.Icon.FullScreenMinimize;
+        InkBar.ApplyPptMode(true, true);
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!_pptPresentationMode)
+                return;
+            UpdatePptAnnotationScale();
+            PptAnnotationHost.UpdateLayout();
+            UpdatePptAnnotationScale();
+            SyncPageEditingModes();
+        }), DispatcherPriority.Loaded);
+    }
+
+    private void ExitPptPresentationMode()
+    {
+        if (!_pptPresentationMode)
+            return;
+        _pptPresentationMode = false;
+        HidePptPreview();
+
+        Grid.SetRow(PptWorkspace, 1);
+        Grid.SetRowSpan(PptWorkspace, 1);
+        Panel.SetZIndex(PptWorkspace, 5);
+        PptWorkspace.SetResourceReference(Panel.BackgroundProperty, "AppBackgroundBrush");
+        PptTopBar.Visibility = Visibility.Visible;
+        PptSlideBorder.Margin = new Thickness(16);
+        PptSlideBorder.CornerRadius = new CornerRadius(8);
+        PptSlideBorder.Background = new SolidColorBrush(Color.FromRgb(0x11, 0x11, 0x11));
+        if (PptFullscreenIcon != null)
+            PptFullscreenIcon.Icon = FluentIcons.Common.Icon.FullScreenMaximize;
+        InkBar.ApplyPptMode(_viewModel.IsPptWorkspaceVisible, false);
+
+        bool exitWindowFullscreen = _pptPresentationOwnsFullscreen && !_pptPresentationWasFullscreen;
+        _pptPresentationOwnsFullscreen = false;
+        if (exitWindowFullscreen)
+            ExitFullscreen();
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!_viewModel.IsPptWorkspaceVisible)
+                return;
+            UpdatePptAnnotationScale();
+            PptAnnotationHost.UpdateLayout();
+            UpdatePptAnnotationScale();
+            SyncPageEditingModes();
+        }), DispatcherPriority.Loaded);
+    }
+
+    // ══════════════════ PPT 页码预览（右侧缩略图栏，对齐黑板页码预览） ══════════════════
+
+    private void PptPageCounter_Click(object sender, RoutedEventArgs e) => TogglePptPreview();
+
+    private void TogglePptPreview()
+    {
+        if (_pptPreviewOpen)
+            HidePptPreview();
+        else
+            ShowPptPreview();
+    }
+
+    private void ShowPptPreview()
+    {
+        if (!_viewModel.IsPptWorkspaceVisible || _viewModel.PptSlides.Count == 0)
+            return;
+        _pptPreviewOpen = true;
+        PptPreviewOverlay.Visibility = Visibility.Visible;
+        RefreshPptPreview();
+    }
+
+    private void HidePptPreview()
+    {
+        if (!_pptPreviewOpen && PptPreviewOverlay.Visibility != Visibility.Visible)
+            return;
+        _pptPreviewOpen = false;
+        PptPreviewOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void PptPreviewClose_Click(object sender, RoutedEventArgs e) => HidePptPreview();
+
+    private void PptPreviewOverlay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        HidePptPreview();
+        e.Handled = true;
+    }
+
+    private void PptPreviewPanel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => e.Handled = true;
+
+    private void RefreshPptPreview()
+    {
+        if (PptPreviewWrapPanel == null)
+            return;
+        PptPreviewWrapPanel.Children.Clear();
+        int count = _viewModel.PptSlides.Count;
+        PptPreviewTitle.Text = count > 0 && _pptSlideIndex >= 0
+            ? $"PPT 预览 {_pptSlideIndex + 1}/{count}"
+            : "PPT 预览";
+        if (count == 0)
+            return;
+
+        var first = _viewModel.PptSlides[0];
+        double ratio = first.ContentWidth > 0 ? first.ContentHeight / first.ContentWidth : 9.0 / 16.0;
+        double thumbW = 176;
+        double thumbH = Math.Clamp(Math.Round(thumbW * ratio), 60, 190);
+        for (int i = 0; i < count; i++)
+        {
+            int target = i;
+            bool isCurrent = i == _pptSlideIndex;
+            var container = new Grid
+            {
+                Width = thumbW + 12,
+                Height = thumbH + 42,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var button = new Button
+            {
+                Padding = new Thickness(0),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand,
+                ToolTip = isCurrent ? "当前页" : "点击切换到这一页",
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch
+            };
+            var stack = new StackPanel();
+            var thumbBorder = new Border
+            {
+                Width = thumbW,
+                Height = thumbH,
+                CornerRadius = new CornerRadius(6),
+                ClipToBounds = true,
+                Background = Brushes.Black,
+                BorderThickness = new Thickness(isCurrent ? 2 : 1)
+            };
+            object borderKey = isCurrent
+                ? iNKORE.UI.WPF.Modern.ThemeKeys.AccentFillColorDefaultBrushKey
+                : "CardBorderBrush";
+            thumbBorder.SetResourceReference(Border.BorderBrushProperty, borderKey);
+            var slide = _viewModel.PptSlides[i];
+            var image = new Image
+            {
+                Source = slide.Image,
+                Stretch = Stretch.Uniform,
+                IsHitTestVisible = false
+            };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+            thumbBorder.Child = image;
+            stack.Children.Add(thumbBorder);
+            var label = new TextBlock
+            {
+                Text = $"第 {i + 1} 页" + (isCurrent ? "（当前）" : ""),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 0),
+                FontSize = 11
+            };
+            object fgKey = isCurrent
+                ? iNKORE.UI.WPF.Modern.ThemeKeys.AccentFillColorDefaultBrushKey
+                : "SecondaryForegroundBrush";
+            label.SetResourceReference(TextBlock.ForegroundProperty, fgKey);
+            stack.Children.Add(label);
+            button.Content = stack;
+            button.Click += (_, _) =>
+            {
+                HidePptPreview();
+                if (target != _pptSlideIndex)
+                    SelectPptSlide(target);
+            };
+            container.Children.Add(button);
+            PptPreviewWrapPanel.Children.Add(container);
+        }
+    }
+
     private void StepPptSlide(int delta)
     {
         if (_viewModel.PptSlides.Count == 0 || _pptSlideIndex < 0)
@@ -288,7 +504,25 @@ public partial class MainWindow
 
     // ══════════════════ 触摸屏翻页手势 ══════════════════
 
-    /// <summary>只有落在幻灯片显示区域内的手指触摸才作为放映手势；顶部按钮/底部浮动批注栏不拦截。</summary>
+    /// <summary>非鼠标（画笔/橡皮/选择）模式下触摸交给 InkCanvas 正常书写，禁用触摸翻页手势。</summary>
+    private bool IsPptTouchNavigationDisabled => _viewModel.InkTool.IsInkMode;
+
+    /// <summary>手指落在底部翻页栏/顶部控制栏上的触摸不算翻页手势，交给按钮自身处理。</summary>
+    private bool IsPptOverlayControlSource(DependencyObject? source)
+    {
+        var node = source;
+        while (node != null)
+        {
+            if (ReferenceEquals(node, PptBottomNavBar) || ReferenceEquals(node, PptTopBar))
+                return true;
+            node = node is Visual visual ? VisualTreeHelper.GetParent(visual)
+                 : node is FrameworkContentElement content ? content.Parent
+                 : (node as FrameworkElement)?.Parent;
+        }
+        return false;
+    }
+
+    /// <summary>只有落在幻灯片显示区域内的手指触摸才作为放映手势；顶部按钮/底部翻页栏/浮动批注栏不拦截。</summary>
     private bool IsPptTouchNavigationArea(TouchEventArgs e)
         => IsPptTouchNavigationArea(e.GetTouchPoint(PptSlideHost).Position);
 
@@ -345,6 +579,15 @@ public partial class MainWindow
 
     private void PptWorkspace_PreviewTouchDown(object? sender, TouchEventArgs e)
     {
+        if (IsPptTouchNavigationDisabled)
+        {
+            // 非鼠标模式：不拦截、不抑制收墨，恢复手指/触控笔在批注层正常书写。
+            if (_pptTouchGestureActive || _pptTouchInkSuppressed || _pptTouchIds.Count > 0)
+                ResetPptTouchGesture();
+            return;
+        }
+        if (IsPptOverlayControlSource(e.OriginalSource as DependencyObject))
+            return;
         if (!IsPptTouchNavigationArea(e))
             return;
         if (_pptStylusGestureActive)
@@ -379,6 +622,8 @@ public partial class MainWindow
 
     private void PptWorkspace_PreviewTouchMove(object? sender, TouchEventArgs e)
     {
+        if (IsPptTouchNavigationDisabled)
+            return;
         if (_pptStylusGestureActive)
         {
             e.Handled = true;
@@ -393,6 +638,12 @@ public partial class MainWindow
 
     private void PptWorkspace_PreviewTouchUp(object? sender, TouchEventArgs e)
     {
+        if (IsPptTouchNavigationDisabled)
+        {
+            if (_pptTouchGestureActive || _pptTouchInkSuppressed || _pptTouchIds.Count > 0)
+                ResetPptTouchGesture();
+            return;
+        }
         if (_pptStylusGestureActive)
         {
             e.Handled = true;
@@ -429,6 +680,10 @@ public partial class MainWindow
     {
         if (e.StylusDevice?.TabletDevice?.Type != TabletDeviceType.Touch)
             return;
+        if (IsPptTouchNavigationDisabled)
+            return;         // 非鼠标模式交给 InkCanvas 收墨，不吞触摸提升的 Stylus 事件
+        if (IsPptOverlayControlSource(e.OriginalSource as DependencyObject))
+            return;
         if (!IsPptTouchNavigationArea(e.GetPosition(PptSlideHost)))
             return;
         e.Handled = true;   // 在 Preview 阶段吞掉，InkCanvas 不会收墨/捕获，后续 Move/Up 继续按手势处理
@@ -448,6 +703,8 @@ public partial class MainWindow
     {
         if (e.StylusDevice?.TabletDevice?.Type != TabletDeviceType.Touch)
             return;
+        if (IsPptTouchNavigationDisabled)
+            return;
         if (!_pptStylusGestureActive && !_pptTouchGestureActive)
             return;
         e.Handled = true;   // 手势期间屏蔽 InkCanvas 的笔迹渲染
@@ -460,6 +717,8 @@ public partial class MainWindow
     private void PptWorkspace_PreviewStylusUp(object? sender, StylusEventArgs e)
     {
         if (e.StylusDevice?.TabletDevice?.Type != TabletDeviceType.Touch)
+            return;
+        if (IsPptTouchNavigationDisabled)
             return;
         if (!_pptStylusGestureActive)
         {
@@ -483,6 +742,8 @@ public partial class MainWindow
     /// <summary>按手势位移/时长判定：左滑下一页、右滑上一页、轻点前进；由 Touch 与 Stylus 两条输入路径共用。</summary>
     private void ApplyPptNavigationGesture(Point end, long elapsed)
     {
+        if (IsPptTouchNavigationDisabled)
+            return;
         if (!_viewModel.IsPptWorkspaceVisible || _viewModel.PptSlides.Count == 0 || _pptSlideIndex < 0)
             return;
         double dx = end.X - _pptTouchStart.X;
@@ -1206,6 +1467,21 @@ public partial class MainWindow
         PptPrevButton.IsEnabled = hasCurrent && _pptSlideIndex > 0;
         PptNextButton.IsEnabled = hasCurrent && (_pptSlideIndex < count - 1 || pendingAnim);
         PptNextButton.ToolTip = pendingAnim ? "下一步动画" : "下一页";
+        if (PptBottomPageText != null)
+            PptBottomPageText.Text = hasCurrent ? $"{_pptSlideIndex + 1}/{count}" : "0/0";
+        if (PptBottomPrevButton != null)
+            PptBottomPrevButton.IsEnabled = hasCurrent && _pptSlideIndex > 0;
+        if (PptBottomNextButton != null)
+        {
+            PptBottomNextButton.IsEnabled = hasCurrent && (_pptSlideIndex < count - 1 || pendingAnim);
+            PptBottomNextButton.ToolTip = pendingAnim ? "下一步动画" : "下一页";
+        }
+        if (PptBottomNavBar != null)
+            PptBottomNavBar.Visibility = hasCurrent ? Visibility.Visible : Visibility.Collapsed;
+        if (PptFullscreenButton != null)
+            PptFullscreenButton.IsEnabled = hasCurrent;
+        if (_pptPreviewOpen)
+            RefreshPptPreview();
     }
 
     /// <summary>按宿主实际大小计算并应用批注层 LayoutTransform 缩放；同时同步笔宽、橡皮、时间笔锋与墨迹纠正。</summary>
@@ -1246,6 +1522,9 @@ public partial class MainWindow
         _pptClosing = true;
         try
         {
+            ExitPptPresentationMode();
+            HidePptPreview();
+            InkBar.ApplyPptMode(false, false);
             try { _pptLoadCts?.Cancel(); } catch { }
             _pptLoadCts?.Dispose();
             _pptLoadCts = null;
