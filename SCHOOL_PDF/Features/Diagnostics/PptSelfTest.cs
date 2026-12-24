@@ -114,6 +114,29 @@ internal static class PptSelfTest
             }
             Check(fadeLayer != null && fadeLayer.Bounds.Top < 40 && fadeLayer.Bounds.Height > 80,
                 $"动画对象文字溢出占位符时裁剪框自动扩展（bounds={fadeLayer?.Bounds}）");
+            // 段落带 lnSpc=100% 但未写 defRPr 时，行高必须按 run 的实际 44pt 计算；
+            // 若误用默认 18pt 行高，大字号标题只剩底部一截（白字像素高度被压到 ≤29px）。
+            int titleInkSpan = 0;
+            if (fadeLayer != null)
+            {
+                var lb = ToBgra(fadeLayer.Image, out int lw, out int lh, out int lstride);
+                int minY = int.MaxValue, maxY = -1;
+                for (int y = 0; y < lh; y++)
+                {
+                    for (int x = 0; x < lw; x++)
+                    {
+                        int i = y * lstride + x * 4;
+                        if (lb[i] >= 225 && lb[i + 1] >= 225 && lb[i + 2] >= 225 && lb[i + 3] >= 200)
+                        {
+                            if (y < minY) minY = y;
+                            if (y > maxY) maxY = y;
+                        }
+                    }
+                }
+                titleInkSpan = maxY >= minY ? maxY - minY + 1 : 0;
+            }
+            Check(titleInkSpan >= 32,
+                $"标题行距按实际字号计算、字形纵向完整不被截断（白字像素高度={titleInkSpan}px）");
             Check(scene3 != null && scene3.MediaLayers.Count == 1
                   && scene3.MediaLayers[0].ShapeId == 11
                   && scene3.MediaLayers[0].AutoPlay
@@ -496,7 +519,7 @@ internal static class PptSelfTest
                       <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
                       <a:solidFill><a:srgbClr val="00A651"/></a:solidFill>
                     </p:spPr>
-                    <p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN" sz="4400" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>标题</a:t></a:r></a:p></p:txBody>
+                    <p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"><a:lnSpc><a:spcPct val="100000"/></a:lnSpc></a:pPr><a:r><a:rPr lang="zh-CN" sz="4400" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>标题</a:t></a:r></a:p></p:txBody>
                   </p:sp>
                   <p:sp>
                     <p:nvSpPr><p:cNvPr id="12" name="Wipe Shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>

@@ -2065,13 +2065,23 @@ public static class PptxSlideshowRenderer
                 tb.Inlines.Add(blank);
             }
 
+            // 行距百分比以段落内实际最大字号为基准（而不是段落默认字号）。
+            // 文本框未写 defRPr 时 paraDefPt 只有 18pt，而标题 run 常见 44~54pt：
+            // 若仍按 18pt 算 LineHeight，大字号字形会被行盒上下截断，只剩文字下半截（PPT 显示不全）。
+            double maxFontPx = paraDefPt * ctx.PtToPx;
+            foreach (var inline in tb.Inlines)
+            {
+                if (inline is Run run && run.FontSize > maxFontPx)
+                    maxFontPx = run.FontSize;
+            }
+            tb.FontSize = Math.Max(1, maxFontPx);
             var lnSpc = pPr?.Element(A + "lnSpc")?.Element(A + "spcPct");
             if (lnSpc != null && lnSpc.Attribute("val") != null)
             {
                 double pct = ReadDouble(lnSpc.Attribute("val"), 100000) / 100000.0;
                 if (pct > 0.1 && pct < 5)
                 {
-                    tb.LineHeight = Math.Max(1, paraDefPt * ctx.PtToPx * pct * 1.2);
+                    tb.LineHeight = Math.Max(1, maxFontPx * pct * 1.2);
                     tb.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
                 }
             }

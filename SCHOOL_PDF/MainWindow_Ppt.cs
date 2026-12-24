@@ -50,6 +50,7 @@ public partial class MainWindow
     private long _pptTouchStartMs;
     private bool _pptTouchInkSuppressed;
     private BindingBase? _pptTouchInkSavedBinding;
+    private bool _pptStylusGestureActive;
 
     private sealed class PptLayerVisual
     {
@@ -111,10 +112,20 @@ public partial class MainWindow
         _pptAnimTimer.Tick += PptAnimTimer_Tick;
         PptWorkspace.AddHandler(UIElement.PreviewTouchDownEvent,
             new EventHandler<TouchEventArgs>(PptWorkspace_PreviewTouchDown), true);
-        PptWorkspace.AddHandler(UIElement.PreviewTouchMoveEvent,
+        // Move/Up 挂冒泡（handledEventsToo）：触摸被 InkCanvas 捕获后事件沿捕获元素向上冒泡，
+        // 祖先的 Preview 阶段在捕获态可能不再完整走一遍；冒泡阶段一定能回到工作区。
+        PptWorkspace.AddHandler(UIElement.TouchMoveEvent,
             new EventHandler<TouchEventArgs>(PptWorkspace_PreviewTouchMove), true);
-        PptWorkspace.AddHandler(UIElement.PreviewTouchUpEvent,
+        PptWorkspace.AddHandler(UIElement.TouchUpEvent,
             new EventHandler<TouchEventArgs>(PptWorkspace_PreviewTouchUp), true);
+        // 非鼠标（笔/橡皮/选择）模式下 InkCanvas 处于命中态，手指触摸还会提升为触控笔事件；
+        // 在隧道阶段先拦触摸来源的 Stylus 事件，确保翻页手势抢在 InkCanvas 收墨/捕获之前成立。
+        PptWorkspace.AddHandler(UIElement.PreviewStylusDownEvent,
+            new StylusDownEventHandler(PptWorkspace_PreviewStylusDown), true);
+        PptWorkspace.AddHandler(UIElement.PreviewStylusMoveEvent,
+            new StylusEventHandler(PptWorkspace_PreviewStylusMove), true);
+        PptWorkspace.AddHandler(UIElement.PreviewStylusUpEvent,
+            new StylusEventHandler(PptWorkspace_PreviewStylusUp), true);
         PptAnnotationHost.SizeChanged += (_, _) => UpdatePptAnnotationScale();
         PptWorkspace.SizeChanged += (_, _) => UpdatePptAnnotationScale();
         UpdatePptNavigationUi();
@@ -279,12 +290,14 @@ public partial class MainWindow
 
     /// <summary>只有落在幻灯片显示区域内的手指触摸才作为放映手势；顶部按钮/底部浮动批注栏不拦截。</summary>
     private bool IsPptTouchNavigationArea(TouchEventArgs e)
+        => IsPptTouchNavigationArea(e.GetTouchPoint(PptSlideHost).Position);
+
+    private bool IsPptTouchNavigationArea(Point p)
     {
         if (!_viewModel.IsPptWorkspaceVisible || _viewModel.PptSlides.Count == 0 || _pptSlideIndex < 0)
             return false;
         if (PptSlideHost.Visibility != Visibility.Visible)
             return false;
-        var p = e.GetTouchPoint(PptSlideHost).Position;
         return p.X >= 0 && p.Y >= 0 && p.X <= PptSlideHost.ActualWidth && p.Y <= PptSlideHost.ActualHeight;
     }
 
@@ -326,6 +339,7 @@ public partial class MainWindow
         _pptTouchGestureActive = false;
         _pptTouchGestureCancelled = false;
         _pptTouchPrimaryId = -1;
+        _pptStylusGestureActive = false;
         RestorePptInkAfterTouchGesture();
     }
 
@@ -333,6 +347,12 @@ public partial class MainWindow
     {
         if (!IsPptTouchNavigationArea(e))
             return;
+        if (_pptStylusGestureActive)
+        {
+            // 同一根手指已先由触控笔事件启动手势：吞掉重复的 Touch 事件，避免被当成第二指取消。
+            e.Handled = true;
+            return;
+        }
         int id = e.TouchDevice.Id;
         if (!_pptTouchIds.Add(id))
         {
@@ -359,6 +379,11 @@ public partial class MainWindow
 
     private void PptWorkspace_PreviewTouchMove(object? sender, TouchEventArgs e)
     {
+        if (_pptStylusGestureActive)
+        {
+            e.Handled = true;
+            return;
+        }
         if (!_pptTouchIds.Contains(e.TouchDevice.Id))
             return;
         e.Handled = true;
@@ -368,6 +393,11 @@ public partial class MainWindow
 
     private void PptWorkspace_PreviewTouchUp(object? sender, TouchEventArgs e)
     {
+        if (_pptStylusGestureActive)
+        {
+            e.Handled = true;
+            return;
+        }
         int id = e.TouchDevice.Id;
         if (!_pptTouchIds.Remove(id))
             return;
@@ -388,9 +418,73 @@ public partial class MainWindow
         _pptTouchGestureCancelled = false;
         _pptTouchPrimaryId = -1;
         RestorePptInkAfterTouchGesture();
-        if (!primary || cancelled || !_viewModel.IsPptWorkspaceVisible)
-            return;
+        if (primary && !cancelled)
+            ApplyPptNavigationGesture(end, elapsed);
+    }
 
+    // ── 非鼠标模式的触控笔提升路径：手指触碰 InkCanvas 时 WPF 会同步产生 TabletDeviceType.Touch 的 Stylus 事件。
+    // 这里只拦 Touch 类型（真正的写字笔是 Pen/Stylus，仍交给 InkCanvas 批注）。
+
+    private void PptWorkspace_PreviewStylusDown(object? sender, StylusDownEventArgs e)
+    {
+        if (e.StylusDevice?.TabletDevice?.Type != TabletDeviceType.Touch)
+            return;
+        if (!IsPptTouchNavigationArea(e.GetPosition(PptSlideHost)))
+            return;
+        e.Handled = true;   // 在 Preview 阶段吞掉，InkCanvas 不会收墨/捕获，后续 Move/Up 继续按手势处理
+        if (_pptStylusGestureActive || _pptTouchGestureActive)
+            return;         // 已由 Touch 事件启动同一触点手势，这里只负责阻断 InkCanvas
+        _pptStylusGestureActive = true;
+        _pptTouchGestureActive = true;
+        _pptTouchGestureCancelled = false;
+        _pptTouchPrimaryId = e.StylusDevice.Id;
+        _pptTouchStart = e.GetPosition(PptWorkspace);
+        _pptTouchLast = _pptTouchStart;
+        _pptTouchStartMs = Environment.TickCount64;
+        SuppressPptInkForTouchGesture();
+    }
+
+    private void PptWorkspace_PreviewStylusMove(object? sender, StylusEventArgs e)
+    {
+        if (e.StylusDevice?.TabletDevice?.Type != TabletDeviceType.Touch)
+            return;
+        if (!_pptStylusGestureActive && !_pptTouchGestureActive)
+            return;
+        e.Handled = true;   // 手势期间屏蔽 InkCanvas 的笔迹渲染
+        if (!_pptTouchGestureCancelled && e.StylusDevice.Id == _pptTouchPrimaryId)
+        {
+            _pptTouchLast = e.GetPosition(PptWorkspace);
+        }
+    }
+
+    private void PptWorkspace_PreviewStylusUp(object? sender, StylusEventArgs e)
+    {
+        if (e.StylusDevice?.TabletDevice?.Type != TabletDeviceType.Touch)
+            return;
+        if (!_pptStylusGestureActive)
+        {
+            if (_pptTouchGestureActive)
+                e.Handled = true;   // Touch 启动的手势由 TouchUp 收尾
+            return;
+        }
+        e.Handled = true;
+        bool primary = e.StylusDevice.Id == _pptTouchPrimaryId;
+        var end = e.GetPosition(PptWorkspace);
+        long elapsed = Environment.TickCount64 - _pptTouchStartMs;
+        _pptStylusGestureActive = false;
+        _pptTouchGestureActive = false;
+        _pptTouchGestureCancelled = false;
+        _pptTouchPrimaryId = -1;
+        RestorePptInkAfterTouchGesture();
+        if (primary)
+            ApplyPptNavigationGesture(end, elapsed);
+    }
+
+    /// <summary>按手势位移/时长判定：左滑下一页、右滑上一页、轻点前进；由 Touch 与 Stylus 两条输入路径共用。</summary>
+    private void ApplyPptNavigationGesture(Point end, long elapsed)
+    {
+        if (!_viewModel.IsPptWorkspaceVisible || _viewModel.PptSlides.Count == 0 || _pptSlideIndex < 0)
+            return;
         double dx = end.X - _pptTouchStart.X;
         double dy = end.Y - _pptTouchStart.Y;
         // 左右滑动：左滑下一页（先播放完本页点击动画），右滑上一页。
