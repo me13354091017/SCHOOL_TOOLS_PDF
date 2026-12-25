@@ -222,194 +222,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public string WindowTitle =>
         IsOpeningPdf ? "正在打开 - SCHOOL_TOOLS_PDF"
         : IsSettingsVisible ? "应用设置 - SCHOOL_TOOLS_PDF"
-        : IsPptWorkspaceVisible ? $"{PptFileName} - SCHOOL_TOOLS_PDF"
-        : IsVideoWorkspaceVisible ? $"{VideoFileName} - SCHOOL_TOOLS_PDF"
         : HasPdf ? $"{PdfName} - SCHOOL_TOOLS_PDF"
         : "欢迎 - SCHOOL_TOOLS_PDF";
 
-    // ══ 测试功能：视频播放与截图批注 ══
+    /// <summary>浮动批注栏是否显示：打开 PDF 时显示。</summary>
+    public bool IsInkBarVisible => HasPdf;
 
-    /// <summary>设置里的“视频播放”开关（测试功能）；切换即保存。</summary>
-    public bool IsVideoPlaybackEnabled
-    {
-        get => Settings.IsVideoPlaybackEnabled;
-        set
-        {
-            if (Settings.IsVideoPlaybackEnabled == value)
-                return;
-            Settings.IsVideoPlaybackEnabled = value;
-            SettingsService.Save(Settings);
-            OnPropertyChanged();
-        }
-    }
-
-    private bool _isVideoWorkspaceVisible;
-    /// <summary>视频播放工作区是否显示（与 PDF 内容互斥）。</summary>
-    public bool IsVideoWorkspaceVisible
-    {
-        get => _isVideoWorkspaceVisible;
-        set
-        {
-            if (SetField(ref _isVideoWorkspaceVisible, value))
-            {
-                OnPropertyChanged(nameof(IsInkBarVisible));
-                OnPropertyChanged(nameof(InkDisplayScale));
-                OnPropertyChanged(nameof(WindowTitle));
-            }
-        }
-    }
-
-    private string _videoFileName = string.Empty;
-    public string VideoFileName
-    {
-        get => _videoFileName;
-        private set
-        {
-            if (SetField(ref _videoFileName, value))
-                OnPropertyChanged(nameof(WindowTitle));
-        }
-    }
-
-    /// <summary>浮动批注栏是否显示：打开 PDF、视频工作区（含截图批注）或 PPT 放映工作区时保留。</summary>
-    public bool IsInkBarVisible => HasPdf || IsVideoWorkspaceVisible || IsPptWorkspaceVisible;
-
-    /// <summary>视频画面截取的待批注页集合（仅当前会话，不写侧车）。</summary>
-    public ObservableCollection<PageModel> VideoScreenshots { get; } = new();
-
-    private PageModel? _currentVideoScreenshot;
-    public PageModel? CurrentVideoScreenshot
-    {
-        get => _currentVideoScreenshot;
-        set
-        {
-            if (SetField(ref _currentVideoScreenshot, value))
-                OnPropertyChanged(nameof(HasVideoScreenshot));
-        }
-    }
-    public bool HasVideoScreenshot => CurrentVideoScreenshot != null;
-
-    /// <summary>视频工作区需要释放播放器和截图资源（回到主页/打开 PDF/更换视频前触发）。</summary>
-    public event Action? VideoWorkspaceCloseRequested;
-
-    private double _videoAnnotationScale = 1.0;
-    /// <summary>视频截图批注层的显示缩放（由 Viewbox 实际比例计算）。</summary>
-    public double VideoAnnotationScale
-    {
-        get => _videoAnnotationScale;
-        set
-        {
-            if (SetField(ref _videoAnnotationScale, value))
-                OnPropertyChanged(nameof(InkDisplayScale));
-        }
-    }
-
-    /// <summary>当前墨迹面实际显示缩放：PDF 用页面缩放，视频截图/PPT 放映批注用 LayoutTransform 缩放。</summary>
-    public double InkDisplayScale => IsPptWorkspaceVisible ? PptAnnotationScale : IsVideoWorkspaceVisible ? VideoAnnotationScale : DisplayScale;
-
-    public void EnterVideoWorkspace(string fileName)
-    {
-        IsSettingsVisible = false;
-        VideoFileName = fileName;
-        IsVideoWorkspaceVisible = true;
-    }
-
-    public void ExitVideoWorkspace()
-    {
-        VideoScreenshots.Clear();
-        CurrentVideoScreenshot = null;
-        IsVideoWorkspaceVisible = false;
-        VideoFileName = string.Empty;
-        VideoAnnotationScale = 1.0;
-    }
-
-    // ══ 测试功能：PPT 放映与批注 ══
-
-    /// <summary>设置里的“PPT 放映”开关（测试功能）；切换即保存。</summary>
-    public bool IsPptPlaybackEnabled
-    {
-        get => Settings.IsPptPlaybackEnabled;
-        set
-        {
-            if (Settings.IsPptPlaybackEnabled == value)
-                return;
-            Settings.IsPptPlaybackEnabled = value;
-            SettingsService.Save(Settings);
-            OnPropertyChanged();
-        }
-    }
-
-    private bool _isPptWorkspaceVisible;
-    /// <summary>PPT 放映工作区是否显示（与 PDF/视频内容互斥）。</summary>
-    public bool IsPptWorkspaceVisible
-    {
-        get => _isPptWorkspaceVisible;
-        set
-        {
-            if (SetField(ref _isPptWorkspaceVisible, value))
-            {
-                OnPropertyChanged(nameof(IsInkBarVisible));
-                OnPropertyChanged(nameof(InkDisplayScale));
-                OnPropertyChanged(nameof(WindowTitle));
-            }
-        }
-    }
-
-    private string _pptFileName = string.Empty;
-    public string PptFileName
-    {
-        get => _pptFileName;
-        private set
-        {
-            if (SetField(ref _pptFileName, value))
-                OnPropertyChanged(nameof(WindowTitle));
-        }
-    }
-
-    /// <summary>PPT 放映各页（每页一张幻灯片位图 + 独立墨迹批注；仅当前会话，不写侧车）。</summary>
-    public ObservableCollection<PageModel> PptSlides { get; } = new();
-
-    private PageModel? _currentPptSlide;
-    public PageModel? CurrentPptSlide
-    {
-        get => _currentPptSlide;
-        set
-        {
-            if (SetField(ref _currentPptSlide, value))
-                OnPropertyChanged(nameof(HasPptSlide));
-        }
-    }
-    public bool HasPptSlide => CurrentPptSlide != null;
-
-    /// <summary>PPT 工作区需要释放幻灯片位图与批注画布跟踪（回到主页/打开 PDF/更换文件前触发）。</summary>
-    public event Action? PptWorkspaceCloseRequested;
-
-    private double _pptAnnotationScale = 1.0;
-    /// <summary>PPT 放映批注层的显示缩放（LayoutTransform 实际比例）。</summary>
-    public double PptAnnotationScale
-    {
-        get => _pptAnnotationScale;
-        set
-        {
-            if (SetField(ref _pptAnnotationScale, value))
-                OnPropertyChanged(nameof(InkDisplayScale));
-        }
-    }
-
-    public void EnterPptWorkspace(string fileName)
-    {
-        IsSettingsVisible = false;
-        PptFileName = fileName;
-        IsPptWorkspaceVisible = true;
-    }
-
-    public void ExitPptWorkspace()
-    {
-        PptSlides.Clear();
-        CurrentPptSlide = null;
-        IsPptWorkspaceVisible = false;
-        PptFileName = string.Empty;
-        PptAnnotationScale = 1.0;
-    }
+    /// <summary>当前墨迹面实际显示缩放（与 PDF 页面缩放同步）。</summary>
+    public double InkDisplayScale => DisplayScale;
 
     private bool _isOpenOpeningPdf;
 
@@ -1304,16 +1124,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         CurrentUInkSourcePath = null;
         CurrentUInkNeedsSaveAs = false;
         _currentUInkIdentity = null;
-        if (IsVideoWorkspaceVisible)
-        {
-            VideoWorkspaceCloseRequested?.Invoke();
-            ExitVideoWorkspace();
-        }
-        if (IsPptWorkspaceVisible)
-        {
-            PptWorkspaceCloseRequested?.Invoke();
-            ExitPptWorkspace();
-        }
         IsOpeningPdf = true;   // 先显示加载页（不透明全屏，同时天然阻断再次点击）
         int generation = ++_openGeneration;
         // 保存后重开：本次打开沿用保存前的菜单/显示状态（不消费就作废，仅对紧接着的这一次打开有效）
@@ -2102,10 +1912,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         _openGeneration++;   // 作废在途的侧车恢复（晚到时发现代际不符直接丢弃）
         _preserveViewStateOnNextOpen = null;
-        VideoWorkspaceCloseRequested?.Invoke();
-        ExitVideoWorkspace();
-        PptWorkspaceCloseRequested?.Invoke();
-        ExitPptWorkspace();
         // 最开头 flush 旧库（Pages/滚动数据此时仍完整），随后置空防串写
         DocumentClosing?.Invoke();
         InkStore = null;

@@ -77,25 +77,6 @@ public partial class App : Application
             return;
         }
 
-        // 构建机自检（PPT 放映渲染）：--self-test-ppt <报告路径>，生成样例 PPTX 并校验幻灯片位图像素。
-        if (e.Args.Length >= 2 && string.Equals(e.Args[0], "--self-test-ppt", StringComparison.OrdinalIgnoreCase))
-        {
-            ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            MainWindow = null;
-            int code;
-            try
-            {
-                code = Features.Diagnostics.PptSelfTest.Run(e.Args[1]);
-            }
-            catch (Exception ex)
-            {
-                Log("PptSelfTest", ex);
-                code = 2;
-            }
-            Shutdown(code);
-            return;
-        }
-
         // 构建机自检（UInk 核心级 + Inkeys 附加级）：--self-test-uink <样例目录> <报告路径>
         if (e.Args.Length >= 3 && string.Equals(e.Args[0], "--self-test-uink", StringComparison.OrdinalIgnoreCase))
         {

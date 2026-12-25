@@ -65,11 +65,6 @@
                         <ic:FluentIcon Icon="Storage" IconVariant="Regular" FontSize="20"/>
                     </ui:NavigationViewItem.Icon>
                 </ui:NavigationViewItem>
-                <ui:NavigationViewItem Content="测试功能" Tag="experimental">
-                    <ui:NavigationViewItem.Icon>
-                        <ic:FluentIcon Icon="VideoClip" IconVariant="Regular" FontSize="20"/>
-                    </ui:NavigationViewItem.Icon>
-                </ui:NavigationViewItem>
                 <ui:NavigationViewItem Content="应用更新" Tag="update">
                     <ui:NavigationViewItem.Icon>
                         <ic:FluentIcon Icon="ArrowSync" IconVariant="Regular" FontSize="20"/>
@@ -1178,48 +1173,6 @@
                 </Grid>
 
                 <!-- ═══ 应用更新页（状态区 + 自动检查/通道/代理/更新日志；无页内标题，状态区即顶部）═══ -->
-                <!-- ═══ 测试功能页 ═══ -->
-                <Grid x:Name="ExperimentalSection" Visibility="Collapsed" Grid.Row="0" Grid.RowSpan="2">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,20,0,20">
-                        <ic:FluentIcon Icon="VideoClip" IconVariant="Regular" IconSize="Resizable" FontSize="32" VerticalAlignment="Center"/>
-                        <TextBlock Text="测试功能" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource ToolbarForegroundBrush}" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                    </StackPanel>
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <ikw:SimpleStackPanel Spacing="4" Margin="0,0,24,24">
-                            <ui:SettingsCard Header="视频播放"
-                                            Description="启用后在主界面“打开 PDF”按钮旁显示“打开视频”。打开视频时保留底部 PDF 批注浮动栏，可截取当前视频画面并用画笔、橡皮、形状、选择等工具批注，再将带批注的截图保存为 PNG。">
-                                <ui:SettingsCard.HeaderIcon>
-                                    <ic:FluentIcon Icon="VideoClip" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
-                                </ui:SettingsCard.HeaderIcon>
-                                <ui:ToggleSwitch x:Name="VideoPlaybackToggle"
-                                                 IsOn="{Binding IsVideoPlaybackEnabled, Mode=TwoWay}"
-                                                 OffContent="关" OnContent="开"/>
-                            </ui:SettingsCard>
-
-                            <ui:SettingsCard Header="PPT 放映"
-                                            Description="启用后在主界面“打开 PDF”按钮旁显示“打开 PPT”，文件菜单也会出现入口。打开 .pptx 后逐页放映幻灯片，保留底部 PDF 批注浮动栏，可直接用画笔、橡皮、形状、选择等工具在幻灯片上批注，支持方向键/PageUp/PageDown/空格翻页。">
-                                <ui:SettingsCard.HeaderIcon>
-                                    <ic:FluentIcon Icon="SlidePlay" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
-                                </ui:SettingsCard.HeaderIcon>
-                                <ui:ToggleSwitch x:Name="PptPlaybackToggle"
-                                                 IsOn="{Binding IsPptPlaybackEnabled, Mode=TwoWay}"
-                                                 OffContent="关" OnContent="开"/>
-                            </ui:SettingsCard>
-
-                            <ui:SettingsCard Header="说明"
-                                            Description="视频播放/截图批注与 PPT 放映均为测试功能：当前会话内可多次截图并逐张切换批注，PPT 每一页的批注相互独立；关闭工作区或回到主页后不会写入 PDF 墨迹侧车。">
-                                <ui:SettingsCard.HeaderIcon>
-                                    <ic:FluentIcon Icon="Info" IconVariant="Regular" IconSize="Resizable" FontSize="36"/>
-                                </ui:SettingsCard.HeaderIcon>
-                            </ui:SettingsCard>
-                        </ikw:SimpleStackPanel>
-                    </ScrollViewer>
-                </Grid>
-
                 <Grid x:Name="UpdateSection" Visibility="Collapsed" Grid.Row="0" Grid.RowSpan="2">
                     <ScrollViewer Grid.Row="0" Grid.RowSpan="2" Margin="0,20,0,0" VerticalScrollBarVisibility="Auto">
                         <ikw:SimpleStackPanel Spacing="4" Margin="0,0,24,24">

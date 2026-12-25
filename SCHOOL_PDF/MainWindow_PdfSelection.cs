@@ -770,22 +770,8 @@ public partial class MainWindow
     public void ToggleSelectAllCurrentPageInk()
     {
         if (_viewModel.InkTool.ActiveTool != InkToolMode.Select) return;
-        PageModel? page;
-        if (_viewModel.IsPptWorkspaceVisible)
-        {
-            page = _viewModel.CurrentPptSlide;
-            if (page == null) return;
-        }
-        else if (_viewModel.IsVideoWorkspaceVisible)
-        {
-            page = GetActiveVideoPage();
-            if (page == null) return;
-        }
-        else
-        {
-            if (_viewModel.CurrentPage < 1 || _viewModel.CurrentPage > _viewModel.Pages.Count) return;
-            page = _viewModel.Pages[_viewModel.CurrentPage - 1];
-        }
+        if (_viewModel.CurrentPage < 1 || _viewModel.CurrentPage > _viewModel.Pages.Count) return;
+        var page = _viewModel.Pages[_viewModel.CurrentPage - 1];
         var canvas = _pageInkCanvases.FirstOrDefault(c => c.DataContext == page);
         if (canvas == null) return;                       // 当前页画布未加载：无墨迹可选，no-op
 

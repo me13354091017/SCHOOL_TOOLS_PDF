@@ -31,38 +31,9 @@ namespace SchoolPdf
 
         private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (_viewModel.IsPptWorkspaceVisible)
-            {
-                if (e.Key == Key.Escape)
-                {
-                    if (_pptPreviewOpen)
-                    {
-                        HidePptPreview();
-                        e.Handled = true;
-                        return;
-                    }
-                    if (_pptPresentationMode)
-                    {
-                        ExitPptPresentationMode();
-                        e.Handled = true;
-                        return;
-                    }
-                }
-                if (e.Key == Key.F5)
-                {
-                    EnterPptPresentationMode();
-                    e.Handled = true;
-                    return;
-                }
-            }
             if (e.Key == Key.F11)
             {
                 ToggleFullscreen();
-                e.Handled = true;
-                return;
-            }
-            if (_viewModel.IsPptWorkspaceVisible && HandlePptNavigationKey(e.Key))
-            {
                 e.Handled = true;
             }
         }

@@ -15,15 +15,6 @@ public sealed class PageModel : ViewModelBase
 {
     public int PageIndex { get; init; }
 
-    /// <summary>视频截图批注页（不属于 PDF 页面集合，不参与侧车/缩略图标脏）。</summary>
-    public bool IsVideoScreenshot { get; init; }
-
-    /// <summary>PPT 放映批注页（临时会话页，不参与 PDF 侧车/缩略图标脏）。</summary>
-    public bool IsPptSlide { get; init; }
-
-    /// <summary>PPT 幻灯片场景（背景 + 动画图层 + 视频层）；普通页面为 null。</summary>
-    public PptxSlideScene? PptScene { get; init; }
-
     /// <summary>该页墨迹批注（叠加层 StrokeCollection，直接绑定页面 InkCanvas）。</summary>
     public StrokeCollection Strokes { get; } = new();
 

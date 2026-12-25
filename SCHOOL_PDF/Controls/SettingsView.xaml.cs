@@ -236,7 +236,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         FrameworkElement[] sections =
         [
             WritingSection, AppearanceSection, PdfBarSection, BoardBarSection, ClassIslandSection,
-            InkRecognitionSection, PalmEraseSection, DataStorageSection, ExperimentalSection, UpdateSection, AboutSection
+            InkRecognitionSection, PalmEraseSection, DataStorageSection, UpdateSection, AboutSection
         ];
         foreach (var section in sections)
         {
@@ -278,7 +278,6 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         InkRecognitionSection.Visibility = tag == "inkrecog" ? Visibility.Visible : Visibility.Collapsed;
         PalmEraseSection.Visibility = tag == "palmerase" ? Visibility.Visible : Visibility.Collapsed;
         DataStorageSection.Visibility = tag == "datastorage" ? Visibility.Visible : Visibility.Collapsed;
-        ExperimentalSection.Visibility = tag == "experimental" ? Visibility.Visible : Visibility.Collapsed;
         UpdateSection.Visibility = tag == "update" ? Visibility.Visible : Visibility.Collapsed;
         AboutSection.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "update")

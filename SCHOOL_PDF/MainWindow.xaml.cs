@@ -82,7 +82,6 @@ public partial class MainWindow : Window
     private StrokeCollection? AddedStroke;          // 面积擦拆分笔画累加器
     private StrokeCollection? _eraseTargetStrokes;  // 本批所属页集合
     private readonly Dictionary<StrokeCollection, int> _trackedStrokePages = new();
-    private readonly HashSet<StrokeCollection> _videoStrokeCollections = new();   // 视频截图页笔画集合：只走撤销/簿记，不写 PDF 侧车/缩略图
     private int _inkDiagLogBudget = 60;   // 诊断日志配额：记录前若干笔的落集合情况，避免长期写爆日志
     private readonly List<InkCanvas> _pageInkCanvases = new();                              // 页面画布（切橡皮时统一设置 EraserShape，保证黑板擦指针首显）
     private readonly HashSet<InkCanvas> _palmEraseCanvases = new();                          // 正在做手掌擦除的页面画布（面积擦历史需走平铺累加器，抬手统一恢复绑定）
@@ -486,7 +485,7 @@ public partial class MainWindow : Window
             }
             else if (e.PropertyName == nameof(MainViewModel.InkDisplayScale))
             {
-                SyncInkDisplayScale();     // 视频截图批注 Viewbox 缩放变化：笔宽/橡皮/时间笔锋/墨迹纠正同步
+                SyncInkDisplayScale();     // 显示缩放变化：笔宽/橡皮/时间笔锋/墨迹纠正同步
             }
             else if (e.PropertyName == nameof(MainViewModel.IsSettingsVisible))
             {
@@ -619,9 +618,6 @@ public partial class MainWindow : Window
         Board.MiniToolBarModeChanged += OnBoardMiniToolBarModeChanged;
         // 画板「打开文件」：退出画板后按路径打开 PDF（与启动参数打开同一条链路）
         Board.PdfOpenRequested += path => _ = OpenPdfFromBoardAsync(path);
-        // 测试功能：视频播放器事件 / 截图批注视图初始化（XAML 已加载，DataContext 就绪）
-        InitializeVideoFeature();
-        InitializePptFeature();
         // 设置页首次布局预热（NavigationView 模板化代价大，避免第一次打开设置滑入动画被吃掉）
         Loaded += (_, _) => WarmUpSettingsView();
         // 关联双击启动：构造期（窗口显示前）先立起加载页，首帧直接呈现"正在打开"，
@@ -2063,25 +2059,9 @@ public partial class MainWindow : Window
     /// 返回是否成功清空（页码非法或本就无墨迹=false，调用方据此决定是否切换模式/关菜单）。</summary>
     public bool ClearCurrentPageInk()
     {
-        PageModel? page;
-        if (_viewModel.IsPptWorkspaceVisible)
-        {
-            page = _viewModel.CurrentPptSlide;
-            if (page == null)
-                return false;
-        }
-        else if (_viewModel.IsVideoWorkspaceVisible)
-        {
-            page = GetActiveVideoPage();
-            if (page == null)
-                return false;
-        }
-        else
-        {
-            if (_viewModel.CurrentPage < 1 || _viewModel.CurrentPage > _viewModel.Pages.Count)
-                return false;
-            page = _viewModel.Pages[_viewModel.CurrentPage - 1];
-        }
+        if (_viewModel.CurrentPage < 1 || _viewModel.CurrentPage > _viewModel.Pages.Count)
+            return false;
+        var page = _viewModel.Pages[_viewModel.CurrentPage - 1];
         var removed = new StrokeCollection(page.Strokes);
         bool hadShapes = page.Shapes.Count > 0;
         if (removed.Count == 0 && !hadShapes)
@@ -2507,7 +2487,7 @@ public partial class MainWindow : Window
     private void UpdateEraserShapes()
         => ApplyEraserShapeForMode(_viewModel.InkTool.IsStrokeEraser);
 
-    /// <summary>把当前墨迹面显示缩放（PDF 页面缩放或视频截图 Viewbox 缩放）同步给墨迹工具、光标、橡皮、时间笔锋与墨迹纠正。</summary>
+    /// <summary>把当前墨迹面显示缩放同步给墨迹工具、光标、橡皮、时间笔锋与墨迹纠正。</summary>
     private void SyncInkDisplayScale()
     {
         double scale = _viewModel.InkDisplayScale;
@@ -2615,14 +2595,11 @@ public partial class MainWindow : Window
             return;
 
         _trackedStrokePages[page.Strokes] = page.PageIndex;
-        if (page.IsVideoScreenshot || page.IsPptSlide)
-            _videoStrokeCollections.Add(page.Strokes);
         page.Strokes.StrokesChanged += PageStrokes_StrokesChanged;
     }
 
     private void UntrackStrokeCollection(StrokeCollection strokes)
     {
-        _videoStrokeCollections.Remove(strokes);
         if (!_trackedStrokePages.Remove(strokes))
             return;
 
@@ -2637,8 +2614,7 @@ public partial class MainWindow : Window
 
         foreach (var strokes in _trackedStrokePages.Keys.ToList())
             UntrackStrokeCollection(strokes);
-        _videoStrokeCollections.Clear();
-        _pageInkCanvases.Clear();   // 与跟踪集合同步清（含视频截图页画布；重新进入截图批注时 Loaded 会再登记）
+        _pageInkCanvases.Clear();   // 与跟踪集合同步清
         _strokePage.Clear();   // 与 _trackedStrokePages 同步清（换文档防串页）
         AddedStroke = null;
         ReplacedStroke = null;
@@ -3101,15 +3077,11 @@ public partial class MainWindow : Window
             _inkDiagLogBudget--;
             App.LogText($"墨迹入集合：页{changedPage + 1} 新增={e.Added.Count} 该集合总数={strokes.Count} 已加载画布={_pageInkCanvases.Count}");
         }
-        bool isVideoScreenshot = _videoStrokeCollections.Contains(strokes);
-        if (!isVideoScreenshot)
-        {
-            MarkPdfDirty(changedPage);
-            // 缩略图墨迹同步刷新（与标脏同位：回放门之前，书写/擦除/撤销/重做全覆盖）。
-            // 独立于 InkStore：自动保存关闭（MarkPdfDirty 早退）时缩略图照样刷新。
-            _dirtyThumbPages.Add(changedPage);
-            RestartThumbInkRefreshTimer();
-        }
+        MarkPdfDirty(changedPage);
+        // 缩略图墨迹同步刷新（与标脏同位：回放门之前，书写/擦除/撤销/重做全覆盖）。
+        // 独立于 InkStore：自动保存关闭（MarkPdfDirty 早退）时缩略图照样刷新。
+        _dirtyThumbPages.Add(changedPage);
+        RestartThumbInkRefreshTimer();
         // 选择撤销追踪：笔画级事件订阅（画板 StrokesOnStrokesChanged L216-229 等价，须在回放门之前登记，
         // 回放期间的 Added/Removed 也要完成订阅簿记）
         foreach (var stroke in e.Removed)
@@ -3513,7 +3485,6 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         try { _classIslandBridge?.Dispose(); _classIslandBridge = null; } catch { }
-        try { ClosePptWorkspace(); } catch { }
         FlushInkStore();   // 未走 GoHome/切换的直接关闭（含画板模式中关闭）
         try { SettingsService.Save(_viewModel.Settings); } catch { }   // 关闭时兜底保存联动等设置，防止自动关闭时丢开关状态
         _inkSaveTimer?.Stop();

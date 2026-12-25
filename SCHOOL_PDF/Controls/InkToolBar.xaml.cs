@@ -260,8 +260,6 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
     private double _placementRightMargin = 16;
     private double _placementBottomMargin = 16;
     private int _floatingBarStyle;   // 0=STP（默认），1=ICCCE（主题色胶囊、始终水平居中）
-    private bool _pptMode;           // PPT 放映/批注模式：浮动栏固定底部水平居中，隐藏独立拖动块
-    private bool _pptExitFullscreenVisible;
 
     /// <summary>应用 PDF 墨迹栏外形（0=STP，1=ICCCE）。ICCCE 外形隐藏独立拖动块、胶囊圆角并始终水平居中。</summary>
     public void ApplyFloatingBarStyle(int style)
@@ -282,28 +280,6 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
 
     /// <summary>当前是否 ICCCE 外形（供主题刷新/背景应用判断）。</summary>
     public bool IsIccceStyle => _floatingBarStyle == 1;
-
-    /// <summary>切换 PPT 模式浮动栏：固定底部水平居中（不读写 PDF 的右/下边距预设），
-    /// 仅在 PPT 全屏放映时显示「退出全屏」按钮；离开 PPT 模式后恢复原 STP/ICCCE 摆放。</summary>
-    public void ApplyPptMode(bool active, bool showExitFullscreen)
-    {
-        bool exitVisible = active && showExitFullscreen;
-        bool changed = _pptMode != active || _pptExitFullscreenVisible != exitVisible;
-        _pptMode = active;
-        _pptExitFullscreenVisible = exitVisible;
-        if (BtnPptExitFullscreen != null)
-            BtnPptExitFullscreen.Visibility = exitVisible ? Visibility.Visible : Visibility.Collapsed;
-        if (active)
-        {
-            _barCollapsed = false;
-            _edgeAutoHidden = false;
-            _barDragging = false;
-        }
-        if (changed || active)
-            ReapplyPlacement();
-    }
-
-    public bool IsPptMode => _pptMode;
 
     /// <summary>记录目标边距并立即重算栏位置（右/下边距 = 栏视觉右缘/底缘距窗口右/底缘的距离）。</summary>
     public void ApplyPlacement(double rightMargin, double bottomMargin)
@@ -339,9 +315,9 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
             return;
         MeasureBarVisual();
 
-        if (_floatingBarStyle == 1 || _pptMode)
+        if (_floatingBarStyle == 1)
         {
-            // ICCCE 外形 / PPT 模式：浮动栏始终水平居中（保留底部边距设置），不显示独立拖动块
+            // ICCCE 外形：浮动栏始终水平居中（保留底部边距设置），不显示独立拖动块
             double centeredLeft = Math.Max(EdgeMargin, (ActualWidth - _barW) / 2);
             double centeredTop = Math.Clamp(ActualHeight - _placementBottomMargin - _barH,
                 EdgeMargin, Math.Max(EdgeMargin, ActualHeight - _barH - EdgeMargin));
@@ -475,8 +451,6 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
     /// <summary>单击拖动块：收起 / 展开整条栏。</summary>
     internal void ToggleBarCollapsed()
     {
-        if (_pptMode)
-            return;                      // PPT 模式浮动栏常驻展开（保证退出全屏按钮始终可达）
         _edgeAutoHidden = false;         // 用户手动收起/展开：解除贴边自动隐藏
         _barCollapsed = !_barCollapsed;
         if (!_barCollapsed)   // 展开前按当前窗口重摆一次，避免窗口改过大小后滑出空档
@@ -509,8 +483,8 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
 
     private void FloatingBarHandle_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_floatingBarStyle == 1 || _pptMode)
-            return;   // ICCCE 外形 / PPT 模式始终居中，不响应拖动
+        if (_floatingBarStyle == 1)
+            return;   // ICCCE 外形始终居中，不响应拖动
         if (sender is not IInputElement grip || ActualWidth < 1)
             return;
         _barDragging = true;
@@ -644,7 +618,7 @@ public partial class InkToolBar : System.Windows.Controls.UserControl
     /// <summary>双击栏体空白处收起（借鉴 ICCCE：栏面双击折叠）；点在工具按钮上不触发。</summary>
     private void BorderFloatingBarMainControls_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_pptMode || e.ClickCount != 2 || _barCollapsed || IsInsideToolButton(e.OriginalSource, sender))
+        if (e.ClickCount != 2 || _barCollapsed || IsInsideToolButton(e.OriginalSource, sender))
             return;
         ToggleBarCollapsed();
         e.Handled = true;
@@ -1863,12 +1837,6 @@ public void ApplyFloatBarText(bool show)
 
     /// <summary>板中板打开时点浮动栏撤销：由 MainWindow 转给画板。</summary>
     public event EventHandler? BoardUndoRequested;
-
-    /// <summary>PPT 全屏放映时点浮动栏「退出全屏」：由 MainWindow 退出 PPT 全屏放映模式。</summary>
-    public event EventHandler? PptExitFullscreenRequested;
-
-    private void PptExitFullscreen_Click(object sender, RoutedEventArgs e)
-        => PptExitFullscreenRequested?.Invoke(this, EventArgs.Empty);
 
     private void UndoIcon_Click(object sender, RoutedEventArgs e)
     {

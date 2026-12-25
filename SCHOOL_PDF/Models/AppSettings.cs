@@ -324,16 +324,6 @@ public class AppSettings
     [JsonPropertyName("isAutoDdbClean")]
     public bool IsAutoDdbClean { get; set; } = true;
 
-    // ══ 测试功能 ══
-
-    /// <summary>启用视频播放与截图批注测试功能：主界面显示“打开视频”，视频画面可截图后用现有浮动栏批注。</summary>
-    [JsonPropertyName("isVideoPlaybackEnabled")]
-    public bool IsVideoPlaybackEnabled { get; set; } = false;
-
-    /// <summary>启用 PPT 放映测试功能：主界面与文件菜单显示“PPT 放映”，可打开 .pptx 逐页放映并用底部浮动栏批注。</summary>
-    [JsonPropertyName("isPptPlaybackEnabled")]
-    public bool IsPptPlaybackEnabled { get; set; } = false;
-
     // ══ 应用更新 ══
 
     /// <summary>启用自动检查更新：启动时自动检查并下载更新，退出应用时自动安装更新。</summary>

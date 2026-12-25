@@ -1424,25 +1424,6 @@
                                     </Border>
                                 </Button>
                             </ikw:SimpleStackPanel>
-                            <!--  PPT 全屏放映退出入口（仅 PPT 全屏模式下显示）  -->
-                            <Button x:Name="BtnPptExitFullscreen" Width="42" Height="32" Margin="2,0,0,0"
-                                    Padding="0" BorderThickness="0" Cursor="Hand" ToolTip="退出全屏放映"
-                                    Visibility="Collapsed" Click="PptExitFullscreen_Click">
-                                <Border Margin="0,2">
-                                    <ikw:SimpleStackPanel Margin="0,-2,0,-2" HorizontalAlignment="Center" Background="Transparent" Orientation="Vertical">
-                                        <ic:FluentIcon Icon="FullScreenMinimize" IconVariant="Regular" FontSize="20"
-                                            Width="30" Height="22" Margin="0,0,0,-2"
-                                            Foreground="{DynamicResource FloatBarIconForeground}" />
-                                        <TextBlock
-                                            Margin="0,0,0,-2"
-                                            FontSize="8"
-                                            Foreground="{DynamicResource FloatBarIconForeground}"
-                                            Text="退出全屏"
-                                            TextAlignment="Center"
-                                            Visibility="{Binding ElementName=FloatBarSelectIconTextBlock, Path=Visibility}" />
-                                    </ikw:SimpleStackPanel>
-                                </Border>
-                            </Button>
             </ikw:SimpleStackPanel>
         </ikw:SimpleStackPanel>
     </Border>
