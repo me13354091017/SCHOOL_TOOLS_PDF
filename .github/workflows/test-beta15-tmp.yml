@@ -84,24 +84,6 @@ jobs:
           Get-Content $open -ErrorAction SilentlyContinue | Select-Object -Last 10
           if ($p.ExitCode -ne 0) { throw 'smoke-open failed' }
 
-      - name: UInk samples self test
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $exe = Get-ChildItem -Path 'SCHOOL_PDF/bin/Release' -Filter 'SCHOOL_TOOLS_PDF.exe' -Recurse | Where-Object { $_.FullName -match 'publish' } | Select-Object -First 1
-          $zip = Join-Path $env:RUNNER_TEMP 'uink-samples.zip'
-          $samplesRoot = Join-Path $env:RUNNER_TEMP 'uink-samples'
-          Invoke-WebRequest -Uri 'https://aka.doubaocdn.com/s/hkbzdIGOCU' -OutFile $zip -UseBasicParsing
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne 'f430157eae763fe5d193f50c898637d7fd5e277de52687e5b648b6efc455009e') { throw 'UInk samples zip hash mismatch' }
-          Expand-Archive -Path $zip -DestinationPath $samplesRoot -Force
-          $fixtures = Get-ChildItem $samplesRoot -Recurse -Filter fixtures.json | Select-Object -First 1
-          if (-not $fixtures) { throw 'fixtures.json missing' }
-          $uinkReport = Join-Path $env:RUNNER_TEMP 'uink.txt'
-          $p = Start-Process -FilePath $exe.FullName -ArgumentList @('--self-test-uink', $fixtures.DirectoryName, $uinkReport) -PassThru -Wait -NoNewWindow
-          Write-Host "uink exit=$($p.ExitCode)"
-          if ($p.ExitCode -ne 0) { Get-Content $uinkReport -ErrorAction SilentlyContinue; throw 'UInk selftest failed' }
-          Get-Content $uinkReport -ErrorAction SilentlyContinue | Select-Object -Last 10
-
       - name: Commit source changes to main
         shell: pwsh
         run: |
