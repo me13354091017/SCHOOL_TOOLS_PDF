@@ -45,11 +45,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private const int ThumbnailBufferSize = 4;
     private const int MaxRenderWidth = 4096;
     private const int MaxBaseWidth = 2048;   // KillerPDF 连续 base 预算
-    private const int ScrollDebounceMs = 50;
-    private const int ScrollIdleMs = 180;   // 滚动停止多久后恢复 HighQuality 重采样（比原来更快恢复清晰）
+    private const int ScrollDebounceMs = 24;  // 滚动停止后尽快发起可见页清晰升级（旧值 50ms）
+    private const int ScrollIdleMs = 90;      // 滚动停止多久后恢复 HighQuality 重采样并撤掉低清缓存（旧值 180ms）
     private const double ScrollDraftThresholdPx = 24.0;   // 移动累计超过该距离才进入低清晰度拖动模式（小幅度移动不降清晰度）
-    private const int ScrollAnchorGapMs = 180;            // 两次滚动间隔超过该值视为新一轮小移动，重新累计
-    private const int SharpenDebounceMs = 200;  // 缩放停止后清晰延迟
+    private const int ScrollAnchorGapMs = 120;            // 两次滚动间隔超过该值视为新一轮小移动，重新累计
+    private const int SharpenDebounceMs = 120;  // 缩放停止后清晰延迟（旧值 200ms）
     private const int ReleaseIdleMs = 1000;    // 无缩放/滚动空闲多久释放内存
     private const int OpenReadyPollMs = 100;      // 首屏就绪轮询间隔
     private const int OpenReadyTimeoutMs = 15000; // 就绪兜底时限：超时强制撤加载页（渲染失败不卡死）
@@ -67,8 +67,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private int _targetPageWidth = 760;
     private int _loadedStartIndex = -1;
     private int _loadedEndIndex = -1;
-    private readonly HashSet<int> _pendingPageRenders = new();   // 页面渲染单飞去重（仅 UI 线程访问）
-    private readonly Dictionary<int, CancellationTokenSource> _pageRenderCancels = new();   // 滚出缓冲即取消排队中的渲染
+    private readonly Dictionary<int, PendingPageRender> _pendingPageRenders = new();   // 页面渲染单飞去重：页 → 当前请求（仅 UI 线程访问）
+    private int _pageRenderRequestSeq;                                                  // 渲染请求序号：升级/取消后旧回调凭序号自动丢弃
     private int _lastRequestFirst = -1;   // 最近一次 LoadPageImages 的可见范围与 needHi
     private int _lastRequestLast = -1;    // （完成回调据此重算该页当前期望宽度）
     private bool _lastRequestNeedHi;
@@ -368,8 +368,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private double _zoomLevel = 1.0;
 
-    /// <summary>页面缩放级别（0.05x ~ 5x）。缩放过程中仅由 ScaleTransform 即时缩放（禁止清晰渲染），
-    /// 停止 50ms 后清晰当前页一次，1s 无操作后释放 hi 内存。</summary>
+    /// <summary>恢复保存/记录下来的缩放级别：只同步显示比例，不触发“缩放交互”降清晰度。
+    /// 打开/保存重开时若走 ZoomLevel setter，会把程序化恢复误判成用户缩放，令刚加载区域先挂 0.5 倍缓存再等计时器恢复。</summary>
+    private void RestoreZoomLevel(double zoom)
+    {
+        double next = Math.Clamp(zoom, 0.05, 5.0);
+        if (Math.Abs(next - _zoomLevel) < 1e-9)
+            return;
+        _zoomLevel = next;
+        OnPropertyChanged(nameof(ZoomLevel));
+        OnPropertyChanged(nameof(DisplayScale));
+    }
+
+    /// <summary>页面缩放级别（0.05x ~ 5x）。用户缩放时仅由 ScaleTransform 即时缩放（禁止清晰渲染），
+    /// 停止后清晰当前页一次，1s 无操作后释放 hi 内存。</summary>
     public double ZoomLevel
     {
         get => _zoomLevel;
@@ -704,6 +716,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (_lastViewportHeight > 0 && Pages.Count > 0)
                 RequestScrollToOffset?.Invoke(_lastVerticalOffset * ratio);
         }
+    }
+
+    /// <summary>一页在途渲染请求（支持升级：可见页需要更清晰位图时取消旧请求并按新优先级重发）。</summary>
+    private sealed class PendingPageRender
+    {
+        public int Seq { get; init; }
+        public int Width { get; init; }
+        public int Priority { get; init; }
+        public required CancellationTokenSource Cts { get; init; }
     }
 
     public MainViewModel()
@@ -1209,9 +1230,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             bool viewAppliedInPhase1 = initialViewState.Count > 0;
             if (initialViewState.TryGetValue("pdf_zoom", out var zoomStr)
                 && double.TryParse(zoomStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var zoom))
-                ZoomLevel = zoom;
+                RestoreZoomLevel(zoom);
             else
-                ZoomLevel = 1.0;   // 无墨迹文档：缩放复位，防止继承上一个 PDF 的缩放
+                RestoreZoomLevel(1.0);   // 无墨迹文档：缩放复位，防止继承上一个 PDF 的缩放
 
             _ = Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
@@ -1329,9 +1350,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             if (viewState.TryGetValue("pdf_zoom", out var zoomStr)
                 && double.TryParse(zoomStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var zoom))
-                ZoomLevel = zoom;
+                RestoreZoomLevel(zoom);
             else
-                ZoomLevel = 1.0;
+                RestoreZoomLevel(1.0);
             _ = Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
                 if (generation != _openGeneration || !HasPdf)
@@ -1758,13 +1779,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 int pageIndex = _openPreloadOrder[i];
                 if (pageIndex < 0 || pageIndex >= Pages.Count)
                     continue;
-                if (Pages[pageIndex].Image != null || _pendingPageRenders.Contains(pageIndex))
+                if (Pages[pageIndex].Image != null || _pendingPageRenders.ContainsKey(pageIndex))
                     continue;
                 _preloadAttempts.TryGetValue(pageIndex, out int tries);
                 if (tries >= 3)
                     continue;   // 这一页连续渲染失败：不再白渲染，进度直接跳过（坏页不拖死整个打开）
                 _preloadAttempts[pageIndex] = tries + 1;
-                StartPageRender(pageIndex, wantHi: false);
+                // 目标页是撤加载页后用户第一眼看到的区域：放大状态下直接按清晰宽度渲染，
+                // 其余预热页走后台低优先级，绝不挡在可见页清晰升级前面。
+                bool isTargetPage = i == 0;
+                bool targetHi = isTargetPage && PageNeedsHi(pageIndex, assumeVisible: true);
+                StartPageRender(pageIndex, targetHi, priority: isTargetPage ? 0 : 3);
             }
 
             bool advanced = false;
@@ -1790,9 +1815,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             if (advanced)
                 OpenProgressText = FormatPreloadProgress(_openPreloadIndex);
 
-            // 目标页（预热顺序第 1 项）位图就绪即撤加载页，剩余页继续在后台预热
+            // 目标页（预热顺序第 1 项）位图就绪即撤加载页，剩余页继续在后台预热；
+            // 立刻给视口内其余页（以及缩放状态下目标页）发最高优先级清晰升级，不等预热跑完。
             if (IsOpeningPdf && _openPreloadIndex >= 1)
+            {
                 DismissOpenLoadingOverlay();
+                RequestVisiblePageSharpness();
+            }
 
             if (_openPreloadIndex >= _openPreloadTotal)
             {
@@ -1925,6 +1954,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         RetainedPages.Clear();
         OnPropertyChanged(nameof(HasSecondarySurfaces));
         OnPropertyChanged(nameof(HasRetainedPages));
+        CancelAllPendingPageRenders();
         _loadedBlockPages.Clear();
         _highlightedThumbIndex = -1;
         _motionDraftLo = _motionDraftHi = -1;
@@ -1953,11 +1983,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private async Task ReloadPages(PageSize[] pageSizes, PageSize[] thumbSizes, int initialPageIndex)
     {
         _isRebuildingPages = true;   // 中间态抑制 UpdateVisiblePages（Pages 与 _pageTopDips 暂不一致）
-        // 换文档：作废上一份文档的渲染取消源（在途任务回调里发现页模型已换会自行丢弃）
-        foreach (var pendingCts in _pageRenderCancels.Values)
-            pendingCts.Dispose();
-        _pageRenderCancels.Clear();
-        _pendingPageRenders.Clear();
+        // 换文档：作废上一份文档的在途渲染请求（旧回调凭请求序号/页模型引用自行丢弃）
+        CancelAllPendingPageRenders();
         // 文档切换：停掉旧文档的防抖/清晰/释放计时器（原来只有 GoHome 停，直开新文档会残留）
         _scrollDebounceTimer?.Stop();
         _sharpenTimer?.Stop();
@@ -2613,52 +2640,153 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         return wantHi ? GetRenderWidth(page.Width) : baseW;
     }
 
-    /// <summary>作废某页排队中的渲染（页面滚出缓冲区时调用）。取消源在完成回调里统一释放。</summary>
+    /// <summary>作废该页排队/在途的渲染：从登记表移除并取消，旧回调凭请求序号丢弃。</summary>
     private void CancelPendingRender(int index)
     {
-        if (_pageRenderCancels.TryGetValue(index, out var cts))
+        if (_pendingPageRenders.Remove(index, out var pending))
         {
-            try { cts.Cancel(); }
+            try { pending.Cts.Cancel(); }
             catch { /* 已取消/已释放：忽略 */ }
         }
     }
 
-    /// <summary>发起一页的后台渲染（UI 线程调用）。单飞去重：同页在途渲染未完成时新请求由
-    /// 完成回调的期望宽度重算兜底（尺寸过期自动按当前期望重发），此处直接跳过。</summary>
-    private void StartPageRender(int index, bool wantHi)
+    /// <summary>作废全部在途页面渲染（换文档/回主页）。</summary>
+    private void CancelAllPendingPageRenders()
     {
-        if (index < 0 || index >= Pages.Count || _pendingPageRenders.Contains(index))
+        if (_pendingPageRenders.Count == 0)
+            return;
+        var pendingList = _pendingPageRenders.Values.ToArray();
+        _pendingPageRenders.Clear();
+        foreach (var pending in pendingList)
+        {
+            try { pending.Cts.Cancel(); }
+            catch { /* 已取消/已释放：忽略 */ }
+        }
+    }
+
+    /// <summary>该页当前是否在视口内（用于渲染优先级与清晰度判断）。</summary>
+    private bool IsPageVisibleNow(int index)
+    {
+        if (_lastViewportHeight <= 0 || Pages.Count == 0)
+            return false;
+        var (first, last) = GetVisiblePageRange(_lastVerticalOffset, _lastViewportHeight);
+        return first >= 0 && index >= first && index <= last;
+    }
+
+    /// <summary>该页在当前缩放下是否需要高清位图（放大超过 base 分辨率时）。assumeVisible 用于首屏目标页尚未完成布局时。</summary>
+    private bool PageNeedsHi(int index, bool assumeVisible = false)
+    {
+        if (index < 0 || index >= Pages.Count)
+            return false;
+        var page = Pages[index];
+        if (GetRenderWidth(page.Width) <= GetBaseWidth(page.Width) * 1.05)
+            return false;
+        if (assumeVisible)
+            return true;   // 首屏目标页：布局尚未回报视口时也按可见处理
+        return IsPageVisibleNow(index);
+    }
+
+    /// <summary>渲染优先级：0=视口内高清/清晰升级，1=视口缓冲（±2）base，3=后台预热/预取草稿。
+    /// 队列按数字升序出队，保证新滚入视口或保存重开后的页面不再排在几十张远景草稿后面。</summary>
+    private int ResolveRenderPriority(int index)
+    {
+        if (IsPageVisibleNow(index))
+            return 0;
+        if (_lastCoreFirst >= 0 && index >= _lastCoreFirst && index <= _lastCoreLast)
+            return 1;
+        return 3;
+    }
+
+    /// <summary>首屏撤加载页后立即给视口内页面发清晰升级（含缓冲区预热），不改变预热范围与核心区记账。</summary>
+    private void RequestVisiblePageSharpness()
+    {
+        if (!HasPdf || Pages.Count == 0 || _lastViewportHeight <= 0)
+            return;
+        var (first, last) = GetVisiblePageRange(_lastVerticalOffset, _lastViewportHeight);
+        if (first < 0 || last < first)
+            return;
+        _lastRequestFirst = first;
+        _lastRequestLast = last;
+        _lastRequestNeedHi = true;
+        int coreStart = Math.Max(0, first - PageBufferSize);
+        int coreEnd = Math.Min(Pages.Count - 1, last + PageBufferSize);
+        for (int i = coreStart; i <= coreEnd; i++)
+        {
+            var page = Pages[i];
+            bool visible = i >= first && i <= last;
+            bool wantHi = visible && PageNeedsHi(i);
+            int desired = visible
+                ? (wantHi ? GetRenderWidth(page.Width) : GetBaseWidth(page.Width))
+                : Math.Min(GetBaseWidth(page.Width), DraftRenderWidth);
+            if (page.Image is BitmapSource current && current.PixelWidth + 2 >= desired)
+                continue;
+            StartPageRender(i, wantHi, priority: visible ? 0 : 1);
+        }
+    }
+
+    /// <summary>发起一页的后台渲染（UI 线程调用）。同页在途请求若已满足当前清晰度/优先级则复用；
+    /// 若新请求更清晰或更紧急（如远景草稿页刚滚入视口），取消旧请求并按新优先级重发。</summary>
+    private void StartPageRender(int index, bool wantHi, int priority = -1)
+    {
+        if (index < 0 || index >= Pages.Count)
             return;
         var page = Pages[index];
-        _pendingPageRenders.Add(index);
-        int rotation = page.Rotation;   // 位图按该页旋转角原生渲染；完成回调校验方向未变
-        double slotWidth = page.Width, slotHeight = page.Height;   // 完成回调校验槽位尺寸未变（真实页尺寸回填后重渲染）
         int width = ResolveRenderWidth(index, wantHi);
+        if (width <= 0)
+            return;
+        int startPriority = priority >= 0 ? priority : ResolveRenderPriority(index);
+
+        if (_pendingPageRenders.TryGetValue(index, out var existing))
+        {
+            bool existingSufficient = existing.Width + 2 >= width;
+            bool newIsUrgent = startPriority < existing.Priority;
+            if (existingSufficient && !newIsUrgent)
+                return;   // 在途请求已够清晰且优先级不低：继续等它，不重复渲染
+            CancelPendingRender(index);   // 旧请求不够清晰或更紧急：取消并按新优先级重发，旧回调凭序号丢弃
+        }
+
+        int rotation = page.Rotation;   // 位图按该页旋转角原生渲染；完成回调校验方向未变
+        double slotWidth = page.Width, slotHeight = page.Height;   // 完成回调校验槽位尺寸未变
         int baseWidth = GetBaseWidth(page.Width);
-        // 每页一个取消源：快速滚动时被跳过的页不再白渲染整张 ≈20MB 位图（PDFium 调用本身不可中断，
-        // 取消点落在拿到并发名额之后、开跑之前）。
         var cts = new CancellationTokenSource();
-        if (_pageRenderCancels.Remove(index, out var oldCts))
-            oldCts.Dispose();
-        _pageRenderCancels[index] = cts;
+        var pending = new PendingPageRender
+        {
+            Seq = ++_pageRenderRequestSeq,
+            Width = width,
+            Priority = startPriority,
+            Cts = cts,
+        };
+        _pendingPageRenders[index] = pending;
+
         // hi（超采样）不进 LRU；草稿图不进 LRU（同一页的 base 已是 LRU 键，混用会拿错尺寸）；其余走 base 缓存
-        Task<ImageSource> task = wantHi && width >= GetRenderWidth(page.Width)
-            ? _pdf.RenderPageAsync(index, width, page.Width, page.Height, rotation, cts.Token)
+        PageRenderKind kind = wantHi && width >= GetRenderWidth(page.Width)
+            ? PageRenderKind.Hi
             : width < baseWidth
-                ? _pdf.RenderPageDraftAsync(index, width, page.Width, page.Height, rotation, cts.Token)
-                : _pdf.RenderPageBaseAsync(index, width, page.Width, page.Height, rotation, cts.Token);
+                ? PageRenderKind.Draft
+                : PageRenderKind.Base;
+        Task<ImageSource> task = _pdf.RenderPageQueuedAsync(index, width, page.Width, page.Height,
+            rotation, kind, startPriority, cts.Token);
         task.ContinueWith(t => Application.Current?.Dispatcher.BeginInvoke(
             DispatcherPriority.Background,
-            new Action(() => CompletePageRender(index, page, rotation, slotWidth, slotHeight, t))));
+            new Action(() => CompletePageRender(index, page, rotation, slotWidth, slotHeight,
+                pending.Seq, cts, t))));
     }
 
     /// <summary>后台渲染完成回填（UI 线程，Background 优先级——不与输入/湿墨抢帧）：
-    /// 校验页模型仍有效、方向未变后按当前期望宽度决定：赋值 / 丢弃（尺寸过期且已滚出缓冲）/ 按当前期望重发。</summary>
-    private void CompletePageRender(int index, PageModel page, int rotation, double slotWidth, double slotHeight, Task<ImageSource> task)
+    /// 校验请求序号/页模型/方向未变后按当前期望宽度决定：赋值 / 丢弃（尺寸过期且已滚出缓冲）/ 按当前期望重发。</summary>
+    private void CompletePageRender(int index, PageModel page, int rotation, double slotWidth, double slotHeight,
+        int requestSeq, CancellationTokenSource cts, Task<ImageSource> task)
     {
-        _pendingPageRenders.Remove(index);
-        if (_pageRenderCancels.Remove(index, out var cts))
+        try
+        {
+            if (!_pendingPageRenders.TryGetValue(index, out var pending) || pending.Seq != requestSeq)
+                return;   // 已被升级请求替换、取消或换文档：旧结果直接丢弃
+            _pendingPageRenders.Remove(index);
+        }
+        finally
+        {
             cts.Dispose();
+        }
         if (index >= Pages.Count || !ReferenceEquals(Pages[index], page))
             return;   // 文档已重建，丢弃
         if (page.Rotation != rotation
@@ -2679,7 +2807,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         if (_isPreloadingOpen && _openPreloadPageSet.Contains(index))
         {
-            page.Image = bmp;   // 打开预热：与滚动窗口记账无关，位图直接落位（进度由轮询推进）
+            // 预热期间也允许可见页立刻升级：低清结果先顶上，不遮挡更清晰的旧图；若当前期望更高，
+            // 直接按最高优先级重发，不再像旧逻辑那样直接 return 等整个预热窗口跑完。
+            if (page.Image is not BitmapSource existing
+                || bmp.PixelWidth > existing.PixelWidth)
+                page.Image = bmp;
+            int preloadDesired = ResolveRenderWidth(index, false);
+            bool visibleNow = IsPageVisibleNow(index);
+            bool visibleWantHi = visibleNow && PageNeedsHi(index);
+            if (visibleNow)
+                preloadDesired = visibleWantHi ? GetRenderWidth(page.Width) : GetBaseWidth(page.Width);
+            if (page.Image is not BitmapSource current || current.PixelWidth + 2 < preloadDesired)
+                StartPageRender(index, visibleWantHi, priority: visibleNow ? 0 : 3);
             return;
         }
 
@@ -2693,7 +2832,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                       && hiW > baseW * 1.05;
         int desired = ResolveRenderWidth(index, wantHi);
 
-        if (page.Image is BitmapSource current && current.PixelWidth + 2 >= desired)
+        if (page.Image is BitmapSource currentBmp && currentBmp.PixelWidth + 2 >= desired)
             return;   // 已有够用的位图（含更清晰），不降级、防乒乓
         if (bmp.PixelWidth + 2 >= desired)
         {

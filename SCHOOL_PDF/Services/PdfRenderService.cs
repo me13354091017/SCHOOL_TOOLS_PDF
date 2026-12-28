@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows.Ink;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -8,6 +8,14 @@ namespace SchoolPdf.Services;
 
 /// <summary>页面渲染尺寸。</summary>
 public readonly record struct PageSize(int Width, int Height);
+
+/// <summary>页面渲染类型：清晰页（不入缓存）/ base 页（进 LRU）/ 远景草稿页。</summary>
+public enum PageRenderKind
+{
+    Hi,
+    Base,
+    Draft,
+}
 
 public sealed record PdfInkOverlay(int PageIndex, int Width, int Height, byte[] Pixels);
 
@@ -58,7 +66,48 @@ public sealed class PdfRenderService : IDisposable
     // 像素旋转都在名额外并行，8 核机器给它 3 个名额比死写 2 个更快出图。
     private static readonly int PageRenderConcurrency =
         Math.Clamp(Environment.ProcessorCount / 2, 2, 3);
-    private readonly SemaphoreSlim _pageRenderSem = new(PageRenderConcurrency, PageRenderConcurrency);
+
+    /// <summary>页面渲染优先级队列：可见页/当前页升级（0）先于缓冲区（1），二者都先于后台预热/预取（3）。
+    /// 替代旧的任务池 FIFO 信号量——刚滚到新区域或保存重开时，视口页的高清请求不再排在几十张远景草稿后面。</summary>
+    private readonly object _pageQueueLock = new();
+    private readonly PriorityQueue<PageRenderJob, long> _pageQueue = new();
+    private readonly SemaphoreSlim _pageQueueSignal = new(0);
+    private bool _pageWorkersStarted;
+    private long _pageJobSequence;
+    private int _pageRenderEpoch;
+
+    private sealed class PageRenderJob
+    {
+        public PageRenderJob(int pageIndex, int renderWidth, int baseWidth, int baseHeight, int rotation,
+            PageRenderKind kind, int priority, long sequence, int epoch, CancellationToken token,
+            TaskCompletionSource<ImageSource> tcs)
+        {
+            PageIndex = pageIndex;
+            RenderWidth = renderWidth;
+            BaseWidth = baseWidth;
+            BaseHeight = baseHeight;
+            Rotation = rotation;
+            Kind = kind;
+            Priority = priority;
+            Sequence = sequence;
+            Epoch = epoch;
+            Token = token;
+            Tcs = tcs;
+        }
+
+        public int PageIndex { get; }
+        public int RenderWidth { get; }
+        public int BaseWidth { get; }
+        public int BaseHeight { get; }
+        public int Rotation { get; }
+        public PageRenderKind Kind { get; }
+        public int Priority { get; }
+        public long Sequence { get; }
+        public int Epoch { get; }
+        public CancellationToken Token { get; }
+        public TaskCompletionSource<ImageSource> Tcs { get; }
+        public CancellationTokenRegistration Registration { get; set; }
+    }
 
     /// <summary>缩略图优先级队列：可见区（当前滑动区域）先于缓冲区，缓冲区按到可见区距离由近及远。
     /// 替代原信号量 FIFO——快速滚动时过期请求不再挡在新可见区域前面。</summary>
@@ -499,59 +548,154 @@ public sealed class PdfRenderService : IDisposable
         return image;
     }
 
+    /// <summary>按优先级排队渲染页面位图：同一时刻最多 PageRenderConcurrency 页并行，
+    /// 队列按 (优先级, 入队序号) 出队——视口页的高清升级永远优先于后台预热/预取草稿。
+    /// token 取消时立即结束等待；已开始的原生 PDFium 渲染无法中断，但结果会按取消/代数丢弃。</summary>
+    public Task<ImageSource> RenderPageQueuedAsync(int pageIndex, int renderWidth, int baseWidth, int baseHeight,
+        int rotation, PageRenderKind kind, int priority, CancellationToken token = default)
+    {
+        if (token.IsCancellationRequested)
+            return Task.FromCanceled<ImageSource>(token);
+
+        var tcs = new TaskCompletionSource<ImageSource>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_pageQueueLock)
+        {
+            long seq = ++_pageJobSequence;
+            var job = new PageRenderJob(pageIndex, renderWidth, baseWidth, baseHeight, rotation,
+                kind, priority, seq, Volatile.Read(ref _pageRenderEpoch), token, tcs);
+            if (token.CanBeCanceled)
+            {
+                job.Registration = token.Register(static state =>
+                {
+                    var pending = (PageRenderJob)state!;
+                    pending.Tcs.TrySetCanceled(pending.Token);
+                }, job);
+            }
+            int clampedPriority = Math.Clamp(priority, 0, 255);
+            long key = ((long)clampedPriority << 56) | (seq & 0x00FFFFFFFFFFFFFFL);
+            _pageQueue.Enqueue(job, key);
+            _pageQueueSignal.Release();
+            EnsurePageRenderWorkers();
+        }
+        return tcs.Task;
+    }
+
+    private void EnsurePageRenderWorkers()
+    {
+        if (_pageWorkersStarted)
+            return;
+        _pageWorkersStarted = true;
+        for (int i = 0; i < PageRenderConcurrency; i++)
+            _ = Task.Run(PageRenderWorkerLoopAsync);
+    }
+
+    private async Task PageRenderWorkerLoopAsync()
+    {
+        while (true)
+        {
+            try
+            {
+                await _pageQueueSignal.WaitAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                return;
+            }
+
+            PageRenderJob? job = null;
+            lock (_pageQueueLock)
+            {
+                while (_pageQueue.TryDequeue(out var candidate, out _))
+                {
+                    if (candidate.Token.IsCancellationRequested
+                        || candidate.Epoch != Volatile.Read(ref _pageRenderEpoch))
+                    {
+                        candidate.Tcs.TrySetCanceled();
+                        candidate.Registration.Dispose();
+                        continue;
+                    }
+                    job = candidate;
+                    break;
+                }
+            }
+            if (job == null)
+                continue;
+
+            try
+            {
+                bool docReady;
+                lock (PdfiumInterop.PdfiumLock)
+                    docReady = _doc != IntPtr.Zero;
+                if (!docReady)
+                {
+                    job.Tcs.TrySetCanceled();
+                    continue;
+                }
+
+                ImageSource image = job.Kind switch
+                {
+                    PageRenderKind.Base => RenderPageBase(job.PageIndex, job.RenderWidth, job.BaseWidth,
+                        job.BaseHeight, job.Rotation),
+                    PageRenderKind.Draft => RenderAt(job.PageIndex, job.RenderWidth, job.BaseWidth,
+                        job.BaseHeight, job.Rotation),
+                    _ => RenderPage(job.PageIndex, job.RenderWidth, job.BaseWidth, job.BaseHeight, job.Rotation),
+                };
+
+                if (job.Token.IsCancellationRequested
+                    || job.Epoch != Volatile.Read(ref _pageRenderEpoch))
+                    job.Tcs.TrySetCanceled();
+                else
+                    job.Tcs.TrySetResult(image);
+            }
+            catch (OperationCanceledException)
+            {
+                job.Tcs.TrySetCanceled();
+            }
+            catch (Exception ex)
+            {
+                job.Tcs.TrySetException(ex);
+            }
+            finally
+            {
+                job.Registration.Dispose();
+            }
+        }
+    }
+
+    private void CancelQueuedPageRenders()
+    {
+        var cancelled = new List<PageRenderJob>();
+        lock (_pageQueueLock)
+        {
+            while (_pageQueue.TryDequeue(out var job, out _))
+                cancelled.Add(job);
+        }
+        foreach (var job in cancelled)
+        {
+            job.Tcs.TrySetCanceled();
+            job.Registration.Dispose();
+        }
+    }
+
     /// <summary>远景预取页的草稿渲染：低分辨率占位，不进 LRU 缓存
     /// （同一页的 base 已占用缓存键，混用会拿回错尺寸的位图）。</summary>
     public Task<ImageSource> RenderPageDraftAsync(int pageIndex, int renderWidth, int baseWidth, int baseHeight,
         int rotation, CancellationToken token = default)
-        => Task.Run(async () =>
-        {
-            await _pageRenderSem.WaitAsync(token).ConfigureAwait(false);
-            try
-            {
-                token.ThrowIfCancellationRequested();
-                lock (PdfiumInterop.PdfiumLock)
-                {
-                    if (_doc == IntPtr.Zero)
-                        throw new InvalidOperationException("文档未打开");
-                }
-                return RenderAt(pageIndex, renderWidth, baseWidth, baseHeight, rotation);
-            }
-            finally { _pageRenderSem.Release(); }
-        }, token);
+        => RenderPageQueuedAsync(pageIndex, renderWidth, baseWidth, baseHeight, rotation,
+            PageRenderKind.Draft, 2, token);
 
-    /// <summary>后台渲染某一页的 hi-res 位图（并发上限 2；PdfiumLock 保证与缩略图互斥）。
-    /// 位图在后台线程创建并冻结（BitmapSource.Create+Freeze），完成后由调用方 Dispatcher 回填 page.Image，
-    /// UI 线程只做赋值——高负载书写时渲染不占用 UI 帧。
-    /// token：PDFium 原生调用本身不可中断，取消点放在排到并发名额之后、开跑之前——
-    /// 已作废的请求就直接返回，不再白渲染一整页 ≈20MB。</summary>
+    /// <summary>后台渲染某一页的 hi-res 位图（按优先级排队；位图在后台线程创建并冻结）。
+    /// token：PDFium 原生调用本身不可中断，取消点放在排队/开跑之前——已作废的请求不再白渲染整页 ≈20MB。</summary>
     public Task<ImageSource> RenderPageAsync(int pageIndex, int renderWidth, int baseWidth, int baseHeight,
         int rotation, CancellationToken token = default)
-        => Task.Run(async () =>
-        {
-            // 异步排队：名额被占满时不阻塞线程池线程（原来 Wait 会占住 worker 线程，
-            // 与缩略图 worker 抢 2 核机器的线程，滚动时会拖慢 UI 回调）。
-            await _pageRenderSem.WaitAsync(token).ConfigureAwait(false);
-            try
-            {
-                token.ThrowIfCancellationRequested();
-                return RenderPage(pageIndex, renderWidth, baseWidth, baseHeight, rotation);
-            }
-            finally { _pageRenderSem.Release(); }
-        }, token);
+        => RenderPageQueuedAsync(pageIndex, renderWidth, baseWidth, baseHeight, rotation,
+            PageRenderKind.Hi, 1, token);
 
-    /// <summary>后台取某一页的 base 位图（语义同 <see cref="RenderPageBase"/>，LRU 缓存线程安全；取消语义同 hi 路径）。</summary>
+    /// <summary>后台取某一页的 base 位图（按优先级排队；LRU 缓存线程安全；取消语义同上）。</summary>
     public Task<ImageSource> RenderPageBaseAsync(int pageIndex, int renderWidth, int baseWidth, int baseHeight,
         int rotation, CancellationToken token = default)
-        => Task.Run(async () =>
-        {
-            await _pageRenderSem.WaitAsync(token).ConfigureAwait(false);
-            try
-            {
-                token.ThrowIfCancellationRequested();
-                return RenderPageBase(pageIndex, renderWidth, baseWidth, baseHeight, rotation);
-            }
-            finally { _pageRenderSem.Release(); }
-        }, token);
+        => RenderPageQueuedAsync(pageIndex, renderWidth, baseWidth, baseHeight, rotation,
+            PageRenderKind.Base, 1, token);
 
     /// <summary>后台渲染某一页的缩略图位图（并发上限 2，由 worker 环保证；PdfiumLock 保证与页面渲染互斥）。
     /// 请求进入优先级队列：可见区（当前滑动区域）优先，缓冲区按到可见区距离由近及远；
@@ -894,6 +1038,8 @@ public sealed class PdfRenderService : IDisposable
     public void ClearCache()
     {
         Interlocked.Increment(ref _cacheGeneration);
+        Interlocked.Increment(ref _pageRenderEpoch);
+        CancelQueuedPageRenders();
         lock (_baseCacheLock)
         {
             _baseCache.Clear();
@@ -922,6 +1068,8 @@ public sealed class PdfRenderService : IDisposable
     public void ClearBaseCache()
     {
         Interlocked.Increment(ref _cacheGeneration);
+        Interlocked.Increment(ref _pageRenderEpoch);
+        CancelQueuedPageRenders();
         lock (_baseCacheLock)
         {
             _baseCache.Clear();
